@@ -171,7 +171,18 @@ function createMockRepository() {
   };
   repository.manager.transaction.mockImplementation(
     async (work: (manager: unknown) => unknown) =>
-      work({ getRepository: () => repository }),
+      work({
+        getRepository: () => repository,
+        // Historial de huellas del PDF final (`recordFinalDocumentDigest`): insert().into().values().orIgnore().execute().
+        createQueryBuilder: () => {
+          const insert: Record<string, jest.Mock> = {};
+          for (const step of ['insert', 'into', 'values', 'orIgnore']) {
+            insert[step] = jest.fn(() => insert);
+          }
+          insert.execute = jest.fn().mockResolvedValue(undefined);
+          return insert;
+        },
+      }),
   );
   return repository;
 }

@@ -6,7 +6,9 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 import { DocumentService } from './document.service';
 import { DocumentEntity } from './entities/document.entity';
 import { CollaboratorEntity } from './entities/collaborator.entity';
+import { DocumentFinalDigestEntity } from './entities/document-final-digest.entity';
 import { DOCUMENT_STATUS_ENUM } from './enum/document-status.enum';
+import { FINAL_DOCUMENT_DIGEST_SOURCE_ENUM } from './enum/final-document-digest-source.enum';
 import { SIGNATURE_TYPE_ENUM } from './enum/signature-type.enum';
 import { COLLABORATOR_STATUS_ENUM } from './enum/collaborator-status.enum';
 import { FILE_STATUS_ENUM } from 'src/common/minio/enums/file-status-enum';
@@ -547,9 +549,19 @@ describe('DocumentService', () => {
       } as unknown as CollaboratorEntity;
     }
 
-    /** Transacción simulada que registra lo que se guardó con cada repositorio. */
-    function mockCloseTransaction() {
+    /**
+     * Transacción simulada que registra lo que se guardó con cada repositorio y lo que se insertó en
+     * el historial de huellas (`insert().into(…).values(…).orIgnore()`).
+     */
+    function mockCloseTransaction(
+      update = jest.fn(
+        async (): Promise<{ affected: number }> => ({
+          affected: 1,
+        }),
+      ),
+    ) {
       const saved: { entity: unknown; value: any }[] = [];
+      const inserted: { entity: unknown; value: any; orIgnore: boolean }[] = [];
       const manager = {
         getRepository: (entity: unknown) => ({
           save: jest.fn(async (value: any) => {
@@ -557,8 +569,23 @@ describe('DocumentService', () => {
             saved.push({ entity, value: { ...value } });
             return value;
           }),
+          update,
         }),
+        createQueryBuilder: () => {
+          const row = { entity: undefined as unknown, value: undefined as any };
+          const builder = {
+            insert: () => builder,
+            into: (entity: unknown) => ((row.entity = entity), builder),
+            values: (value: unknown) => ((row.value = value), builder),
+            orIgnore: () => builder,
+            execute: jest.fn(async () => {
+              inserted.push({ ...row, orIgnore: true });
+            }),
+          };
+          return builder;
+        },
       };
+      Object.assign(saved, { inserted, update });
       (documentRepository as any).manager = {
         transaction: jest.fn(async (work: (m: unknown) => unknown) =>
           work(manager),
@@ -636,6 +663,18 @@ describe('DocumentService', () => {
             finalDocumentDigest: FINAL_DIGEST,
           }),
         );
+        // La versión del cierre (la del correo) queda en el historial, en la misma transacción.
+        expect((saved as any).inserted).toEqual([
+          {
+            entity: DocumentFinalDigestEntity,
+            value: {
+              documentId: 'doc-1',
+              digest: FINAL_DIGEST,
+              source: FINAL_DOCUMENT_DIGEST_SOURCE_ENUM.DOCUMENT_CLOSED,
+            },
+            orIgnore: true,
+          },
+        ]);
       },
     );
 
@@ -654,23 +693,57 @@ describe('DocumentService', () => {
       await expect(
         service.finalizeSignedDocument(document, [last], last),
       ).rejects.toThrow();
-      expect(saved).toEqual([]);
+      expect([...saved]).toEqual([]);
+      expect((saved as any).inserted).toEqual([]);
       expect(
         (documentRepository as any).manager.transaction,
       ).not.toHaveBeenCalled();
     });
 
-    it('persistFinalDocumentDigest guarda el digest y falla si el documento no existe', async () => {
+    it('persistFinalDocumentDigest reemplaza la versión vigente y la agrega al historial', async () => {
+      const saved = mockCloseTransaction() as any;
+
       await service.persistFinalDocumentDigest('doc-1', FINAL_DIGEST);
-      expect(documentRepository.update).toHaveBeenCalledWith(
+
+      expect(saved.update).toHaveBeenCalledWith(
         { id: 'doc-1' },
         { finalDocumentDigest: FINAL_DIGEST },
       );
+      expect(saved.inserted).toEqual([
+        expect.objectContaining({
+          entity: DocumentFinalDigestEntity,
+          value: {
+            documentId: 'doc-1',
+            digest: FINAL_DIGEST,
+            source: FINAL_DOCUMENT_DIGEST_SOURCE_ENUM.EVIDENCE_UPDATED,
+          },
+        }),
+      ]);
+    });
 
-      documentRepository.update.mockResolvedValue({ affected: 0 });
+    it('persistFinalDocumentDigest registra el origen indicado (backfill)', async () => {
+      const saved = mockCloseTransaction() as any;
+
+      await service.persistFinalDocumentDigest(
+        'doc-1',
+        FINAL_DIGEST,
+        FINAL_DOCUMENT_DIGEST_SOURCE_ENUM.BACKFILL,
+      );
+
+      expect(saved.inserted[0].value.source).toBe(
+        FINAL_DOCUMENT_DIGEST_SOURCE_ENUM.BACKFILL,
+      );
+    });
+
+    it('persistFinalDocumentDigest falla sin tocar el historial si el documento no existe', async () => {
+      const saved = mockCloseTransaction(
+        jest.fn(async () => ({ affected: 0 })),
+      ) as any;
+
       await expect(
         service.persistFinalDocumentDigest('doc-1', FINAL_DIGEST),
       ).rejects.toBeInstanceOf(NotFoundException);
+      expect(saved.inserted).toEqual([]);
     });
   });
 });

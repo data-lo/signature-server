@@ -49,6 +49,8 @@ import { DocumentEventsProducer } from 'src/kafka/document-events.producer';
 import { PublicSignerData } from './interfaces/responses/document-public-view-response';
 import { AccountMemberService } from 'src/account/account-member.service';
 import { computeFinalDocumentDigest } from './utils/final-document-digest.util';
+import { recordFinalDocumentDigest } from './utils/record-final-document-digest.util';
+import { FINAL_DOCUMENT_DIGEST_SOURCE_ENUM } from './enum/final-document-digest-source.enum';
 import { getNextPendingSigner } from './utils/next-signer.util';
 import { sendToEachAddress } from './utils/send-to-each-address.util';
 import {
@@ -1170,6 +1172,14 @@ export class DocumentService {
           }
 
           await manager.getRepository(DocumentEntity).save(document);
+          // Historial de versiones del PDF final: ésta es la que se adjunta en el correo de
+          // finalización, y tiene que seguir verificando cuando el sellado publique la siguiente.
+          await recordFinalDocumentDigest(
+            manager,
+            document.id,
+            document.finalDocumentDigest,
+            FINAL_DOCUMENT_DIGEST_SOURCE_ENUM.DOCUMENT_CLOSED,
+          );
           await this.closeBiometricReservations.execute(
             {
               documentId: document.id,
@@ -1520,10 +1530,16 @@ export class DocumentService {
    * Guarda el SHA-256 del PDF final recién publicado.
    *
    * Lo usa la fase `UPDATING_EVIDENCE_PDF` del sellado, que vuelve a publicar el PDF final con la
-   * constancia (el cierre lo guarda en su propia transacción, ver `finalizeSignedDocument`).
+   * constancia (el cierre lo guarda en su propia transacción, ver `finalizeSignedDocument`), y el
+   * backfill de huellas de documentos firmados antes de que existieran.
+   *
+   * Reemplaza la versión vigente (`documents.final_document_digest`) y AGREGA la huella al
+   * historial `document_final_digests` en la misma transacción: las versiones anteriores del PDF
+   * final (p. ej. la del correo de cierre) siguen verificando.
    *
    * @param documentId - Documento.
    * @param digest - SHA-256 hex que devolvió `attachSignaturesSheet`.
+   * @param source - Qué publicación produjo esa versión; por omisión la del sellado.
    * @returns Nada.
    *
    * @throws {NotFoundException} Si el documento ya no existe.
@@ -1537,17 +1553,21 @@ export class DocumentService {
   async persistFinalDocumentDigest(
     documentId: string,
     digest: string,
+    source: FINAL_DOCUMENT_DIGEST_SOURCE_ENUM = FINAL_DOCUMENT_DIGEST_SOURCE_ENUM.EVIDENCE_UPDATED,
   ): Promise<void> {
-    const result = await this.documentRepository.update(
-      { id: documentId },
-      { finalDocumentDigest: digest },
-    );
+    await this.documentRepository.manager.transaction(async (manager) => {
+      const result = await manager
+        .getRepository(DocumentEntity)
+        .update({ id: documentId }, { finalDocumentDigest: digest });
 
-    if (!result.affected) {
-      throw new NotFoundException(
-        `El documento con id ${documentId} no se encuentra`,
-      );
-    }
+      if (!result.affected) {
+        throw new NotFoundException(
+          `El documento con id ${documentId} no se encuentra`,
+        );
+      }
+
+      await recordFinalDocumentDigest(manager, documentId, digest, source);
+    });
   }
 
   /** Traduce un colaborador firmante a un renglón de la sección "Firmas" de la hoja. */
