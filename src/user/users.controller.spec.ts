@@ -2,14 +2,14 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { UsersController } from './users.controller';
 import { UploadSignatureImageUseCase } from 'src/signature/applications/upload-signature-image.use-case';
 import { JwtPayload } from 'src/auth/interfaces/jwt-payload.interface';
-import { CheckRfcAvailabilityUseCase } from './applications/check-rfc-availability.use-case';
+import { CheckTaxIdAvailabilityUseCase } from './applications/check-tax-id-availability.use-case';
 import { GetMyProfileUseCase } from './applications/get-my-profile.use-case';
 import { UpdateMyPersonalInformationUseCase } from './applications/update-my-personal-information.use-case';
 import { ChangeMyPasswordUseCase } from './applications/change-my-password.use-case';
 
 describe('UsersController', () => {
   let controller: UsersController;
-  let checkRfcAvailability: { execute: jest.Mock };
+  let checkTaxIdAvailability: { execute: jest.Mock };
   let getMyProfile: { execute: jest.Mock };
   let updateMyPersonalInformation: { execute: jest.Mock };
   let changeMyPassword: { execute: jest.Mock };
@@ -24,7 +24,7 @@ describe('UsersController', () => {
   };
 
   beforeEach(async () => {
-    checkRfcAvailability = { execute: jest.fn() };
+    checkTaxIdAvailability = { execute: jest.fn() };
     getMyProfile = { execute: jest.fn() };
     updateMyPersonalInformation = { execute: jest.fn() };
     changeMyPassword = { execute: jest.fn() };
@@ -34,8 +34,8 @@ describe('UsersController', () => {
       controllers: [UsersController],
       providers: [
         {
-          provide: CheckRfcAvailabilityUseCase,
-          useValue: checkRfcAvailability,
+          provide: CheckTaxIdAvailabilityUseCase,
+          useValue: checkTaxIdAvailability,
         },
         { provide: GetMyProfileUseCase, useValue: getMyProfile },
         {
@@ -106,9 +106,20 @@ describe('UsersController', () => {
     expect(result).toBe(uploadResult);
   });
 
-  it('checkRfc delega en CheckRfcAvailabilityUseCase con el rfc del query param', () => {
+  it('checkTaxId delega en CheckTaxIdAvailabilityUseCase con el taxId del query param', () => {
+    controller.checkTaxId('PELJ850101ABC');
+
+    expect(checkTaxIdAvailability.execute).toHaveBeenCalledWith(
+      'PELJ850101ABC',
+    );
+  });
+
+  /** Alias obsoleto durante la transición: misma consulta con el parámetro anterior. */
+  it('checkRfc (obsoleto) delega en el mismo caso de uso con el rfc del query param', () => {
     controller.checkRfc('PELJ850101ABC');
 
-    expect(checkRfcAvailability.execute).toHaveBeenCalledWith('PELJ850101ABC');
+    expect(checkTaxIdAvailability.execute).toHaveBeenCalledWith(
+      'PELJ850101ABC',
+    );
   });
 });

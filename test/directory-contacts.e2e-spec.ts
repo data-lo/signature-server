@@ -63,7 +63,7 @@ describe('Directorio de contactos (e2e)', () => {
    */
   async function seedUser(key: string): Promise<string> {
     const [info] = await dataSource.query(
-      `INSERT INTO personal_information (name, last_name, curp) VALUES ($1, 'E2E', $2) RETURNING id`,
+      `INSERT INTO personal_information (name, last_name, national_id) VALUES ($1, 'E2E', $2) RETURNING id`,
       [key, `CURP${key}`.slice(0, 18)],
     );
     const [user] = await dataSource.query(

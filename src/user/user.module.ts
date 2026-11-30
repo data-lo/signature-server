@@ -5,7 +5,7 @@ import { ListUsersUseCase } from './applications/list-users.use-case';
 import { GetUserUseCase } from './applications/get-user.use-case';
 import { UpdateUserUseCase } from './applications/update-user.use-case';
 import { DeleteUserUseCase } from './applications/delete-user.use-case';
-import { CheckRfcAvailabilityUseCase } from './applications/check-rfc-availability.use-case';
+import { CheckTaxIdAvailabilityUseCase } from './applications/check-tax-id-availability.use-case';
 import { GetMyProfileUseCase } from './applications/get-my-profile.use-case';
 import { UpdateMyPersonalInformationUseCase } from './applications/update-my-personal-information.use-case';
 import { ChangeMyPasswordUseCase } from './applications/change-my-password.use-case';
@@ -30,7 +30,7 @@ import { AccountModule } from 'src/account/account.module';
     GetUserUseCase,
     UpdateUserUseCase,
     DeleteUserUseCase,
-    CheckRfcAvailabilityUseCase,
+    CheckTaxIdAvailabilityUseCase,
     GetMyProfileUseCase,
     UpdateMyPersonalInformationUseCase,
     ChangeMyPasswordUseCase,

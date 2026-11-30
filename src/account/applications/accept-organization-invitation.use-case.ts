@@ -24,17 +24,17 @@ export class AcceptOrganizationInvitationUseCase {
   ) {}
 
   /**
-   * Une a la persona dueña del RFC a la organización de la invitación.
+   * Une a la persona dueña del identificador fiscal a la organización de la invitación.
    *
    * Lo llaman los dos caminos de `/join`: quien ya tenía cuenta y confirma, y el formulario de
    * registro justo después de crear una cuenta nueva. Toda la lógica vive en
-   * `OrganizationInvitationService.acceptByRfc`.
+   * `OrganizationInvitationService.acceptByTaxId`.
    *
    * @param token - Token de la invitación.
-   * @param rfc - RFC de quien se une.
+   * @param taxId - Identificador fiscal (en México, el RFC) de quien se une.
    * @returns Confirmación, sin datos.
    *
-   * @throws {NotFoundException} (404) Token inexistente o RFC sin cuenta.
+   * @throws {NotFoundException} (404) Token inexistente o identificador fiscal sin cuenta.
    * @throws {ConflictException} (409) Invitación ya usada, o la persona ya es miembro activo.
    * @throws {GoneException} (410) Invitación expirada.
    *
@@ -43,8 +43,8 @@ export class AcceptOrganizationInvitationUseCase {
    * await acceptInvitation.execute(token, 'XAXX010101000');
    * ```
    */
-  async execute(token: string, rfc: string): Promise<BaseResponse<null>> {
-    await this.organizationInvitationService.acceptByRfc(token, rfc);
+  async execute(token: string, taxId: string): Promise<BaseResponse<null>> {
+    await this.organizationInvitationService.acceptByTaxId(token, taxId);
 
     return {
       success: true,

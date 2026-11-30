@@ -1640,7 +1640,7 @@ describe('casos de uso de documentos', () => {
       });
     });
 
-    it('devuelve el RFC del creador (join a personal_information) junto al nombre en cada documento', async () => {
+    it('devuelve el identificador fiscal del creador (join a personal_information) junto al nombre en cada documento', async () => {
       const qb = createMockQueryBuilder(
         [
           {
@@ -1654,7 +1654,7 @@ describe('casos de uso de documentos', () => {
             requestedBy: {
               firstName: 'Sara',
               lastName: 'Ramírez',
-              personalInformation: { rfc: 'SARA850315HN2' },
+              personalInformation: { taxId: 'SARA850315HN2' },
             },
           },
         ],
@@ -1670,12 +1670,14 @@ describe('casos de uso de documentos', () => {
       expect(result.items[0]).toEqual(
         expect.objectContaining({
           creator: 'Sara Ramírez',
+          creatorTaxId: 'SARA850315HN2',
+          // Alias obsoleto durante la transición.
           creatorRfc: 'SARA850315HN2',
         }),
       );
     });
 
-    it('deja `creatorRfc` en null si el creador todavía no registró su RFC, sin romper el listado', async () => {
+    it('deja `creatorTaxId` (y su alias `creatorRfc`) en null si el creador todavía no registró su RFC, sin romper el listado', async () => {
       const qb = createMockQueryBuilder(
         [
           {
@@ -1695,7 +1697,7 @@ describe('casos de uso de documentos', () => {
       const result = await list({}, qb);
 
       expect(result.items[0]).toEqual(
-        expect.objectContaining({ creatorRfc: null }),
+        expect.objectContaining({ creatorTaxId: null, creatorRfc: null }),
       );
     });
 

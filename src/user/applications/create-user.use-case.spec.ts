@@ -10,7 +10,7 @@ describe('CreateUserUseCase', () => {
   let userService: {
     assertEmailNotTaken: jest.Mock;
     assertCurpNotTaken: jest.Mock;
-    assertRfcNotTaken: jest.Mock;
+    assertTaxIdNotTaken: jest.Mock;
     saveNewUser: jest.Mock;
     sanitize: jest.Mock;
   };
@@ -28,7 +28,7 @@ describe('CreateUserUseCase', () => {
     userService = {
       assertEmailNotTaken: jest.fn().mockResolvedValue(undefined),
       assertCurpNotTaken: jest.fn().mockResolvedValue(undefined),
-      assertRfcNotTaken: jest.fn().mockResolvedValue(undefined),
+      assertTaxIdNotTaken: jest.fn().mockResolvedValue(undefined),
       saveNewUser: jest
         .fn()
         .mockResolvedValue({ id: 'user-1', password: 'hashed' }),
@@ -54,7 +54,9 @@ describe('CreateUserUseCase', () => {
     expect(userService.assertCurpNotTaken).toHaveBeenCalledWith(
       'PELJ850101HDFRNN08',
     );
-    expect(userService.assertRfcNotTaken).toHaveBeenCalledWith('PELJ850101ABC');
+    expect(userService.assertTaxIdNotTaken).toHaveBeenCalledWith(
+      'PELJ850101ABC',
+    );
     expect(userService.saveNewUser).toHaveBeenCalledWith(dto);
     expect(result.success).toBe(true);
   });
@@ -88,7 +90,7 @@ describe('CreateUserUseCase', () => {
   });
 
   it('no intenta guardar si el RFC ya esta en uso', async () => {
-    userService.assertRfcNotTaken.mockRejectedValue(new ConflictException());
+    userService.assertTaxIdNotTaken.mockRejectedValue(new ConflictException());
 
     await expect(useCase.execute(dto)).rejects.toThrow(ConflictException);
     expect(userService.saveNewUser).not.toHaveBeenCalled();
@@ -102,7 +104,7 @@ describe('CreateUserUseCase', () => {
     } as never);
 
     expect(userService.assertCurpNotTaken).not.toHaveBeenCalled();
-    expect(userService.assertRfcNotTaken).not.toHaveBeenCalled();
+    expect(userService.assertTaxIdNotTaken).not.toHaveBeenCalled();
     expect(userService.saveNewUser).toHaveBeenCalled();
   });
 });

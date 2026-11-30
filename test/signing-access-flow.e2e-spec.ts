@@ -480,7 +480,7 @@ describe('Acceso a la firma desde correo y portal del tercero (e2e)', () => {
     );
     ids.org = organization.id;
     const [info] = await dataSource.query(
-      `INSERT INTO personal_information (name, last_name, curp) VALUES ('actor', 'E2E', 'CURPACTOR000000000') RETURNING id`,
+      `INSERT INTO personal_information (name, last_name, national_id) VALUES ('actor', 'E2E', 'CURPACTOR000000000') RETURNING id`,
     );
     const [actor] = await dataSource.query(
       `INSERT INTO users (first_name, last_name, email, roles, national_id, password, personal_information_id)

@@ -36,6 +36,11 @@ import {
 } from 'src/common/utils/format-person-name.util';
 import { EmailVerificationCodeService } from './email-verification-code.service';
 import { insertProvisionedUser } from './utils/insert-provisioned-user.util';
+import {
+  normalizeCountry,
+  normalizePersonalIdentifier,
+  resolveTaxIdInput,
+} from './utils/personal-identifiers.util';
 import { SignupPendingVerificationData } from './interfaces/response/signup-pending-verification-response';
 
 @Injectable()
@@ -64,7 +69,8 @@ export class UserService {
    * huérfana que nadie volvería a referenciar.
    *
    * La normalización a mayúsculas/minúsculas se hace acá y no en el caso de uso porque es la
-   * forma canónica con la que la columna se consulta después (ver `isRfcRegistered`).
+   * forma canónica con la que la columna se consulta después (ver `isTaxIdRegistered`). El
+   * identificador fiscal llega en `taxId` o, de un cliente anterior, en el obsoleto `rfc`.
    */
   async saveNewUser(createUserDto: CreateUserDto): Promise<UserEntity> {
     const queryRunner = this.dataSource.createQueryRunner();
@@ -76,8 +82,11 @@ export class UserService {
         queryRunner.manager.create(PersonalInformationEntity, {
           name: formatOptionalPersonName(createUserDto.firstName),
           lastName: formatOptionalPersonName(createUserDto.lastName),
-          curp: createUserDto.nationalId?.toUpperCase(),
-          rfc: createUserDto.rfc?.toUpperCase(),
+          nationalId: createUserDto.nationalId
+            ? normalizePersonalIdentifier(createUserDto.nationalId)
+            : null,
+          taxId: taxIdOrNull(resolveTaxIdInput(createUserDto)),
+          country: normalizeCountry(createUserDto.country),
         }),
       );
 
@@ -201,7 +210,8 @@ export class UserService {
         personalInformation: {
           phoneNumber: true,
           secondaryEmail: true,
-          rfc: true,
+          taxId: true,
+          country: true,
         },
         ...(withSignature && {
           signature: {
@@ -252,7 +262,10 @@ export class UserService {
       ...sanitizedUser,
       phoneNumber: personalInformation?.phoneNumber ?? null,
       secondaryEmail: personalInformation?.secondaryEmail ?? null,
-      rfc: personalInformation?.rfc ?? null,
+      taxId: personalInformation?.taxId ?? null,
+      country: personalInformation?.country ?? null,
+      /** @deprecated Alias de `taxId` durante la transición; se retirará. */
+      rfc: personalInformation?.taxId ?? null,
       /**
        * Derivada explícita, igual que en el snapshot de `GET /users/me`: el frontend decide con
        * ella si habilita las acciones de firma Simple, y calcularla de este lado evita que cada
@@ -455,11 +468,13 @@ export class UserService {
       lastName: string;
       email: string;
       nationalId: string;
-      rfc: string;
+      taxId: string;
+      country?: string;
     },
     hashedPassword: string,
   ): Promise<BaseResponse<SignupPendingVerificationData>> {
-    const curp = dto.nationalId.toUpperCase();
+    const curp = normalizePersonalIdentifier(dto.nationalId);
+    const taxId = normalizePersonalIdentifier(dto.taxId);
 
     // A diferencia del antiguo assertCurpNotTaken (que solo miraba isActive), aquí importa el
     // estado de verificación: un CURP con una pre-cuenta sin verificar no es un duplicado real,
@@ -507,7 +522,7 @@ export class UserService {
       );
     }
 
-    await this.assertRfcNotTaken(dto.rfc.toUpperCase());
+    await this.assertTaxIdNotTaken(taxId);
 
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
@@ -520,8 +535,9 @@ export class UserService {
         queryRunner.manager.create(PersonalInformationEntity, {
           name: formatPersonName(dto.firstName),
           lastName: formatPersonName(dto.lastName),
-          curp,
-          rfc: dto.rfc.toUpperCase(),
+          nationalId: curp,
+          taxId,
+          country: normalizeCountry(dto.country),
         }),
       );
 
@@ -594,12 +610,20 @@ export class UserService {
       firstName?: string;
       lastName?: string;
       nationalId?: string;
-      rfc?: string;
+      taxId?: string;
+      country?: string;
     },
   ): Promise<BaseResponse<SignupPendingVerificationData>> {
     const nextEmail = changes.email?.toLowerCase() ?? user.email;
-    const nextCurp = changes.nationalId?.toUpperCase() ?? user.nationalId;
-    const nextRfc = changes.rfc?.toUpperCase();
+    const nextCurp = changes.nationalId
+      ? normalizePersonalIdentifier(changes.nationalId)
+      : user.nationalId;
+    const nextTaxId = changes.taxId
+      ? normalizePersonalIdentifier(changes.taxId)
+      : undefined;
+    const nextCountry = changes.country
+      ? normalizeCountry(changes.country)
+      : undefined;
 
     const emailChanged = nextEmail !== user.email;
     const curpChanged = nextCurp !== user.nationalId;
@@ -633,11 +657,14 @@ export class UserService {
         where: { id: user.personalInformationId },
       });
 
-    if (nextRfc && nextRfc !== personalInformation?.rfc) {
-      const existingByRfc = await this.personalInformationRepository.findOne({
-        where: { rfc: nextRfc },
+    if (nextTaxId && nextTaxId !== personalInformation?.taxId) {
+      const existingByTaxId = await this.personalInformationRepository.findOne({
+        where: { taxId: nextTaxId },
       });
-      if (existingByRfc && existingByRfc.id !== user.personalInformationId) {
+      if (
+        existingByTaxId &&
+        existingByTaxId.id !== user.personalInformationId
+      ) {
         throw new ConflictException(
           'Ya existe un usuario registrado con ese RFC',
         );
@@ -665,8 +692,12 @@ export class UserService {
       ...(changes.lastName && {
         lastName: formatPersonName(changes.lastName),
       }),
-      ...(curpChanged && { curp: nextCurp }),
-      ...(nextRfc && { rfc: nextRfc }),
+      ...(curpChanged && { nationalId: nextCurp }),
+      ...(nextTaxId && { taxId: nextTaxId }),
+      ...(nextCountry &&
+        nextCountry !== personalInformation?.country && {
+          country: nextCountry,
+        }),
     };
 
     try {
@@ -814,7 +845,11 @@ export class UserService {
         SIGNING_CREDENTIAL_STATUS_ENUM.CONFIGURED,
       identityVerifiedAt: user.identityVerifiedAt,
       personalInformation: {
-        rfc: personalInformation?.rfc ?? null,
+        nationalId: personalInformation?.nationalId ?? null,
+        taxId: personalInformation?.taxId ?? null,
+        country: personalInformation?.country ?? null,
+        /** @deprecated Alias de `taxId` durante la transición; se retirará. */
+        rfc: personalInformation?.taxId ?? null,
         phoneNumber: personalInformation?.phoneNumber ?? null,
         secondaryEmail: personalInformation?.secondaryEmail ?? null,
       },
@@ -851,7 +886,7 @@ export class UserService {
   async readCachedProfile(curp: string): Promise<unknown | null> {
     const raw = await this.redisService.get(curp);
 
-    return raw ? JSON.parse(raw) : null;
+    return raw ? withPersonalIdentifierAliases(JSON.parse(raw)) : null;
   }
 
   /**
@@ -891,13 +926,21 @@ export class UserService {
   }
 
   /**
-   * Si algún registro de información personal ya usa ese RFC. Se normaliza a mayúsculas porque
-   * la columna guarda el RFC en su forma canónica y una consulta en minúsculas no encontraría
-   * nada.
+   * Si algún registro de información personal ya usa ese identificador fiscal. Se normaliza
+   * porque la columna lo guarda en su forma canónica (mayúsculas, sin espacios en los extremos) y
+   * una consulta en minúsculas no encontraría nada.
+   *
+   * @param taxId - Identificador fiscal tal como se capturó.
+   * @returns `true` si ya pertenece a una ficha.
+   *
+   * @example
+   * ```ts
+   * await userService.isTaxIdRegistered('pelj850101abc');
+   * ```
    */
-  async isRfcRegistered(rfc: string): Promise<boolean> {
+  async isTaxIdRegistered(taxId: string): Promise<boolean> {
     const existing = await this.personalInformationRepository.findOne({
-      where: { rfc: rfc.toUpperCase() },
+      where: { taxId: normalizePersonalIdentifier(taxId) },
     });
 
     return !!existing;
@@ -915,10 +958,23 @@ export class UserService {
     }
   }
 
-  /** Lanza ConflictException si ya existe un registro de información personal con ese RFC. */
-  async assertRfcNotTaken(rfc: string): Promise<void> {
+  /**
+   * Lanza ConflictException si ya existe un registro de información personal con ese
+   * identificador fiscal. La unicidad es global, como lo era la del RFC.
+   *
+   * @param taxId - Identificador fiscal ya normalizado.
+   * @returns Nada.
+   *
+   * @throws {ConflictException} Si otra ficha ya lo usa.
+   *
+   * @example
+   * ```ts
+   * await userService.assertTaxIdNotTaken('PELJ850101ABC');
+   * ```
+   */
+  async assertTaxIdNotTaken(taxId: string): Promise<void> {
     const existing = await this.personalInformationRepository.findOne({
-      where: { rfc },
+      where: { taxId },
     });
     if (existing) {
       throw new ConflictException(
@@ -926,4 +982,51 @@ export class UserService {
       );
     }
   }
+}
+
+/**
+ * Normaliza un identificador fiscal opcional para guardarlo: `null` si no vino.
+ *
+ * @param taxId - Identificador recibido (de `taxId` o del obsoleto `rfc`).
+ * @returns El identificador en forma canónica, o `null`.
+ *
+ * @example
+ * ```ts
+ * taxIdOrNull(' pelj850101abc '); // 'PELJ850101ABC'
+ * taxIdOrNull(undefined); // null
+ * ```
+ */
+function taxIdOrNull(taxId: string | undefined): string | null {
+  return taxId ? normalizePersonalIdentifier(taxId) : null;
+}
+
+/**
+ * Completa un snapshot del perfil cacheado en Redis con los nombres nuevos y los obsoletos de los
+ * identificadores. Los snapshots escritos antes del renombre sólo traen `personalInformation.rfc`;
+ * los nuevos traen `taxId` (y `rfc` como alias). Así `GET /users/me` responde la misma forma sin
+ * esperar a que caduque o se reescriba el cache.
+ *
+ * @param snapshot - Snapshot leído de Redis.
+ * @returns El mismo snapshot con `personalInformation.taxId` y `rfc` presentes.
+ *
+ * @example
+ * ```ts
+ * withPersonalIdentifierAliases({ personalInformation: { rfc: 'PELJ850101ABC' } });
+ * // { personalInformation: { rfc: 'PELJ850101ABC', taxId: 'PELJ850101ABC' } }
+ * ```
+ */
+export function withPersonalIdentifierAliases(snapshot: unknown): unknown {
+  if (!snapshot || typeof snapshot !== 'object') {
+    return snapshot;
+  }
+  const profile = snapshot as { personalInformation?: Record<string, unknown> };
+  const personalInformation = profile.personalInformation;
+  if (!personalInformation || typeof personalInformation !== 'object') {
+    return snapshot;
+  }
+  const taxId = personalInformation.taxId ?? personalInformation.rfc ?? null;
+  return {
+    ...profile,
+    personalInformation: { ...personalInformation, taxId, rfc: taxId },
+  };
 }

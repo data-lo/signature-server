@@ -137,8 +137,8 @@ describe('IntegrationCreatorService', () => {
       expect(personalInformation.create).toHaveBeenCalledWith({
         name: 'Ana',
         lastName: 'López',
-        curp: null,
-        rfc: null,
+        nationalId: null,
+        taxId: null,
       });
       expect(manager.getRepository).toHaveBeenCalledWith(
         PersonalInformationEntity,

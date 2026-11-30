@@ -62,7 +62,7 @@ function simpleSigner(overrides: Partial<CollaboratorEntity> = {}) {
         email: 'firmante@example.com',
         nationalId: 'CURPDELREGISTRO001',
         personalInformation: {
-          curp: 'CURPCANONICA000001',
+          nationalId: 'CURPCANONICA000001',
           frontImageKey: FRONT_IMAGE_KEY,
           backImageKey: BACK_IMAGE_KEY,
         },
@@ -312,7 +312,7 @@ describe('GetPublicDocumentAuditXmlUseCase', () => {
           user: {
             email: 'firmante@example.com',
             nationalId: 'CURPDELREGISTRO001',
-            personalInformation: { curp: 'CURPCANONICA000001' },
+            personalInformation: { nationalId: 'CURPCANONICA000001' },
             signature: null,
           },
         },
@@ -388,7 +388,7 @@ describe('GetPublicDocumentAuditXmlUseCase', () => {
             email: 'firmante@example.com',
             nationalId: 'CURPDELREGISTRO001',
             personalInformation: {
-              curp: 'CURPCANONICA000001',
+              nationalId: 'CURPCANONICA000001',
               frontImageKey: FRONT_IMAGE_KEY,
               backImageKey: null,
             },
