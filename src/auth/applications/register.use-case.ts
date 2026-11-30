@@ -6,6 +6,7 @@ import { TurnstileService } from 'src/common/turnstile/turnstile.service';
 import { UserService } from 'src/user/user.service';
 
 import { RegisterDto } from '../dto/register.dto';
+import { resolveTaxIdInput } from 'src/user/utils/personal-identifiers.util';
 
 /**
  * `POST /auth/register`: alta pública de una cuenta.
@@ -48,7 +49,11 @@ export class RegisterUseCase {
     await this.turnstileService.verifyToken(dto.turnstileToken);
 
     const hashedPassword = await this.passwordService.hash(dto.password);
-    const result = await this.userService.createFromSignup(dto, hashedPassword);
+    // `taxId`, o el obsoleto `rfc` de un cliente anterior; el DTO exige uno de los dos.
+    const result = await this.userService.createFromSignup(
+      { ...dto, taxId: resolveTaxIdInput(dto) as string },
+      hashedPassword,
+    );
 
     return result;
   }

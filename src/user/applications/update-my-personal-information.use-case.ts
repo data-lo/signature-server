@@ -3,7 +3,10 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { BaseResponse } from 'src/interfaces/api-response.dto';
 
 import { UpdatePersonalInformationDto } from '../dto/update-personal-information.dto';
-import { PersonalInformationEntity } from '../entities/personal-information.entity';
+import {
+  PersonalInformationData,
+  toPersonalInformationData,
+} from '../interfaces/response/personal-information-response';
 import { UserService } from '../user.service';
 
 /**
@@ -20,7 +23,7 @@ export class UpdateMyPersonalInformationUseCase {
   async execute(
     userId: string,
     dto: UpdatePersonalInformationDto,
-  ): Promise<BaseResponse<PersonalInformationEntity>> {
+  ): Promise<BaseResponse<PersonalInformationData>> {
     const user = await this.userService.findOneWithPersonalInformation(userId);
     if (!user) {
       throw new NotFoundException(`Usuario con ID ${userId} no encontrado`);
@@ -36,7 +39,7 @@ export class UpdateMyPersonalInformationUseCase {
     return {
       success: true,
       message: 'Información personal actualizada correctamente',
-      data: updated,
+      data: toPersonalInformationData(updated),
     };
   }
 }

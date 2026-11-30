@@ -3,13 +3,16 @@ import { ApiOperation, ApiParam, ApiResponse } from '@nestjs/swagger';
 import { BaseResponse } from 'src/interfaces/api-response.dto';
 import { NotFoundResponse } from 'src/interfaces/api-response.dto';
 
-/** `POST /api/v1/organizations/invitations/:token/accept` — alta de membresía por RFC. */
+/**
+ * `POST /api/v1/organizations/invitations/:token/accept` — alta de membresía por identificador
+ * fiscal (`taxId`; el campo obsoleto `rfc` se sigue aceptando durante la transición).
+ */
 export function ApiAcceptInvitation() {
   return applyDecorators(
     ApiOperation({
       summary: 'Aceptar una invitación (usuario ya registrado)',
       description:
-        'Público (sin JWT) — Camino A de la historia: resuelve al usuario por RFC (no requiere sesión iniciada) y crea su membresía en la organización.',
+        'Público (sin JWT) — Camino A de la historia: resuelve al usuario por su identificador fiscal taxId —en México, el RFC; el campo obsoleto rfc se sigue aceptando— (no requiere sesión iniciada) y crea su membresía en la organización.',
     }),
     ApiParam({ name: 'token', description: 'Token de la invitación' }),
     ApiResponse({
@@ -20,7 +23,7 @@ export function ApiAcceptInvitation() {
     ApiResponse({
       status: 404,
       description:
-        'Invitación no encontrada, o ningún usuario registrado con ese RFC',
+        'Invitación no encontrada, o ningún usuario registrado con ese identificador fiscal',
       type: NotFoundResponse,
     }),
     ApiResponse({

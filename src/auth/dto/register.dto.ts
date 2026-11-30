@@ -1,5 +1,14 @@
-import { ApiProperty } from '@nestjs/swagger';
-import { IsEmail, IsNotEmpty, IsString, Length } from 'class-validator';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
+import {
+  IsEmail,
+  IsISO31661Alpha2,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  ValidateIf,
+} from 'class-validator';
+import { IsPersonalIdentifierForCountry } from 'src/user/utils/personal-identifiers.util';
 import { Match } from '../validators/match.decorator';
 
 export class RegisterDto {
@@ -23,21 +32,49 @@ export class RegisterDto {
 
   @ApiProperty({
     example: 'PELJ850101HDFRNN08',
-    description: 'CURP del usuario (18 caracteres alfanuméricos)',
+    description:
+      'Identificador nacional del usuario en su país (country). En México, la CURP (18 caracteres).',
   })
   @IsString()
   @IsNotEmpty()
-  @Length(18, 18)
+  @IsPersonalIdentifierForCountry('nationalId')
   nationalId: string;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     example: 'PELJ850101ABC',
-    description: 'RFC del usuario (12 o 13 caracteres alfanuméricos)',
+    description:
+      'Identificador fiscal del usuario en su país (country). En México, el RFC (12 o 13 caracteres). Obligatorio, salvo que un cliente anterior envíe el campo obsoleto rfc.',
   })
+  @ValidateIf((dto: RegisterDto) => dto.rfc === undefined)
   @IsString()
   @IsNotEmpty()
-  @Length(12, 13)
-  rfc: string;
+  @IsPersonalIdentifierForCountry('taxId')
+  taxId?: string;
+
+  @ApiPropertyOptional({
+    example: 'PELJ850101ABC',
+    deprecated: true,
+    description:
+      'Obsoleto: usar taxId. Se acepta durante la transición para clientes anteriores; si llegan ambos, gana taxId.',
+  })
+  @ValidateIf(
+    (dto: RegisterDto) => dto.taxId === undefined && dto.rfc !== undefined,
+  )
+  @IsString()
+  @IsPersonalIdentifierForCountry('taxId')
+  rfc?: string;
+
+  @ApiPropertyOptional({
+    example: 'MX',
+    description:
+      'País (ISO 3166-1 alfa-2) que emitió nationalId y taxId; decide cómo se validan. Por omisión, MX: CURP de 18 caracteres y RFC de 12 o 13. Para otros países se acepta cualquier identificador de 3 a 30 letras, números, espacios, puntos, guiones o diagonales.',
+  })
+  @IsOptional()
+  @Transform(({ value }) =>
+    typeof value === 'string' ? value.trim().toUpperCase() : value,
+  )
+  @IsISO31661Alpha2({ message: 'country debe ser un código ISO 3166-1 alfa-2' })
+  country?: string;
 
   @ApiProperty({
     example: 'mi gato duerme en la azotea',

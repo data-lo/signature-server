@@ -279,7 +279,7 @@ describe('casos de uso de invitaciones a organización', () => {
       await acceptInvitation.execute('token-1', 'rfc123456789');
 
       expect(userRepository.findOne).toHaveBeenCalledWith({
-        where: { personalInformation: { rfc: 'RFC123456789' } },
+        where: { personalInformation: { taxId: 'RFC123456789' } },
         relations: { personalInformation: true },
       });
       expect(accountRepository.save).toHaveBeenCalledWith(

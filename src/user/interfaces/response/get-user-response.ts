@@ -74,8 +74,26 @@ export class UserGetData {
 
   @ApiProperty({
     example: 'PELJ850101ABC',
-    description: 'RFC del usuario (información personal)',
+    description:
+      'Identificador fiscal del usuario (personal_information.tax_id; en México, el RFC)',
     nullable: true,
+  })
+  taxId: string | null;
+
+  @ApiProperty({
+    example: 'MX',
+    description:
+      'País (ISO 3166-1 alfa-2) que emitió los identificadores del usuario',
+    nullable: true,
+  })
+  country: string | null;
+
+  /** @deprecated Usar `taxId`. */
+  @ApiProperty({
+    example: 'PELJ850101ABC',
+    nullable: true,
+    deprecated: true,
+    description: 'Obsoleto: alias de taxId durante la transición.',
   })
   rfc: string | null;
 

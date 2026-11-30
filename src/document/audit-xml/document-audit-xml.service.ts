@@ -283,10 +283,11 @@ export class DocumentAuditXmlService {
       // El correo de la cuenta vinculada manda; el de la fila de colaborador es el de la
       // invitación y sólo existe mientras esa cuenta no se ha vinculado.
       email: user?.email ?? collaborator.email ?? null,
-      // La CURP canónica vive en `personal_information`; `users.national_id` es la copia del
-      // registro y sólo respalda a las filas donde la canónica falta (mismo criterio que el envío
-      // de firmas simples a Seal Service).
-      curp: user?.personalInformation?.curp ?? user?.nationalId ?? null,
+      // La CURP canónica vive en `personal_information.national_id`; `users.national_id` es la
+      // copia del registro y sólo respalda a las filas donde la canónica falta (mismo criterio que
+      // el envío de firmas simples a Seal Service). El nodo del XML sigue llamándose `curp`: es el
+      // esquema publicado y entra en la huella de verificación.
+      curp: user?.personalInformation?.nationalId ?? user?.nationalId ?? null,
       signedAt: toIsoStringOrNull(collaborator.resolvedAt),
       signatureType: collaborator.signatureType ?? null,
       status: collaborator.status,
