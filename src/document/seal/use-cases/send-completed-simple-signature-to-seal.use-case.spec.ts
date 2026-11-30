@@ -7,7 +7,9 @@ import {
   IncompleteSimpleSignatureDataException,
   SealPersistenceException,
   SealProviderUnavailableException,
+  UnsupportedIdentityDocumentTypeException,
 } from '../exceptions/seal.exceptions';
+import { IDENTITY_DOCUMENT_TYPE_ENUM } from 'src/user/enums/identity-document-type.enum';
 import { SealDocumentResponse } from '../interfaces/seal-document-response.interface';
 import {
   SEALING_REQUEST_SNAPSHOT_VERSION,
@@ -45,11 +47,30 @@ const SNAPSHOT: SimpleSealingRequestSnapshot = {
         usedAt: '2026-11-19T16:58:00.000Z',
       },
       signatureImageObjectKey: 'snapshots/rubrica-c-1.png',
+      identityDocumentType: IDENTITY_DOCUMENT_TYPE_ENUM.NATIONAL_ID,
       identityDocumentFrontImageKey: 'ine/front-c-1',
       identityDocumentBackImageKey: 'ine/back-c-1',
     },
   ],
 };
+
+/**
+ * Snapshot del mismo documento con el primer firmante cambiado.
+ *
+ * @param overrides - Campos del firmante a reemplazar.
+ * @returns Un snapshot nuevo; `SNAPSHOT` no se toca.
+ *
+ * @example
+ * snapshotWithSigner({ identityDocumentType: IDENTITY_DOCUMENT_TYPE_ENUM.PASSPORT });
+ */
+function snapshotWithSigner(
+  overrides: Record<string, unknown>,
+): SimpleSealingRequestSnapshot {
+  return {
+    ...SNAPSHOT,
+    signatures: [{ ...SNAPSHOT.signatures[0], ...overrides }],
+  } as SimpleSealingRequestSnapshot;
+}
 
 const RESPONSE: SealDocumentResponse = {
   documentId: 'doc-1',
@@ -135,6 +156,7 @@ describe('SendCompletedSimpleSignatureToSealUseCase', () => {
       signatures: [
         {
           curp: 'PEAJ800101HDFRRN09',
+          identityDocumentType: 'NATIONAL_ID',
           email: 'firmante@correo.example',
           name: 'Juan',
           lastName: 'Pérez',
@@ -185,9 +207,130 @@ describe('SendCompletedSimpleSignatureToSealUseCase', () => {
     expect(
       sentDto.signatures[0].signatureMedia.identityDocumentFrontImage,
     ).toBe('');
-    expect(sentDto.signatures[0].signatureMedia.identityDocumentBackImage).toBe(
-      '',
+    expect(sentDto.signatures[0].signatureMedia).not.toHaveProperty(
+      'identityDocumentBackImage',
     );
+  });
+
+  describe('tipo de documento de identidad', () => {
+    it('un pasaporte envía sólo la página de datos, sin el campo de la trasera', async () => {
+      const sent = captureSentDto();
+
+      await useCase.execute(
+        snapshotWithSigner({
+          identityDocumentType: IDENTITY_DOCUMENT_TYPE_ENUM.PASSPORT,
+          identityDocumentFrontImageKey: 'pasaporte/datos-c-1',
+          identityDocumentBackImageKey: null,
+        }),
+      );
+
+      const signature = (sent.current as any).signatures[0];
+      expect(signature.identityDocumentType).toBe('PASSPORT');
+      expect(signature.signatureMedia).toEqual({
+        signatureImage: PNG.toString('base64'),
+        identityDocumentFrontImage: JPEG.toString('base64'),
+      });
+      expect(minioService.getSensitiveObject).toHaveBeenCalledTimes(1);
+      expect(minioService.getSensitiveObject).toHaveBeenCalledWith(
+        BUCKET_TYPES_ENUM.IDENTITY_DOCUMENTS,
+        'pasaporte/datos-c-1',
+      );
+    });
+
+    it('un pasaporte con trasera guardada la envía también', async () => {
+      const sent = captureSentDto();
+
+      await useCase.execute(
+        snapshotWithSigner({
+          identityDocumentType: IDENTITY_DOCUMENT_TYPE_ENUM.PASSPORT,
+        }),
+      );
+
+      expect(
+        (sent.current as any).signatures[0].signatureMedia
+          .identityDocumentBackImage,
+      ).toBe(JPEG.toString('base64'));
+    });
+
+    /** Snapshots congelados antes de admitir pasaportes: todos eran INE con dos caras. */
+    it('un snapshot sin tipo se envía como NATIONAL_ID con las dos caras', async () => {
+      const sent = captureSentDto();
+      const legacy = snapshotWithSigner({});
+      delete (legacy.signatures[0] as any).identityDocumentType;
+
+      await useCase.execute(legacy);
+
+      const signature = (sent.current as any).signatures[0];
+      expect(signature.identityDocumentType).toBe('NATIONAL_ID');
+      expect(signature.signatureMedia.identityDocumentBackImage).toBe(
+        JPEG.toString('base64'),
+      );
+    });
+
+    it.each([
+      [
+        'una INE sin trasera',
+        {
+          identityDocumentType: IDENTITY_DOCUMENT_TYPE_ENUM.NATIONAL_ID,
+          identityDocumentBackImageKey: null,
+        },
+        'falta la imagen trasera de la INE verificada del firmante c-1',
+      ],
+      [
+        'una INE sin frontal',
+        {
+          identityDocumentType: IDENTITY_DOCUMENT_TYPE_ENUM.NATIONAL_ID,
+          identityDocumentFrontImageKey: '',
+        },
+        'falta la imagen frontal de la INE verificada del firmante c-1',
+      ],
+      [
+        'un pasaporte sin página de datos',
+        {
+          identityDocumentType: IDENTITY_DOCUMENT_TYPE_ENUM.PASSPORT,
+          identityDocumentFrontImageKey: '',
+          identityDocumentBackImageKey: null,
+        },
+        'falta la imagen de la página de datos del pasaporte verificado del firmante c-1',
+      ],
+    ])(
+      'rechaza %s sin descargar ni llamar al proveedor',
+      async (_caso, overrides, message) => {
+        const error = await useCase
+          .execute(snapshotWithSigner(overrides))
+          .catch((e: Error) => e);
+
+        expect(error).toBeInstanceOf(IncompleteSimpleSignatureDataException);
+        expect((error as Error).message).toContain(message);
+        expect(minioService.getSensitiveObject).not.toHaveBeenCalled();
+        expect(sealApiService.sendSimpleSignatures).not.toHaveBeenCalled();
+      },
+    );
+
+    it('rechaza un tipo desconocido con un error claro sin llamar al proveedor', async () => {
+      const error = await useCase
+        .execute(snapshotWithSigner({ identityDocumentType: 'DRIVER_LICENSE' }))
+        .catch((e: Error) => e);
+
+      expect(error).toBeInstanceOf(UnsupportedIdentityDocumentTypeException);
+      expect((error as Error).message).toContain(
+        '(DRIVER_LICENSE) no se reconoce; se admite NATIONAL_ID o PASSPORT',
+      );
+      expect(sealApiService.sendSimpleSignatures).not.toHaveBeenCalled();
+    });
+
+    it('nombra la página de datos si la imagen del pasaporte no es válida', async () => {
+      minioService.getSensitiveObject.mockResolvedValue(Buffer.from('texto'));
+
+      await expect(
+        useCase.execute(
+          snapshotWithSigner({
+            identityDocumentType: IDENTITY_DOCUMENT_TYPE_ENUM.PASSPORT,
+            identityDocumentBackImageKey: null,
+          }),
+        ),
+      ).rejects.toThrow('la imagen de la página de datos del pasaporte válida');
+    });
   });
 
   it('persiste la constancia con el mapper común', async () => {
