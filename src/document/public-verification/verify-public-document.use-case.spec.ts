@@ -1,5 +1,6 @@
 import { Logger } from '@nestjs/common';
 
+import { DocumentFinalDigestEntity } from '../entities/document-final-digest.entity';
 import {
   VERIFICATION_ARTIFACT_TYPE_ENUM,
   VERIFICATION_MESSAGES,
@@ -93,16 +94,21 @@ describe('VerifyPublicDocumentUseCase', () => {
     });
   });
 
-  it('PDF con final_document_digest registrado → VALID', async () => {
+  it('PDF con cualquier versión publicada registrada en el historial → VALID', async () => {
     query.getOne.mockResolvedValue(SIGNED_DOCUMENT);
 
     const { data } = await useCase.execute(PDF);
 
-    expect(query.where).toHaveBeenCalledWith(
-      'document.finalDocumentDigest = :digest',
-      { digest: DIGEST },
+    // Se busca en el historial, no en la columna de la versión vigente: el sellado la reemplaza y
+    // la copia del correo de cierre dejaba de verificar.
+    expect(query.innerJoin).toHaveBeenCalledWith(
+      DocumentFinalDigestEntity,
+      'finalDigest',
+      'finalDigest.documentId = document.id',
     );
-    expect(query.innerJoin).not.toHaveBeenCalled();
+    expect(query.where).toHaveBeenCalledWith('finalDigest.digest = :digest', {
+      digest: DIGEST,
+    });
     expect(data.status).toBe(VERIFICATION_STATUS_ENUM.VALID);
     expect(data.artifactType).toBe(
       VERIFICATION_ARTIFACT_TYPE_ENUM.FINAL_DOCUMENT,

@@ -25,6 +25,8 @@
     "catalog:sync": "ts-node -r tsconfig-paths/register src/scripts/sync-stripe-catalog.ts",
     "sealing:backfill": "ts-node -r tsconfig-paths/register src/scripts/backfill-pending-sealing-jobs.ts",
     "sealing:backfill:prod": "node dist/scripts/backfill-pending-sealing-jobs.js",
+    "verification:backfill": "ts-node -r tsconfig-paths/register src/scripts/backfill-verification-digests.ts",
+    "verification:backfill:prod": "node dist/scripts/backfill-verification-digests.js",
     "catalog:sync:prod": "node dist/scripts/sync-stripe-catalog.js",
     "seed:documents:prod": "node dist/scripts/seed-documents.js",
     "seed:roles:prod": "node dist/scripts/seed-roles.js",

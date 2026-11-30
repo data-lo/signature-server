@@ -8,6 +8,8 @@ import * as request from 'supertest';
 
 import { buildDocumentAuditXml } from './../src/document/audit-xml/audit-xml.builder';
 import { DocumentEntity } from './../src/document/entities/document.entity';
+import { FINAL_DOCUMENT_DIGEST_SOURCE_ENUM } from './../src/document/enum/final-document-digest-source.enum';
+import { recordFinalDocumentDigest } from './../src/document/utils/record-final-document-digest.util';
 import { PublicDocumentVerificationController } from './../src/document/public-verification/public-document-verification.controller';
 import {
   MAX_VERIFICATION_PDF_BYTES,
@@ -106,15 +108,34 @@ describe('Verificación pública por archivo (e2e)', () => {
     return Buffer.from(`%PDF-1.7\n${CONTENT_MARKER} ${randomUUID()}\n%%EOF`);
   }
 
+  /**
+   * Publica una versión del PDF final como lo hacen el cierre y el sellado: reemplaza la vigente en
+   * `documents` y la agrega al historial, en una transacción.
+   */
+  async function publishFinalPdf(
+    documentId: string,
+    pdf: Buffer,
+    source: FINAL_DOCUMENT_DIGEST_SOURCE_ENUM,
+  ) {
+    await db.dataSource.transaction(async (manager) => {
+      await manager.query(
+        // `signed_at` es `timestamp` sin zona: se pasa un Date, como lo escribe TypeORM al firmar.
+        `UPDATE documents SET final_document_digest = $2, signed_at = $3 WHERE id = $1`,
+        [documentId, sha256(pdf), new Date('2026-11-19T12:00:00.000Z')],
+      );
+      await recordFinalDocumentDigest(manager, documentId, sha256(pdf), source);
+    });
+  }
+
   /** Documento firmado con sus dos huellas registradas, como al completar el sellado. */
   async function sealedDocument() {
     const documentId = await db.insertDocument({ sealingPending: false });
     const xml = auditXmlFor(documentId);
     const pdf = finalPdf();
-    await db.dataSource.query(
-      // `signed_at` es `timestamp` sin zona: se pasa un Date, como lo escribe TypeORM al firmar.
-      `UPDATE documents SET final_document_digest = $2, signed_at = $3 WHERE id = $1`,
-      [documentId, sha256(pdf), new Date('2026-11-19T12:00:00.000Z')],
+    await publishFinalPdf(
+      documentId,
+      pdf,
+      FINAL_DOCUMENT_DIGEST_SOURCE_ENUM.EVIDENCE_UPDATED,
     );
     await db.dataSource.query(
       `INSERT INTO document_seals (document_id, signature_hash, canonical_payload, timestamp_evidence, integrity_evidence, verification_record_digest)
@@ -173,6 +194,54 @@ describe('Verificación pública por archivo (e2e)', () => {
         document: expect.objectContaining({ id: documentId }),
       }),
     );
+  });
+
+  it('el PDF del cierre (el del correo) sigue verificando después de que el sellado republica el PDF final', async () => {
+    const documentId = await db.insertDocument({ sealingPending: false });
+    const closingPdf = finalPdf();
+    const sealedPdf = finalPdf();
+    await publishFinalPdf(
+      documentId,
+      closingPdf,
+      FINAL_DOCUMENT_DIGEST_SOURCE_ENUM.DOCUMENT_CLOSED,
+    );
+    // Reintento de la misma publicación: no duplica ni rompe.
+    await publishFinalPdf(
+      documentId,
+      closingPdf,
+      FINAL_DOCUMENT_DIGEST_SOURCE_ENUM.DOCUMENT_CLOSED,
+    );
+    await publishFinalPdf(
+      documentId,
+      sealedPdf,
+      FINAL_DOCUMENT_DIGEST_SOURCE_ENUM.EVIDENCE_UPDATED,
+    );
+
+    for (const pdf of [closingPdf, sealedPdf]) {
+      const response = await attach(pdf, 'final.pdf', 'application/pdf');
+      expect(response.body.data).toEqual(
+        expect.objectContaining({
+          status: 'VALID',
+          artifactType: 'FINAL_DOCUMENT',
+          document: expect.objectContaining({ id: documentId }),
+        }),
+      );
+    }
+    const [{ count }] = await db.dataSource.query(
+      'SELECT count(*)::int AS count FROM document_final_digests WHERE document_id = $1',
+      [documentId],
+    );
+    expect(count).toBe(2);
+  });
+
+  it('PDF final con un byte alterado → NOT_FOUND', async () => {
+    const { pdf } = await sealedDocument();
+    const tampered = Buffer.from(pdf);
+    tampered[tampered.length - 8] ^= 0x01;
+
+    const response = await attach(tampered, 'final.pdf', 'application/pdf');
+
+    expect(response.body.data.status).toBe('NOT_FOUND');
   });
 
   it('XML modificado con documentId existente → COMPROMISED, sin datos del documento', async () => {
