@@ -74,19 +74,20 @@ export class DirectoryContactsController {
   }
 
   /**
-   * Busca contactos del directorio activo por fragmento del correo.
+   * Busca contactos del directorio activo por fragmento del nombre, los apellidos, el nombre
+   * completo o el correo.
    *
    * @param user - Usuario autenticado.
    * @param accountId - Header `X-Account-Id`.
-   * @param query - `email` (fragmento) y `limit` opcional.
+   * @param query - `search` (fragmento; `email` queda como alias obsoleto) y `limit` opcional.
    * @returns Los contactos que coinciden.
    *
-   * @throws {BadRequestException} (400) Si falta `X-Account-Id` o `email`.
+   * @throws {BadRequestException} (400) Si falta `X-Account-Id` o el texto a buscar.
    * @throws {ForbiddenException} (403) Si la cuenta activa no es del usuario.
    *
    * @example
    * ```ts
-   * // GET /api/v1/directory-contacts?email=garcia
+   * // GET /api/v1/directory-contacts?search=ana%20garcia
    * ```
    */
   @Get()

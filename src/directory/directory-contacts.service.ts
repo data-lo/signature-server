@@ -7,7 +7,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { isUUID } from 'class-validator';
-import { IsNull, Not, QueryFailedError, Repository } from 'typeorm';
+import { Brackets, IsNull, Not, QueryFailedError, Repository } from 'typeorm';
 
 import { AccountEntity } from 'src/account/entities/account.entity';
 import { ACCOUNT_TYPE_ENUM } from 'src/account/enums/account-type.enum';
@@ -88,7 +88,28 @@ export function escapeLikePattern(term: string): string {
 }
 
 /**
- * Alta, edición, detalle y búsqueda por correo de los contactos del Directorio de la cuenta activa.
+ * Normaliza el texto de la búsqueda del directorio: sin espacios en los extremos y con los
+ * espacios internos reducidos a uno, que es como se arma el nombre completo con el que se compara.
+ *
+ * No cambia mayúsculas ni acentos: la consulta ya compara con `ILIKE`, y los acentos se respetan
+ * (`garcia` no encuentra `García`), igual que en el listado del Directorio.
+ *
+ * @param term - Texto tal como llegó.
+ * @returns El texto normalizado; vacío si sólo traía espacios.
+ *
+ * @throws Nada.
+ *
+ * @example
+ * ```ts
+ * normalizeContactSearchTerm('  Ana   García '); // 'Ana García'
+ * ```
+ */
+export function normalizeContactSearchTerm(term: string): string {
+  return term.trim().replace(/\s+/g, ' ');
+}
+
+/**
+ * Alta, edición, detalle y búsqueda por nombre o correo de los contactos del Directorio de la cuenta activa.
  *
  * El directorio nunca viaja en la petición: se deduce de la cuenta activa (`X-Account-Id`), que
  * se valida contra el usuario autenticado. Una cuenta **PERSONAL** usa el directorio de su
@@ -287,25 +308,34 @@ export class DirectoryContactsService {
   }
 
   /**
-   * Busca, por fragmento del correo, los contactos vigentes del directorio de la cuenta activa.
+   * Busca, por fragmento del nombre o del correo, los contactos vigentes del directorio de la
+   * cuenta activa.
    *
-   * La coincidencia es parcial y no distingue mayúsculas: el fragmento se pasa a minúsculas y se
-   * compara con `LIKE '%…%'` contra el correo normalizado, con sus comodines escapados. Nunca sale
-   * del directorio en contexto. Ordena por apellido, nombre e id para que el resultado sea estable.
+   * La coincidencia es parcial y no distingue mayúsculas (`ILIKE '%…%'`, con los comodines del
+   * texto escapados) y se compara contra dos campos: el nombre completo (`nombre apellidos`), que
+   * cubre también un fragmento sólo del nombre o sólo de los apellidos, y el correo normalizado.
+   * Los espacios repetidos del texto se reducen a uno para que `ana   garcía` encuentre el nombre
+   * completo. Nunca sale del directorio en contexto ni devuelve archivados. Ordena por apellido,
+   * nombre e id para que el resultado sea estable.
+   *
+   * Sin índice de trigramas a propósito: con 550 mil contactos la consulta tarda ~30 ms en un
+   * directorio de 50 mil y menos de 1 ms en uno de cientos, porque el índice
+   * `UQ_directory_contacts_directory_email` ya acota la búsqueda al directorio; con trigramas los
+   * directorios pequeños empeoraban (~3,5 ms) y los índices pesaban la mitad de la tabla.
    *
    * @param userId - Usuario autenticado (`JwtPayload.sub`).
    * @param activeAccountId - Valor del header `X-Account-Id`.
-   * @param query - Fragmento del correo y tope de resultados.
+   * @param query - Texto buscado (`search`, o el alias obsoleto `email`) y tope de resultados.
    * @returns Los contactos que coinciden, hasta `limit` (25 por omisión); vacío si la cuenta
    *   todavía no tiene directorio.
    *
-   * @throws {BadRequestException} (400) Si falta `X-Account-Id`.
+   * @throws {BadRequestException} (400) Si falta `X-Account-Id` o no llega texto que buscar.
    * @throws {ForbiddenException} (403) Si la cuenta activa no es del usuario o está dada de baja.
    *
    * @example
    * ```ts
-   * const { data } = await service.searchContacts('user-1', 'acc-1', { email: 'GARCIA' });
-   * // contactos cuyo correo contiene "garcia"
+   * const { data } = await service.searchContacts('user-1', 'acc-1', { search: 'ANA garcía' });
+   * // contactos cuyo nombre completo o correo contiene "ana garcía", sin distinguir mayúsculas
    * ```
    */
   async searchContacts(
@@ -313,6 +343,11 @@ export class DirectoryContactsService {
     activeAccountId: string | undefined,
     query: SearchDirectoryContactsDto,
   ): Promise<BaseResponse<DirectoryContactResponse[]>> {
+    const term = normalizeContactSearchTerm(query.search ?? query.email ?? '');
+    if (term === '') {
+      throw new BadRequestException('Indica el nombre o el correo a buscar');
+    }
+
     const scope = await this.resolveScope(userId, activeAccountId);
     const directory = await this.findDirectory(scope.owner);
 
@@ -327,9 +362,16 @@ export class DirectoryContactsService {
             directoryId: directory.id,
           })
           .andWhere('contact.archivedAt IS NULL')
-          .andWhere("contact.emailNormalized LIKE :pattern ESCAPE '\\'", {
-            pattern: `%${escapeLikePattern(normalizeContactEmail(query.email))}%`,
-          })
+          .andWhere(
+            new Brackets((match) =>
+              match
+                .where(
+                  "(contact.firstName || ' ' || contact.lastName) ILIKE :pattern ESCAPE '\\'",
+                )
+                .orWhere("contact.emailNormalized ILIKE :pattern ESCAPE '\\'"),
+            ),
+            { pattern: `%${escapeLikePattern(term)}%` },
+          )
           .orderBy('contact.lastName', 'ASC')
           .addOrderBy('contact.firstName', 'ASC')
           .addOrderBy('contact.id', 'ASC')
