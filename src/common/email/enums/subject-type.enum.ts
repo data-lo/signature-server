@@ -12,4 +12,5 @@ export enum EmailSubject {
   DOCUMENT_WITNESS_ADDED = 'Te agregaron como testigo de un documento',
   DOCUMENT_APPROVAL_REQUESTED = 'Tienes un documento pendiente de aprobación',
   ORGANIZATION_MEMBER_JOINED = 'Nuevo miembro en tu organización',
+  SIGNING_SETUP_REMINDER = 'Termina de configurar tu firma en Firmalo',
 }

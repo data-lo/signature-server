@@ -473,3 +473,65 @@ export const organizationMemberJoinedTemplate = (
     `,
   });
 };
+
+/**
+ * Escapa los caracteres con significado en HTML de un texto que escribió el usuario.
+ *
+ * @param value - Texto tal cual.
+ * @returns El texto seguro para interpolarlo en el cuerpo del correo.
+ *
+ * @example
+ * ```ts
+ * escapeHtml('<b>Ana</b>'); // '&lt;b&gt;Ana&lt;/b&gt;'
+ * ```
+ */
+const escapeHtml = (value: string): string =>
+  value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+/**
+ * Recordatorio de que el usuario todavía no termina de configurar su firma. Se envía cada 48 horas
+ * mientras siga pendiente (`SendSigningSetupRemindersUseCase`).
+ *
+ * El texto depende de lo que falta: con la identidad ya aprobada (`SIGNATURE`) sólo queda registrar
+ * la firma; en el resto (`IDENTITY`) hay que verificar la identidad y después registrar la firma.
+ * El botón lleva a la pantalla «Identidad y firma».
+ *
+ * @param firstName - Nombre del usuario, para el saludo; se escapa.
+ * @param pendingStep - Qué le falta: `IDENTITY` o `SIGNATURE`.
+ * @param setupUrl - Enlace a la pantalla de configuración (`buildSigningSetupUrl`).
+ * @returns El HTML completo del correo.
+ *
+ * @example
+ * ```ts
+ * const html = signingSetupReminderTemplate(
+ *   'Ana',
+ *   'SIGNATURE',
+ *   'https://app.firmalo.mx/dashboard/personal-documents/identity',
+ * );
+ * ```
+ */
+export const signingSetupReminderTemplate = (
+  firstName: string,
+  pendingStep: 'IDENTITY' | 'SIGNATURE',
+  setupUrl: string,
+): string =>
+  emailLayout({
+    title: 'Termina de configurar tu firma',
+    body: `
+      ${paragraph(`Hola <strong>${escapeHtml(firstName)}</strong>:`)}
+      ${paragraph(
+        pendingStep === 'SIGNATURE'
+          ? 'Tu identidad ya está verificada. Sólo te falta <strong>registrar tu firma</strong> para poder firmar documentos en Firmalo.'
+          : 'Todavía no terminas de configurar tu firma en Firmalo. Para firmar documentos necesitas <strong>verificar tu identidad</strong> y después <strong>registrar tu firma</strong>.',
+      )}
+      ${paragraph('Te toma sólo unos minutos desde la pantalla de identidad y firma.')}
+      ${buttons(primaryButton(setupUrl, 'Configurar mi firma'))}
+      ${linkFallback(setupUrl)}
+      ${note('Te enviaremos este recordatorio cada dos días mientras tu firma siga pendiente. Si ya la configuraste, puedes ignorar este mensaje.')}
+    `,
+  });
