@@ -1,35 +1,14 @@
 import { HttpAdapterHost, NestFactory } from '@nestjs/core';
 import { ConsoleLogger, ValidationPipe } from '@nestjs/common';
-import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { MicroserviceOptions, Transport } from '@nestjs/microservices';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module';
 
-// Módulos privados
-import { UserModule } from './user/user.module';
-import { DocumentModule } from './document/document.module';
-import { SignatureModule } from './signature/signature.module';
-import { AuthModule } from './auth/auth.module';
-import { DirectoryModule } from './directory/directory.module';
-import { ApiKeyModule } from './api-key/api-key.module';
-import { IntegrationSettingsModule } from './integration-settings/integration-settings.module';
-import { OutboundWebhooksModule } from './outbound-webhooks/outbound-webhooks.module';
-import {
-  INTEGRATION_API_KEY_SECURITY,
-  INTEGRATION_API_KEY_SECURITY_SCHEME,
-} from './document/integration/docs/api-integration-documents-common.docs';
-import {
-  createIntegrationOpenApiDocument,
-  INTEGRATION_OPENAPI_TITLE,
-} from './document/integration/openapi/create-integration-openapi-document';
-import { integrationApiPublicUrl } from './document/integration/openapi/integration-api-public-url';
+import { setupSwaggerDocs } from './swagger/setup-swagger-docs';
 import { MulterExceptionFilter } from './common/filters/multer-exception.filter';
 import { applyDiditWebhookBodyParser } from './webhooks/didit/didit-webhook-body-parser';
 import { frontendBaseUrl } from './common/utils/frontend-url.util';
-import {
-  applyGlobalApiPrefix,
-  GLOBAL_API_PREFIX,
-} from './common/constants/api-prefix.constants';
+import { applyGlobalApiPrefix } from './common/constants/api-prefix.constants';
 import { applyRequestContext } from './observability/request-context/request-context.module';
 import { applyIntegrationAccessLog } from './observability/integration-access-log/integration-access-log.module';
 import { REQUEST_ID_HEADER } from './observability/request-context/request-context.constants';
@@ -93,61 +72,9 @@ async function bootstrap() {
   const { httpAdapter } = app.get(HttpAdapterHost);
   app.useGlobalFilters(new MulterExceptionFilter(httpAdapter));
 
-  // Swagger Público
-  const publicSwaggerConfig = new DocumentBuilder()
-    .setTitle('Signature Server API')
-    .setDescription('API para gestión de firmas digitales y documentos')
-    .setVersion('1.0')
-    .addApiKey({ type: 'apiKey', name: 'x-api-key', in: 'header' }, 'x-api-key')
-    .addBearerAuth(
-      { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' },
-      'access-token',
-    )
-    // API key de organización de la API de integración (`/integration/...`). Mismo header que la
-    // llave interna `x-api-key` de arriba, pero es otra cosa: la emite cada organización.
-    .addApiKey(
-      INTEGRATION_API_KEY_SECURITY_SCHEME,
-      INTEGRATION_API_KEY_SECURITY,
-    )
-    .build();
-
-  const publicDocument = SwaggerModule.createDocument(
-    app,
-    publicSwaggerConfig,
-    {
-      include: [
-        UserModule,
-        DocumentModule,
-        SignatureModule,
-        AuthModule,
-        DirectoryModule,
-        ApiKeyModule,
-        IntegrationSettingsModule,
-        // Configuración del endpoint de webhooks salientes (`/integration/webhooks/endpoint`).
-        OutboundWebhooksModule,
-      ],
-    },
-  );
-
-  // `SwaggerModule.setup()` NO recibe el prefijo global —no es una ruta de controlador—, así
-  // que el `api/v1` va escrito aquí para que la documentación cuelgue del mismo prefijo que
-  // documenta y no quede un `/api/docs` suelto al lado de `/api/v1/...`.
-  SwaggerModule.setup(`${GLOBAL_API_PREFIX}/docs`, app, publicDocument);
-
-  // Contrato de los clientes de la API de integración: sólo `/api/v1/integration/...` y sólo
-  // `X-API-Key` (ver `createIntegrationOpenApiDocument`). Sale del documento general para que los
-  // DTOs y respuestas sean los mismos; Swagger publica además el JSON en `.../integration/docs-json`.
-  // Como `/api/v1/docs`, lo sirve el adaptador HTTP y no pasa por los guards: no pide sesión.
-  // `servers` sale de `INTEGRATION_API_PUBLIC_URL` (sólo staging): es el host al que el playground
-  // de Mintlify manda las peticiones. Una URL mal escrita detiene el arranque aquí.
-  SwaggerModule.setup(
-    `${GLOBAL_API_PREFIX}/integration/docs`,
-    app,
-    createIntegrationOpenApiDocument(publicDocument, {
-      serverUrl: integrationApiPublicUrl(),
-    }),
-    { customSiteTitle: INTEGRATION_OPENAPI_TITLE },
-  );
+  // Swagger general siempre; el de la API de integración sólo con ENABLE_INTEGRATION_SWAGGER=true
+  // (desactivado en producción). Ver `setupSwaggerDocs`.
+  setupSwaggerDocs(app);
 
   await app.listen(process.env.BACKEND_PORT ?? 3000);
   await app.startAllMicroservices();

@@ -89,14 +89,16 @@ curl http://localhost:3000/health
 
 Y la documentación interactiva de la API en <http://localhost:3000/api/v1/docs>.
 
-La API de integración tiene además **su propia documentación para clientes**, sin el resto de los endpoints:
+La API de integración tiene además **su propia documentación para clientes**, sin el resto de los endpoints. **Sólo se publica con `ENABLE_INTEGRATION_SWAGGER=true`** en el `.env` (en producción se deja sin definir):
 
 | URL | Qué es |
 | --- | --- |
 | <http://localhost:3000/api/v1/integration/docs> | Swagger UI de **Firmalo Integration API**. Pública (no pide sesión). El cliente pega su `fma_live_*` en «Authorize» y sólo puede probar las rutas de integración. |
 | <http://localhost:3000/api/v1/integration/docs-json> | El contrato OpenAPI en JSON, para importarlo en Postman o Insomnia o generar un SDK. |
 
-Sólo contiene las rutas que empiezan con `/api/v1/integration/` y el esquema de seguridad `X-API-Key`: ni JWT, ni la `API_KEY` de servicios, ni `INTERNAL_PLATFORM_API_KEY`, ni rutas administrativas o internas. Sale del documento general con `createIntegrationOpenApiDocument` (`src/document/integration/openapi/`), que filtra rutas, tags, seguridad y esquemas no referenciados; los ejemplos (llave, `Idempotency-Key`, payload) son ficticios y viven en `docs/api-integration-examples.docs.ts`.
+Sin la variable (o con cualquier valor distinto de `true`) esas URLs responden 404 y `/api/v1/docs` se publica sin las rutas `/api/v1/integration/...` ni los esquemas y la seguridad que sólo usaban ellas (`removeIntegrationOperations`). Los endpoints de integración responden igual en ambos casos, con su API key y sus permisos: la variable sólo decide qué documentación se publica. El montaje de los dos Swagger está en `setupSwaggerDocs` (`src/swagger/`).
+
+El contrato sólo contiene las rutas que empiezan con `/api/v1/integration/` y el esquema de seguridad `X-API-Key`: ni JWT, ni la `API_KEY` de servicios, ni `INTERNAL_PLATFORM_API_KEY`, ni rutas administrativas o internas. Sale del documento general con `createIntegrationOpenApiDocument` (`src/document/integration/openapi/`), que filtra rutas, tags, seguridad y esquemas no referenciados; los ejemplos (llave, `Idempotency-Key`, payload) son ficticios y viven en `docs/api-integration-examples.docs.ts`.
 
 ### Detalles que sorprenden la primera vez
 
@@ -870,6 +872,7 @@ La plantilla completa y comentada es [`.env.example`](.env.example): trae valore
 | **MinIO — cliente público** | `MINIO_PUBLIC_HOST`, `MINIO_PUBLIC_PORT`, `MINIO_PUBLIC_USE_SSL` | Es el cliente que firma las URLs que el navegador abre directo. En local debe ir con `USE_SSL=false`, porque el MinIO de compose habla HTTP plano. Si faltan, el servicio lanza al arrancar. |
 | **MinIO — buckets** | `MINIO_*_BUCKET` (ocho) | Uno por etapa del documento: creado, firmado, finalizado, vista previa parcial, cancelado, rechazado, identificaciones y rúbricas. Se crean solos en la primera subida. |
 | **Autenticación** | `JWT_SECRET`, `JWT_EXPIRES_IN`, `CIPHER_SECRET`, `API_KEY`, `INTERNAL_PLATFORM_API_KEY` | `CIPHER_SECRET` cifra la bitácora de auditoría: cambiarlo deja ilegible lo ya escrito. `API_KEY` es la que exige `ApiKeyGuard` en las rutas `@Public()`. `INTERNAL_PLATFORM_API_KEY` (≥ 32 caracteres, distinta de `API_KEY`) es la de `@InternalPlatformAuth()`, el aprovisionamiento interno; sin ella esas rutas responden 503. |
+| **Documentación de integración** | `ENABLE_INTEGRATION_SWAGGER`, `INTEGRATION_API_PUBLIC_URL` | Sólo `ENABLE_INTEGRATION_SWAGGER=true` publica `/api/v1/integration/docs` (y `-json`/`-yaml`) y deja las rutas de integración en `/api/v1/docs`; sin definir, desactivada. Producción: sin definir. Staging: `true`, porque Mintlify lee de ahí la Referencia API. `INTEGRATION_API_PUBLIC_URL` (sólo staging) es el `servers` de ese contrato y sólo se valida cuando la documentación está activa. |
 | **Frontend** | `FRONTEND_URL` | Origen de CORS y base de los enlaces que viajan por correo. Se normaliza sola, pero conviene escribirla sin diagonal final. |
 | **SendGrid** | `SENDGRID_API_KEY`, `SENDGRID_FROM_EMAIL` | El correo remitente debe estar verificado en SendGrid. |
 | **Stripe** | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Sin la primera **la aplicación no arranca**. Si usas una *restricted key*, necesita LECTURA de Products y Prices —de ahí sale el catálogo— además de escritura en Checkout, Customers y Subscriptions. Los antiguos `STRIPE_PRICE_ID_*` ya no se usan: el catálogo se lee en vivo. |
