@@ -35,15 +35,18 @@ type ReminderOutcome = 'sent' | 'failed' | 'skipped' | 'leaseLost';
 
 /**
  * Una pasada de recordatorios de configuración de firma: envía el recordatorio inicial o el
- * siguiente a quienes llevan 48 horas o más sin recibirlo y siguen con la configuración pendiente.
+ * siguiente a quienes llevan 48 horas o más sin recibirlo y siguen con la configuración pendiente,
+ * hasta tres recordatorios exitosos por persona (el tope lo aplica el reclamo, ver
+ * `SigningSetupReminderClaimsService`).
  *
  * 1. Crea la fila de los usuarios elegibles que todavía no tienen una.
  * 2. Reclama los recordatorios de uno en uno (`SigningSetupReminderClaimsService.claimNext`),
  *    hasta `batchSize`. De uno en uno para que el reclamo no venza esperando turno en un lote.
  * 3. Por cada uno vuelve a leer al usuario y comprueba que la configuración siga pendiente; si ya
  *    no lo está, libera el reclamo sin enviar.
- * 4. Envía el correo. Si sale, guarda la fecha y hora del envío; si falla, NO la toca, suma el
- *    fallo y lo deja para reintentar dentro de una hora.
+ * 4. Envía el correo. Si sale, guarda la fecha y hora del envío y suma uno al contador de
+ *    enviados; si falla, NO toca ni la fecha ni el contador, suma el fallo y lo deja para
+ *    reintentar dentro de una hora.
  *
  * Nunca lanza por un recordatorio concreto: un fallo se registra y la pasada sigue con el
  * siguiente. Sí lanza si falla la base al crear filas o al reclamar.

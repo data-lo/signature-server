@@ -2,9 +2,11 @@ import { SIGNING_CREDENTIAL_STATUS_ENUM } from 'src/user/enums/signing-credentia
 import { USER_LIFECYCLE_STATUS_ENUM } from 'src/user/enums/user-lifecycle-status.enum';
 
 import {
+  hasSigningSetupRemindersLeft,
   isSigningSetupReminderDue,
   isSigningSetupReminderEligible,
   pendingSigningSetupStep,
+  SIGNING_SETUP_REMINDER_MAX_SENDS,
   SigningSetupReminderCandidate,
 } from './signing-setup-reminder.policy';
 
@@ -123,5 +125,22 @@ describe('pendingSigningSetupStep', () => {
     S.IDENTITY_VERIFICATION_RETRY_REQUIRED,
   ])('en %s falta la identidad', (status) => {
     expect(pendingSigningSetupStep(status)).toBe('IDENTITY');
+  });
+});
+
+describe('hasSigningSetupRemindersLeft', () => {
+  it('el tope es de tres recordatorios exitosos por persona', () => {
+    expect(SIGNING_SETUP_REMINDER_MAX_SENDS).toBe(3);
+  });
+
+  /** El primero cuenta: con 0 enviados quedan tres; con 3, ninguno. */
+  it.each([
+    [0, true],
+    [1, true],
+    [2, true],
+    [3, false],
+    [4, false],
+  ])('con %i enviados le quedan recordatorios: %p', (sentCount, expected) => {
+    expect(hasSigningSetupRemindersLeft(sentCount)).toBe(expected);
   });
 });
