@@ -9,11 +9,12 @@ import {
   Unique,
   UpdateDateColumn,
 } from 'typeorm';
+import { AccountEntity } from 'src/account/entities/account.entity';
 import { UserEntity } from 'src/user/entities/user.entity';
 import { DocumentEntity } from '../entities/document.entity';
 
 /**
- * Lo que UNA persona decide sobre UN documento, sin tocar el documento.
+ * Lo que UNA persona decide sobre UN documento DESDE UNA de sus cuentas, sin tocar el documento.
  *
  * **Por qué una tabla aparte y no una columna en `documents`.** Un documento lo comparten su
  * creador, sus firmantes y sus observadores; una bandera en la fila del documento sería una
@@ -35,33 +36,45 @@ import { DocumentEntity } from '../entities/document.entity';
  * un documento —para "tenerla ya"— llenaría la tabla de filas vacías, una por cada documento que
  * alguien sólo miró.
  *
+ * **Y del contexto desde el que se decide (migración 107).** Un mismo documento puede estar en
+ * dos bandejas de la misma persona —el de su organización en el que también firma aparece en la
+ * organización y en su cuenta personal— y el listado ya se aísla por cuenta activa. Archivarlo en
+ * una de ellas no puede esconderlo en la otra: por eso la fila lleva también `account_id`, y la
+ * unicidad es por par documento-CUENTA. Antes colgaba sólo del usuario y archivar en una cuenta
+ * lo sacaba de todas (bug "documentos visibles en dos cuentas y archivo compartido").
+ *
  * Hoy la escriben `ArchiveCompletedDocumentUseCase` (archivar un documento firmado) y
  * `RestoreArchivedDocumentUseCase` (recuperarlo: vuelve `archived_at` a `NULL`), y la lee el
- * listado de documentos, que excluye los que el usuario en sesión archivó o, con el filtro
+ * listado de documentos, que excluye los que la cuenta activa archivó o, con el filtro
  * "Archivados", muestra sólo esos.
  */
 @Entity('document_user_preferences')
 /**
- * Una sola preferencia por par documento-usuario.
+ * Una sola preferencia por par documento-cuenta.
  *
  * Es lo que convierte "no dupliques" en una garantía del motor: sin ella, dos peticiones
  * simultáneas —dos pestañas, un doble clic en "Archivar"— insertarían dos filas y la lectura
- * siguiente tendría que decidir cuál de las dos manda. Con el índice, la segunda choca y el
- * llamador la resuelve como lo que es: la misma preferencia, ya guardada.
+ * siguiente tendría que decidir cuál de las dos manda. Es la clave del `upsert` al archivar.
  *
- * Sirve además de índice de búsqueda para "la preferencia de ESTE usuario sobre ESTE documento",
- * que es la consulta que hará la vista de detalle.
+ * Por cuenta y no por usuario: una cuenta pertenece a un solo usuario, así que sigue habiendo una
+ * preferencia por persona y contexto, y la misma persona puede archivar en su organización sin
+ * tocar su cuenta personal.
  */
-@Unique('UQ_document_user_preferences_document_user', ['documentId', 'userId'])
+@Unique('UQ_document_user_preferences_document_account', [
+  'documentId',
+  'accountId',
+])
 /**
- * La bandeja de una persona: sus documentos archivados, o los que no lo están.
+ * La bandeja de una cuenta: sus documentos archivados, o los que no lo están.
  *
- * Lleva `archived_at` como segunda columna a propósito. La consulta que viene es "los documentos
- * de este usuario donde `archived_at` es (o no es) nulo", y con un índice sólo por `user_id`
- * Postgres tendría que leer todas sus filas para descartar las demás. `user_id` va primero porque
- * es la igualdad; `archived_at`, después, porque es el filtro.
+ * `account_id` primero porque es la igualdad del listado; `archived_at`, después, porque es el
+ * filtro. Con un índice sólo por cuenta, Postgres tendría que leer todas sus filas para descartar
+ * las demás.
  */
-@Index('IDX_document_user_preferences_user_archived', ['userId', 'archivedAt'])
+@Index('IDX_document_user_preferences_account_archived', [
+  'accountId',
+  'archivedAt',
+])
 /**
  * El camino inverso: todas las preferencias de un documento.
  *
@@ -91,20 +104,32 @@ export class DocumentUserPreferenceEntity {
   userId: string;
 
   /**
-   * Apunta a `users` y no a `accounts`, al revés que `CollaboratorEntity`.
-   *
-   * No es una inconsistencia: aquél identifica a un PARTICIPANTE del documento —un rol dentro de
-   * un contexto de facturación, que puede ser una organización— y esto describe a la PERSONA que
-   * mira su bandeja. La misma persona que pertenece a dos organizaciones tiene una sola bandeja,
-   * y colgar la preferencia de la cuenta le archivaría el documento en un contexto y no en el
-   * otro.
+   * La persona dueña de la preferencia. Redundante con `account.userId`, y se conserva a
+   * propósito: la preferencia es de alguien, y su `CASCADE` la borra con el usuario aunque la
+   * cuenta sobreviviera.
    */
   @ManyToOne(() => UserEntity, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'user_id' })
   user: UserEntity;
 
   /**
-   * Cuándo archivó este usuario el documento, o `null` si no lo ha archivado.
+   * Cuenta activa (`X-Account-Id`) desde la que se tomó la decisión: la personal o una membresía
+   * de organización.
+   *
+   * Es lo que hace que archivar sea una decisión de UNA bandeja. Al contrario que
+   * `CollaboratorEntity`, que se ancla siempre a la cuenta personal del participante, aquí se
+   * guarda la cuenta en la que la persona estaba trabajando: es la bandeja que quiso ordenar.
+   * `CASCADE`: al borrar la cuenta desaparece su bandeja y no queda nada que ordenar.
+   */
+  @Column({ name: 'account_id' })
+  accountId: string;
+
+  @ManyToOne(() => AccountEntity, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'account_id' })
+  account: AccountEntity;
+
+  /**
+   * Cuándo se archivó el documento en esta cuenta, o `null` si no se ha archivado en ella.
    *
    * **Fecha y no booleano.** Cuesta lo mismo y responde una pregunta más —desde cuándo—, que es
    * la que hace falta para ordenar la vista de archivados y para explicar qué pasó cuando alguien

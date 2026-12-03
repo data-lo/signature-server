@@ -924,7 +924,7 @@ describe('casos de uso de documentos', () => {
      * Archivado personal: el listado deja fuera lo que ESTE usuario archivó y nada más.
      *
      * Las dos piezas se prueban juntas porque separadas no dicen nada: el `LEFT JOIN` sin el
-     * `WHERE` no excluye, y el `WHERE` sin el `user_id` dentro del `ON` excluiría los documentos
+     * `WHERE` no excluye, y el `WHERE` sin el `account_id` dentro del `ON` excluiría los documentos
      * que archivó cualquier otro participante.
      */
     it('excluye del listado los documentos archivados por el usuario que consulta', async () => {
@@ -935,10 +935,12 @@ describe('casos de uso de documentos', () => {
       const [, alias, condition, parameters] = qb.leftJoin.mock.calls[0];
       expect(alias).toBe('myPreference');
       expect(condition).toContain('myPreference.documentId = document.id');
-      // El usuario va en la condición del JOIN, no en el WHERE: si estuviera abajo, un documento
+      // La cuenta activa va en la condición del JOIN, no en el WHERE: si estuviera abajo, un documento
       // archivado por otro participante también desaparecería de esta lista.
-      expect(condition).toContain('myPreference.userId = :preferenceUserId');
-      expect(parameters).toEqual({ preferenceUserId: 'user-1' });
+      expect(condition).toContain(
+        'myPreference.accountId = :preferenceAccountId',
+      );
+      expect(parameters).toEqual({ preferenceAccountId: 'account-1' });
       expect(qb.andWhere).toHaveBeenCalledWith(
         'myPreference.archivedAt IS NULL',
       );
@@ -1450,7 +1452,7 @@ describe('casos de uso de documentos', () => {
     });
 
     /**
-     * Archivar es una decisión personal: el `user_id` va en la condición del JOIN y no en el
+     * Archivar es una decisión de la cuenta activa: el `account_id` va en la condición del JOIN y no en el
      * WHERE, porque abajo un documento archivado por otro participante desaparecería también de
      * esta lista.
      */
@@ -1462,8 +1464,10 @@ describe('casos de uso de documentos', () => {
       const [, alias, condition, params] = qb.leftJoin.mock.calls[0];
       expect(alias).toBe('myPreference');
       expect(condition).toContain('myPreference.documentId = document.id');
-      expect(condition).toContain('myPreference.userId = :preferenceUserId');
-      expect(params).toEqual({ preferenceUserId: 'user-1' });
+      expect(condition).toContain(
+        'myPreference.accountId = :preferenceAccountId',
+      );
+      expect(params).toEqual({ preferenceAccountId: 'account-1' });
       expect(qb.andWhere).toHaveBeenCalledWith(
         'myPreference.archivedAt IS NULL',
       );
