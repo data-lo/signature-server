@@ -27,7 +27,7 @@ function precioDeCreditos(overrides: Record<string, unknown> = {}) {
     catalogItem: {
       id: 'catalog-item-1',
       name: 'Documento adicional',
-      documentCreditPack: { documentsGranted: 1 },
+      creditPack: { quantity: 1 },
     },
     ...overrides,
   };

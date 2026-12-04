@@ -8,6 +8,7 @@ import { SIGNATURE_TYPE_ENUM } from 'src/document/enum/signature-type.enum';
 
 import { CreditReservationEntity } from './credit-reservation.entity';
 import { CreditReservationService } from './credit-reservation.service';
+import { RESERVATION_LEDGER_KEY_SEGMENT } from './credit-ledger.util';
 import { DocumentCreditConsumptionEntity } from './document-credit-consumption.entity';
 import { CREDIT_RESERVATION_STATUS_ENUM } from '../enums/credit-reservation-status.enum';
 import { CREDIT_TYPE_ENUM } from '../enums/credit-type.enum';
@@ -47,7 +48,7 @@ export interface ReserveCollaboratorBiometricCreditsInput {
 export function biometricReservationKey(
   biometricSignatureAttemptId: string,
 ): string {
-  return `reserve:${CREDIT_TYPE_ENUM.BIOMETRIC_SIGNATURE}:${biometricSignatureAttemptId}`;
+  return `reserve:${RESERVATION_LEDGER_KEY_SEGMENT[CREDIT_TYPE_ENUM.BIOMETRIC]}:${biometricSignatureAttemptId}`;
 }
 
 /**
@@ -67,7 +68,7 @@ export function collaboratorBiometricReservationKey(
   documentId: string,
   collaboratorId: string,
 ): string {
-  return `reserve:${CREDIT_TYPE_ENUM.BIOMETRIC_SIGNATURE}:document:${documentId}:collaborator:${collaboratorId}`;
+  return `reserve:${RESERVATION_LEDGER_KEY_SEGMENT[CREDIT_TYPE_ENUM.BIOMETRIC]}:document:${documentId}:collaborator:${collaboratorId}`;
 }
 
 /**
@@ -181,7 +182,7 @@ export class ReserveBiometricSignatureCreditsUseCase {
       const { reservation } = await this.credits.reserve(
         {
           billingProfileId,
-          creditType: CREDIT_TYPE_ENUM.BIOMETRIC_SIGNATURE,
+          creditType: CREDIT_TYPE_ENUM.BIOMETRIC,
           quantity: CREDITS_PER_BIOMETRIC_SIGNER,
           documentId: input.documentId,
           collaboratorId,
@@ -303,7 +304,7 @@ export class ReserveBiometricSignatureCreditsUseCase {
     const { reservation, created } = await this.credits.reserve(
       {
         billingProfileId: input.billingProfileId,
-        creditType: CREDIT_TYPE_ENUM.BIOMETRIC_SIGNATURE,
+        creditType: CREDIT_TYPE_ENUM.BIOMETRIC,
         quantity: CREDITS_PER_BIOMETRIC_SIGNER,
         documentId: input.documentId,
         collaboratorId: input.collaboratorId,

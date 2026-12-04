@@ -78,7 +78,7 @@ export class CreditLotEntity {
     type: 'enum',
     enum: CREDIT_TYPE_ENUM,
     enumName: 'credit_type_enum',
-    default: CREDIT_TYPE_ENUM.DOCUMENT_SIGNATURE,
+    default: CREDIT_TYPE_ENUM.DOCUMENT,
   })
   creditType: CREDIT_TYPE_ENUM;
 

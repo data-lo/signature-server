@@ -39,7 +39,7 @@ export const ADD_ON_LOT_PRIORITY = 0;
  * 3. Sale si la orden ya tiene lote, o si su paquete no declara cuántos documentos concede.
  * 4. Lee de Stripe las líneas cobradas y las concilia con la orden: una sola línea, el mismo
  *    Price, la misma cantidad, el mismo importe y la misma moneda. Si no cuadran, no acredita.
- * 5. Calcula los créditos: `documentsGranted × cantidad pagada`.
+ * 5. Calcula los créditos: `credit_packs.quantity × cantidad pagada`, del tipo del paquete.
  * 6. En una transacción: emite el `credit_lot` con origen `ADD_ON` y el tipo de crédito del paquete
  *    (`issued` = `remaining` = los créditos calculados), registra el movimiento `PURCHASE` en el
  *    ledger, cierra la orden como `COMPLETED` y la vincula al lote.
@@ -125,7 +125,7 @@ export class RegisterDocumentCreditPurchaseUseCase {
           kind: CHECKOUT_KIND_ENUM.ADD_ON,
         },
         relations: {
-          catalogPrice: { catalogItem: { documentCreditPack: true } },
+          catalogPrice: { catalogItem: { creditPack: true } },
         },
       });
 
@@ -146,15 +146,15 @@ export class RegisterDocumentCreditPurchaseUseCase {
       return;
     }
 
-    const pack = order.catalogPrice?.catalogItem?.documentCreditPack;
-    const documentsGranted = pack?.documentsGranted;
-    const creditType = pack?.creditType ?? CREDIT_TYPE_ENUM.DOCUMENT_SIGNATURE;
+    const pack = order.catalogPrice?.catalogItem?.creditPack;
+    const creditsPerUnit = pack?.quantity;
+    const creditType = pack?.creditType ?? CREDIT_TYPE_ENUM.DOCUMENT;
 
-    // No se elige un número por defecto: de menos estafa al que pagó, de más regala documentos.
-    if (!documentsGranted) {
+    // No se elige un número por defecto: de menos estafa al que pagó, de más regala créditos.
+    if (!creditsPerUnit) {
       this.logger.error(
-        `La orden ${order.id} (sesión ${session.id}) no dice cuántos documentos concede su ` +
-          'paquete; el pago quedó cobrado SIN acreditar. Revisar document_credit_packs del ítem ' +
+        `La orden ${order.id} (sesión ${session.id}) no dice cuántos créditos concede su ` +
+          'paquete; el pago quedó cobrado SIN acreditar. Revisar credit_packs del ítem ' +
           `${order.catalogPrice?.catalogItemId ?? 'desconocido'}.`,
       );
       return;
@@ -174,7 +174,7 @@ export class RegisterDocumentCreditPurchaseUseCase {
       return;
     }
 
-    const creditsIssued = documentsGranted * quantityPaid;
+    const creditsIssued = creditsPerUnit * quantityPaid;
     const stripePaymentIntentId = this.toId(session.payment_intent);
 
     await this.dataSource.transaction(async (manager) => {
@@ -212,7 +212,7 @@ export class RegisterDocumentCreditPurchaseUseCase {
 
       this.logger.log(
         `Compra de créditos ${creditType} confirmada: ${creditsIssued} crédito(s) ` +
-          `(${quantityPaid} × ${documentsGranted}) acreditados al perfil ${billingProfileId} ` +
+          `(${quantityPaid} × ${creditsPerUnit}) acreditados al perfil ${billingProfileId} ` +
           `en el lote ${creditLot.id} (orden ${order.id}).`,
       );
     });
@@ -302,7 +302,7 @@ export class RegisterDocumentCreditPurchaseUseCase {
    *
    * @param manager - Transacción en curso; el lote, el cierre de la orden y el vínculo entre ambos
    *   quedan o no quedan los tres juntos.
-   * @param input - Perfil al que se acredita, créditos a emitir (`documentsGranted × cantidad
+   * @param input - Perfil al que se acredita, créditos a emitir (`quantity × cantidad
    *   pagada`), su tipo y el pago que los originó.
    * @returns El lote emitido, o el que ya existía para ese `payment_intent`.
    *
@@ -311,7 +311,7 @@ export class RegisterDocumentCreditPurchaseUseCase {
    * const lot = await this.issueLot(manager, {
    *   billingProfileId: 'perfil-1',
    *   creditsIssued: 5,
-   *   creditType: CREDIT_TYPE_ENUM.BIOMETRIC_SIGNATURE,
+   *   creditType: CREDIT_TYPE_ENUM.BIOMETRIC,
    *   stripePaymentIntentId: 'pi_123',
    * });
    * ```

@@ -210,7 +210,7 @@ export class BillingProfileProvisioningService {
       manager.create(CreditLotEntity, {
         billingProfileId,
         origin: CREDIT_LOT_ORIGIN_ENUM.FREE_GRANT,
-        creditType: CREDIT_TYPE_ENUM.DOCUMENT_SIGNATURE,
+        creditType: CREDIT_TYPE_ENUM.DOCUMENT,
         issued: FREE_WELCOME_DOCUMENT_CREDITS,
         remaining: FREE_WELCOME_DOCUMENT_CREDITS,
       }),

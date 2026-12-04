@@ -15,7 +15,7 @@ Este servicio cubre ese flujo de punta a punta y, sobre todo, **produce la evide
 - **Ciclo de vida del documento** — creación con firmantes y observadores, colocación de las firmas sobre la página, envío a firma (secuencial o libre), avisos por correo, rechazo y cancelación.
 - **Evidencia y verificación** — hoja de firmas anexada al PDF, sellado ante el PSC, vista pública verificable por QR sin necesidad de cuenta, y descarga del expediente de auditoría en XML.
 - **Cuentas y organizaciones** — contexto personal u organizacional, invitación de miembros por correo, roles y permisos granulares (RBAC).
-- **Facturación** — suscripciones y paquetes de documentos con Stripe: catálogo, Checkout y webhooks.
+- **Facturación** — suscripciones y paquetes de créditos (de documentos y biométricos) con Stripe: catálogo, Checkout y webhooks.
 
 > Este repositorio es **sólo el backend**. El frontend es [`signature-app`](../signature-app) (Next.js) y el sellado ante el PSC lo hace [`seal-service`](../seal-service), un microservicio aparte.
 
@@ -47,7 +47,7 @@ Para el detalle interno —flujo de firmado paso a paso, modelo de datos y endpo
 
 | Servicio | Para qué | Si falta |
 |---|---|---|
-| **Stripe** | Suscripciones y paquetes de documentos | **La aplicación no arranca**: el módulo de pagos falla al construirse. |
+| **Stripe** | Suscripciones y paquetes de créditos | **La aplicación no arranca**: el módulo de pagos falla al construirse. |
 | SendGrid | Correos de OTP, invitación y avisos de firma | El envío falla y se registra, pero ningún flujo se detiene. |
 | Didit | Validación de identidad (INE + prueba de vida) | Nadie puede pasar de "identidad pendiente" a registrar su rúbrica. |
 | Cloudflare Turnstile | CAPTCHA del registro | El registro se rechaza (falla cerrado). Hay una clave de prueba que siempre aprueba. |

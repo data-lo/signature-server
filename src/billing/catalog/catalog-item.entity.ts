@@ -13,7 +13,7 @@ import { CATALOG_SOURCE_ENUM } from '../enums/catalog-source.enum';
 import { CatalogPriceEntity } from './catalog-price.entity';
 import { CatalogItemScopeEntity } from './catalog-item-scope.entity';
 import { PlanEntity } from './plan.entity';
-import { DocumentCreditPackEntity } from './document-credit-pack.entity';
+import { CreditPackEntity } from './credit-pack.entity';
 
 /**
  * Unidad comercial independiente del proveedor de pago. Puede ser un plan o créditos de
@@ -57,8 +57,8 @@ export class CatalogItemEntity {
   @OneToOne(() => PlanEntity, (plan) => plan.catalogItem)
   plan: PlanEntity | null;
 
-  @OneToOne(() => DocumentCreditPackEntity, (pack) => pack.catalogItem)
-  documentCreditPack: DocumentCreditPackEntity | null;
+  @OneToOne(() => CreditPackEntity, (pack) => pack.catalogItem)
+  creditPack: CreditPackEntity | null;
 
   @OneToMany(() => CatalogPriceEntity, (price) => price.catalogItem)
   prices: CatalogPriceEntity[];

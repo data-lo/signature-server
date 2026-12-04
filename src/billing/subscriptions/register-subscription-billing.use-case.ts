@@ -285,7 +285,7 @@ export class RegisterSubscriptionBillingUseCase {
         billingProfileId: input.billingProfileId,
         origin: CREDIT_LOT_ORIGIN_ENUM.CURRENT_PERIOD,
         // Los planes incluyen documentos; los créditos biométricos se compran aparte.
-        creditType: CREDIT_TYPE_ENUM.DOCUMENT_SIGNATURE,
+        creditType: CREDIT_TYPE_ENUM.DOCUMENT,
         issued,
         remaining: issued,
         reserved: 0,
@@ -321,7 +321,7 @@ export class RegisterSubscriptionBillingUseCase {
         origin: CREDIT_LOT_ORIGIN_ENUM.CURRENT_PERIOD,
       })
       .andWhere('credit_type = :creditType', {
-        creditType: CREDIT_TYPE_ENUM.DOCUMENT_SIGNATURE,
+        creditType: CREDIT_TYPE_ENUM.DOCUMENT,
       })
       .andWhere('remaining > 0')
       .execute();

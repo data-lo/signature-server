@@ -3,6 +3,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { GetAvailableDocumentCreditOffersUseCase } from './get-available-document-credit-offers.use-case';
 import { BillingOwnerService } from '../profiles/billing-owner.service';
 import { BillingCatalogService } from '../catalog/billing-catalog.service';
+import { CREDIT_TYPE_ENUM } from '../enums/credit-type.enum';
 
 const PERSONAL_OWNER = {
   personalAccountId: 'account-1',
@@ -19,7 +20,7 @@ function precio(overrides: Record<string, unknown> = {}) {
     catalogItemId: 'catalog-item-1',
     catalogItem: {
       name: 'Documento adicional',
-      documentCreditPack: { documentsGranted: 1 },
+      creditPack: { quantity: 1, creditType: CREDIT_TYPE_ENUM.DOCUMENT },
     },
     ...overrides,
   };
@@ -69,6 +70,8 @@ describe('GetAvailableDocumentCreditOffersUseCase', () => {
         {
           catalogPriceId: 'catalog-price-1',
           name: 'Documento adicional',
+          creditType: CREDIT_TYPE_ENUM.DOCUMENT,
+          quantity: 1,
           documentsGranted: 1,
           amount: 3900,
           currency: 'mxn',
@@ -103,7 +106,10 @@ describe('GetAvailableDocumentCreditOffersUseCase', () => {
             amount: 9900,
             catalogItem: {
               name: 'Paquete de 10 documentos',
-              documentCreditPack: { documentsGranted: 10 },
+              creditPack: {
+                quantity: 10,
+                creditType: CREDIT_TYPE_ENUM.DOCUMENT,
+              },
             },
           }),
         ],
@@ -117,8 +123,46 @@ describe('GetAvailableDocumentCreditOffersUseCase', () => {
       expect(ofertas).toEqual([
         expect.objectContaining({
           catalogPriceId: 'catalog-price-premium',
+          quantity: 10,
           documentsGranted: 10,
           amount: 9900,
+        }),
+      ]);
+    });
+
+    /** Los paquetes biométricos salen en la misma lista, distinguidos por `creditType`. */
+    it('devuelve paquetes de documentos y biométricos, cada uno con su tipo y cantidad', async () => {
+      billingCatalogService.findAvailableDocumentCreditPrices.mockResolvedValue(
+        [
+          precio(),
+          precio({
+            id: 'catalog-price-bio',
+            stripePriceId: 'price_bio_5',
+            amount: 15000,
+            catalogItem: {
+              name: 'Paquete de 5 firmas biométricas',
+              creditPack: {
+                quantity: 5,
+                creditType: CREDIT_TYPE_ENUM.BIOMETRIC,
+              },
+            },
+          }),
+        ],
+      );
+
+      const ofertas = await consultar();
+
+      expect(ofertas).toEqual([
+        expect.objectContaining({
+          catalogPriceId: 'catalog-price-1',
+          creditType: CREDIT_TYPE_ENUM.DOCUMENT,
+          quantity: 1,
+        }),
+        expect.objectContaining({
+          catalogPriceId: 'catalog-price-bio',
+          creditType: CREDIT_TYPE_ENUM.BIOMETRIC,
+          quantity: 5,
+          documentsGranted: 5,
         }),
       ]);
     });
