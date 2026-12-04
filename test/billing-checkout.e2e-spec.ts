@@ -10,7 +10,7 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 import * as request from 'supertest';
 
 import { applyGlobalApiPrefix } from './../src/common/constants/api-prefix.constants';
-import { GetAvailableDocumentCreditOffersUseCase } from './../src/billing/credits/get-available-document-credit-offers.use-case';
+import { GetAvailableCreditOffersUseCase } from './../src/billing/credits/get-available-credit-offers.use-case';
 import { CreateDocumentCreditCheckoutUseCase } from './../src/billing/checkout/create-document-credit-checkout.use-case';
 import { StripeCustomerService } from './../src/billing/profiles/stripe-customer.service';
 import { PaymentsController } from './../src/payments/payments.controller';
@@ -189,7 +189,7 @@ describe('Checkout de suscripción (e2e)', () => {
         },
         // El controller los pide para la compra de paquetes, que tiene su propia cobertura.
         {
-          provide: GetAvailableDocumentCreditOffersUseCase,
+          provide: GetAvailableCreditOffersUseCase,
           useValue: { execute: jest.fn() },
         },
         {

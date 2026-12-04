@@ -52,7 +52,7 @@ import { UpdateOrganizationRoleUseCase } from './../src/roles/applications/updat
 import { GetPublicStripePlansUseCase } from './../src/payments/applications/get-public-stripe-plans.use-case';
 import { CreateSubscriptionCheckoutUseCase } from './../src/billing/checkout/create-subscription-checkout.use-case';
 import { CreateDocumentCreditCheckoutUseCase } from './../src/billing/checkout/create-document-credit-checkout.use-case';
-import { GetAvailableDocumentCreditOffersUseCase } from './../src/billing/credits/get-available-document-credit-offers.use-case';
+import { GetAvailableCreditOffersUseCase } from './../src/billing/credits/get-available-credit-offers.use-case';
 import { CancelSubscriptionUseCase } from './../src/billing/subscriptions/cancel-subscription.use-case';
 import { ResumeSubscriptionUseCase } from './../src/billing/subscriptions/resume-subscription.use-case';
 import { GetBillingAccessUseCase } from './../src/billing/entitlements/get-billing-access.use-case';
@@ -196,7 +196,7 @@ describe('Autorización por permisos (e2e)', () => {
       GetPublicStripePlansUseCase,
       CreateSubscriptionCheckoutUseCase,
       CreateDocumentCreditCheckoutUseCase,
-      GetAvailableDocumentCreditOffersUseCase,
+      GetAvailableCreditOffersUseCase,
       CancelSubscriptionUseCase,
       ResumeSubscriptionUseCase,
       GetBillingAccessUseCase,
@@ -261,6 +261,7 @@ describe('Autorización por permisos (e2e)', () => {
         SYSTEM_ROLE_NAME_ENUM.MEMBER,
       ],
       ['BILLING', '/payments/billing-state', SYSTEM_ROLE_NAME_ENUM.MEMBER],
+      ['BILLING', '/payments/credit-offers', SYSTEM_ROLE_NAME_ENUM.MEMBER],
       [
         'MEMBER',
         `/organizations/${ORGANIZATION_ID}/members`,

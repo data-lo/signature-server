@@ -20,7 +20,7 @@ import { CheckoutOrderService } from './checkout/checkout-order.service';
 import { CreateSubscriptionCheckoutUseCase } from './checkout/create-subscription-checkout.use-case';
 import { CreateDocumentCreditCheckoutUseCase } from './checkout/create-document-credit-checkout.use-case';
 import { StripeCustomerService } from './profiles/stripe-customer.service';
-import { GetAvailableDocumentCreditOffersUseCase } from './credits/get-available-document-credit-offers.use-case';
+import { GetAvailableCreditOffersUseCase } from './credits/get-available-credit-offers.use-case';
 import { RegisterDocumentCreditPurchaseUseCase } from './credits/register-document-credit-purchase.use-case';
 import { BillingEntitlementsModule } from './entitlements/billing-entitlements.module';
 import { ConsumeDocumentCreditUseCase } from './credits/consume-document-credit.use-case';
@@ -101,7 +101,7 @@ import { ReleaseExpiredCreditReservationsJob } from './credits/release-expired-c
     CheckoutOrderService,
     CreateSubscriptionCheckoutUseCase,
     CreateDocumentCreditCheckoutUseCase,
-    GetAvailableDocumentCreditOffersUseCase,
+    GetAvailableCreditOffersUseCase,
     RegisterDocumentCreditPurchaseUseCase,
     ConsumeDocumentCreditUseCase,
     SubscriptionBillingService,
@@ -131,7 +131,7 @@ import { ReleaseExpiredCreditReservationsJob } from './credits/release-expired-c
     CheckoutOrderService,
     CreateSubscriptionCheckoutUseCase,
     CreateDocumentCreditCheckoutUseCase,
-    GetAvailableDocumentCreditOffersUseCase,
+    GetAvailableCreditOffersUseCase,
     RegisterDocumentCreditPurchaseUseCase,
     ConsumeDocumentCreditUseCase,
     SubscriptionBillingService,
