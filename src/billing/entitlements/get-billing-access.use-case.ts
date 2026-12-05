@@ -154,14 +154,8 @@ export class GetBillingAccessUseCase {
 
     // No dependen entre sí, y este camino se recorre en cada carga del dashboard.
     const [document, biometric, billingSource] = await Promise.all([
-      this.contarCreditosDisponibles(
-        profile.id,
-        CREDIT_TYPE_ENUM.DOCUMENT_SIGNATURE,
-      ),
-      this.contarCreditosDisponibles(
-        profile.id,
-        CREDIT_TYPE_ENUM.BIOMETRIC_SIGNATURE,
-      ),
+      this.contarCreditosDisponibles(profile.id, CREDIT_TYPE_ENUM.DOCUMENT),
+      this.contarCreditosDisponibles(profile.id, CREDIT_TYPE_ENUM.BIOMETRIC),
       this.resolverOrigenDelUltimoCobro(profile.id),
     ]);
 

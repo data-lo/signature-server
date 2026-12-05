@@ -15,13 +15,13 @@ import { CREDIT_TYPE_ENUM } from '../enums/credit-type.enum';
  * @example
  * ```ts
  * await countAvailableCredits(manager, 'bp-1'); // 1600
- * await countAvailableCredits(manager, 'bp-1', CREDIT_TYPE_ENUM.BIOMETRIC_SIGNATURE); // 20
+ * await countAvailableCredits(manager, 'bp-1', CREDIT_TYPE_ENUM.BIOMETRIC); // 20
  * ```
  */
 export async function countAvailableCredits(
   manager: EntityManager,
   billingProfileId: string,
-  creditType: CREDIT_TYPE_ENUM = CREDIT_TYPE_ENUM.DOCUMENT_SIGNATURE,
+  creditType: CREDIT_TYPE_ENUM = CREDIT_TYPE_ENUM.DOCUMENT,
 ): Promise<number> {
   const row = await manager
     .createQueryBuilder(CreditLotEntity, 'lot')

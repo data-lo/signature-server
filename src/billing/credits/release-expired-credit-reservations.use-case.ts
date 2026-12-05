@@ -91,7 +91,7 @@ export class ReleaseExpiredCreditReservationsUseCase {
       `SELECT r."id"
          FROM "credit_reservations" r
         WHERE r."status" = 'ACTIVE'
-          AND r."credit_type" <> 'BIOMETRIC_SIGNATURE'
+          AND r."credit_type" <> 'BIOMETRIC'
           AND r."expires_at" IS NOT NULL
           AND r."expires_at" <= $1
         ORDER BY r."expires_at"
@@ -107,7 +107,7 @@ export class ReleaseExpiredCreditReservationsUseCase {
          FROM "credit_reservations" r
          JOIN "documents" d ON d."id" = r."document_id"
         WHERE r."status" = 'ACTIVE'
-          AND r."credit_type" = 'DOCUMENT_SIGNATURE'
+          AND r."credit_type" = 'DOCUMENT'
           AND d."status" IN ('REJECTED', 'CANCELLED', 'EXPIRED')
         ORDER BY r."created_at"
         LIMIT $1`,
@@ -124,7 +124,7 @@ export class ReleaseExpiredCreditReservationsUseCase {
          FROM "credit_reservations" r
          JOIN "documents" d ON d."id" = r."document_id"
         WHERE r."status" = 'ACTIVE'
-          AND r."credit_type" = 'BIOMETRIC_SIGNATURE'
+          AND r."credit_type" = 'BIOMETRIC'
           AND d."status" IN ('SIGNED', 'REJECTED', 'CANCELLED', 'EXPIRED')
         LIMIT $1`,
       [batchSize],

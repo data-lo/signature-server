@@ -30,7 +30,7 @@ import { CreditLotEntity } from '../credits/credit-lot.entity';
 import { PlanEntity } from '../catalog/plan.entity';
 import { CatalogItemEntity } from '../catalog/catalog-item.entity';
 import { CatalogPriceEntity } from '../catalog/catalog-price.entity';
-import { DocumentCreditPackEntity } from '../catalog/document-credit-pack.entity';
+import { CreditPackEntity } from '../catalog/credit-pack.entity';
 import { BILLING_PROFILE_STATUS_ENUM } from '../enums/billing-profile-status.enum';
 import { BILLING_SOURCE_ENUM } from '../enums/billing-source.enum';
 import { SUBSCRIPTION_BILLING_HISTORY_STATUS_ENUM } from '../enums/subscription-billing-history-status.enum';
@@ -224,7 +224,7 @@ describe('Suscripción recurrente — flujo de webhooks (integración)', () => {
           useValue: createMockRepository(),
         },
         {
-          provide: getRepositoryToken(DocumentCreditPackEntity),
+          provide: getRepositoryToken(CreditPackEntity),
           useValue: createMockRepository(),
         },
       ],

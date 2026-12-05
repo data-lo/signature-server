@@ -7,7 +7,7 @@ import { PlanEntity } from './catalog/plan.entity';
 import { CatalogItemEntity } from './catalog/catalog-item.entity';
 import { CatalogPriceEntity } from './catalog/catalog-price.entity';
 import { CatalogItemScopeEntity } from './catalog/catalog-item-scope.entity';
-import { DocumentCreditPackEntity } from './catalog/document-credit-pack.entity';
+import { CreditPackEntity } from './catalog/credit-pack.entity';
 import { BillingProfileEntity } from './profiles/billing-profile.entity';
 import { CheckoutOrderEntity } from './checkout/checkout-order.entity';
 import { CreditLotEntity } from './credits/credit-lot.entity';
@@ -50,7 +50,7 @@ import { ReleaseExpiredCreditReservationsJob } from './credits/release-expired-c
  * `autoLoadEntities: true` (ver `app.module.ts`) TypeORM únicamente carga el metadata de una
  * entidad si algún `forFeature()` la nombra — que exista su archivo `.entity.ts` no basta. Las
  * relaciones entre ellas (`checkout_orders → catalog_prices`, `credit_lots ← checkout_orders`,
- * `catalog_items → plans/document_credit_packs`) revientan al construir el grafo si alguna falta,
+ * `catalog_items → plans/credit_packs`) revientan al construir el grafo si alguna falta,
  * aunque nadie la inyecte.
  *
  * `forwardRef` con `PaymentsModule`: ambos se necesitan mutuamente. Billing usa el adaptador de
@@ -65,7 +65,7 @@ import { ReleaseExpiredCreditReservationsJob } from './credits/release-expired-c
       CatalogItemEntity,
       CatalogPriceEntity,
       CatalogItemScopeEntity,
-      DocumentCreditPackEntity,
+      CreditPackEntity,
       BillingProfileEntity,
       CheckoutOrderEntity,
       CreditLotEntity,

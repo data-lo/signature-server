@@ -524,7 +524,7 @@ describe('ConsumeDocumentCreditUseCase', () => {
       );
       expect(builder.andWhere).toHaveBeenCalledWith(
         'lot.credit_type = :creditType',
-        { creditType: CREDIT_TYPE_ENUM.DOCUMENT_SIGNATURE },
+        { creditType: CREDIT_TYPE_ENUM.DOCUMENT },
       );
       expect(builder.andWhere).toHaveBeenCalledWith(
         '(lot.expires_at IS NULL OR lot.expires_at > now())',
@@ -558,7 +558,7 @@ describe('ConsumeDocumentCreditUseCase', () => {
       expect(recordLedger).toHaveBeenCalledWith(doble.manager, {
         billingProfileId: 'perfil-1',
         creditLotId: 'lote-1',
-        creditType: CREDIT_TYPE_ENUM.DOCUMENT_SIGNATURE,
+        creditType: CREDIT_TYPE_ENUM.DOCUMENT,
         movementType: CREDIT_LEDGER_MOVEMENT_TYPE_ENUM.CONSUME,
         quantity: 1,
         idempotencyKey: 'consume:document:documento-1',

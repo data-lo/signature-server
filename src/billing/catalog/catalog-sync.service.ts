@@ -15,8 +15,8 @@ import {
 } from './exceptions/catalog-sync.exceptions';
 import { CatalogItemEntity } from './catalog-item.entity';
 import { CatalogPriceEntity } from './catalog-price.entity';
-import { DocumentCreditPackEntity } from './document-credit-pack.entity';
-import { CREDIT_TYPE_ENUM } from '../enums/credit-type.enum';
+import { CreditPackEntity } from './credit-pack.entity';
+import { CREDIT_TYPE_ENUM, parseCreditType } from '../enums/credit-type.enum';
 import { PlanEntity } from './plan.entity';
 
 const DEFAULT_NEW_PLAN_MONTHLY_DOCUMENT_LIMIT = 1;
@@ -42,8 +42,8 @@ export class CatalogSyncService {
     private readonly catalogPriceRepository: Repository<CatalogPriceEntity>,
     @InjectRepository(PlanEntity)
     private readonly planRepository: Repository<PlanEntity>,
-    @InjectRepository(DocumentCreditPackEntity)
-    private readonly documentCreditPackRepository: Repository<DocumentCreditPackEntity>,
+    @InjectRepository(CreditPackEntity)
+    private readonly creditPackRepository: Repository<CreditPackEntity>,
   ) {}
 
   /** `product.created` / `product.updated`: materializa el ítem y su detalle sin inventar dinero. */
@@ -59,7 +59,7 @@ export class CatalogSyncService {
         );
         // Si documentsGranted sólo vive en Price, este detalle se terminará de crear en
         // price.created. El ítem sí queda registrado desde product.created.
-        await this.upsertDocumentCreditPack(item, product, null);
+        await this.upsertCreditPack(item, product, null);
         return;
       }
       default:
@@ -331,7 +331,7 @@ export class CatalogSyncService {
       return;
     }
 
-    const pack = await this.upsertDocumentCreditPack(item, product, price);
+    const pack = await this.upsertCreditPack(item, product, price);
     if (!pack) {
       throw new MissingDocumentPackMetadataException(
         price.id,
@@ -350,21 +350,39 @@ export class CatalogSyncService {
     });
   }
 
-  private async upsertDocumentCreditPack(
+  /**
+   * Crea o actualiza la fila de `credit_packs` de un ítem de catálogo con la metadata de Stripe.
+   *
+   * Sólo los ítems de origen Stripe se actualizan; los administrados en nuestra base se respetan.
+   *
+   * @param item - Ítem de catálogo del paquete.
+   * @param product - Product de Stripe.
+   * @param price - Price recibido, o `null` cuando el evento es del Product.
+   * @returns El paquete guardado, o el existente (posiblemente `null`) si aún no hay cantidad.
+   *
+   * @throws {MissingDocumentPackMetadataException} Si la cantidad o el tipo de crédito traen un
+   *   valor inválido.
+   *
+   * @example
+   * ```ts
+   * const pack = await this.upsertCreditPack(item, product, price); // pack.quantity === 50
+   * ```
+   */
+  private async upsertCreditPack(
     item: CatalogItemEntity,
     product: Stripe.Product,
     price: Stripe.Price | null,
-  ): Promise<DocumentCreditPackEntity | null> {
-    const documentsGranted = this.resolveDocumentsGranted(price, product);
+  ): Promise<CreditPackEntity | null> {
+    const quantity = this.resolvePackQuantity(price, product);
     const creditType = this.resolveCreditType(price, product);
-    const existing = await this.documentCreditPackRepository.findOne({
+    const existing = await this.creditPackRepository.findOne({
       where: { catalogItemId: item.id },
     });
 
-    if (documentsGranted === null) {
+    if (quantity === null) {
       if (!existing) {
         this.logger.warn(
-          `catalog_item ${item.id} creado sin document_credit_pack: falta metadata.documentsGranted; se completará al recibir price.created.`,
+          `catalog_item ${item.id} creado sin credit_pack: falta metadata.documentsGranted; se completará al recibir price.created.`,
         );
       }
       return existing;
@@ -372,26 +390,42 @@ export class CatalogSyncService {
 
     if (existing) {
       if (item.source === CATALOG_SOURCE_ENUM.STRIPE) {
-        existing.documentsGranted = documentsGranted;
+        existing.quantity = quantity;
         existing.creditType = creditType;
-        return this.documentCreditPackRepository.save(existing);
+        return this.creditPackRepository.save(existing);
       }
       return existing;
     }
 
-    const pack = this.documentCreditPackRepository.create({
+    const pack = this.creditPackRepository.create({
       catalogItemId: item.id,
-      documentsGranted,
+      quantity,
       creditType,
     });
-    const created = await this.documentCreditPackRepository.save(pack);
+    const created = await this.creditPackRepository.save(pack);
     this.logger.log(
-      `document_credit_pack ${created.id} creado para catalog_item ${item.id}.`,
+      `credit_pack ${created.id} creado para catalog_item ${item.id}.`,
     );
     return created;
   }
 
-  private resolveDocumentsGranted(
+  /**
+   * Créditos que concede una unidad del paquete, de `metadata.documentsGranted` del Price o del
+   * Product. La clave de Stripe conserva su nombre histórico para no obligar a reconfigurar los
+   * productos; en nuestra base se guarda como `credit_packs.quantity`.
+   *
+   * @param price - Price recibido, si lo hay.
+   * @param product - Product del paquete.
+   * @returns La cantidad, o `null` si la metadata no la trae.
+   *
+   * @throws {MissingDocumentPackMetadataException} Si el valor no es un entero positivo.
+   *
+   * @example
+   * ```ts
+   * this.resolvePackQuantity(price, product); // 50
+   * ```
+   */
+  private resolvePackQuantity(
     price: Stripe.Price | null,
     product: Stripe.Product,
   ): number | null {
@@ -418,14 +452,18 @@ export class CatalogSyncService {
    *
    * @param price - Price recibido, si lo hay.
    * @param product - Product del paquete.
-   * @returns `DOCUMENT_SIGNATURE` o `BIOMETRIC_SIGNATURE`.
+   * Acepta también los nombres anteriores a la migración 109 (`DOCUMENT_SIGNATURE`,
+   * `BIOMETRIC_SIGNATURE`): los productos ya dados de alta en Stripe con ellos siguen
+   * sincronizándose sin tocarlos en el panel.
+   *
+   * @returns `DOCUMENT` o `BIOMETRIC`.
    *
    * @throws {MissingDocumentPackMetadataException} Si `creditType` trae un valor desconocido:
    *   acreditar el tipo equivocado regalaría o escatimaría un producto distinto del que se pagó.
    *
    * @example
    * ```ts
-   * this.resolveCreditType(price, product); // CREDIT_TYPE_ENUM.BIOMETRIC_SIGNATURE
+   * this.resolveCreditType(price, product); // CREDIT_TYPE_ENUM.BIOMETRIC
    * ```
    */
   private resolveCreditType(
@@ -436,17 +474,17 @@ export class CatalogSyncService {
       price?.metadata?.creditType ?? product.metadata?.creditType
     )?.trim();
     if (!raw) {
-      return CREDIT_TYPE_ENUM.DOCUMENT_SIGNATURE;
+      return CREDIT_TYPE_ENUM.DOCUMENT;
     }
 
-    const value = raw.toUpperCase();
-    if (!Object.values<string>(CREDIT_TYPE_ENUM).includes(value)) {
+    const value = parseCreditType(raw);
+    if (!value) {
       throw new MissingDocumentPackMetadataException(
         price?.id ?? product.id,
         'creditType',
       );
     }
-    return value as CREDIT_TYPE_ENUM;
+    return value;
   }
 
   private async resolveEligiblePlanType(

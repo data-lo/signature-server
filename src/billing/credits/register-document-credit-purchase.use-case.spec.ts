@@ -67,7 +67,7 @@ function orden(overrides: Record<string, unknown> = {}) {
     catalogPrice: {
       catalogItemId: 'catalog-item-1',
       stripePriceId: 'price_pack_5',
-      catalogItem: { documentCreditPack: { documentsGranted: 5 } },
+      catalogItem: { creditPack: { quantity: 5 } },
     },
     ...overrides,
   };
@@ -110,7 +110,7 @@ describe('RegisterDocumentCreditPurchaseUseCase', () => {
 
   /**
    * Deja preparada la compra del criterio de aceptación: 5 unidades del documento suelto
-   * (`documentsGranted=1`, $39 c/u), pagadas tal cual se validaron.
+   * (`quantity=1`, $39 c/u), pagadas tal cual se validaron.
    *
    * @returns Nada; ajusta la orden y las líneas de la prueba en curso.
    *
@@ -124,7 +124,7 @@ describe('RegisterDocumentCreditPurchaseUseCase', () => {
       catalogPrice: {
         catalogItemId: 'catalog-item-1',
         stripePriceId: 'price_extra_doc',
-        catalogItem: { documentCreditPack: { documentsGranted: 1 } },
+        catalogItem: { creditPack: { quantity: 1 } },
       },
     });
     lineas = [
@@ -195,7 +195,7 @@ describe('RegisterDocumentCreditPurchaseUseCase', () => {
       expect(lotes[0]).toMatchObject({
         billingProfileId: 'perfil-1',
         origin: CREDIT_LOT_ORIGIN_ENUM.ADD_ON,
-        creditType: CREDIT_TYPE_ENUM.DOCUMENT_SIGNATURE,
+        creditType: CREDIT_TYPE_ENUM.DOCUMENT,
         issued: 5,
         remaining: 5,
         reserved: 0,
@@ -218,9 +218,9 @@ describe('RegisterDocumentCreditPurchaseUseCase', () => {
             catalogItemId: 'catalog-item-bio',
             stripePriceId: 'price_pack_5',
             catalogItem: {
-              documentCreditPack: {
-                documentsGranted: 5,
-                creditType: CREDIT_TYPE_ENUM.BIOMETRIC_SIGNATURE,
+              creditPack: {
+                quantity: 5,
+                creditType: CREDIT_TYPE_ENUM.BIOMETRIC,
               },
             },
           },
@@ -239,7 +239,7 @@ describe('RegisterDocumentCreditPurchaseUseCase', () => {
         expect(lotes).toHaveLength(1);
         expect(lotes[0]).toMatchObject({
           billingProfileId,
-          creditType: CREDIT_TYPE_ENUM.BIOMETRIC_SIGNATURE,
+          creditType: CREDIT_TYPE_ENUM.BIOMETRIC,
           issued: 5,
           remaining: 5,
         });
@@ -247,7 +247,7 @@ describe('RegisterDocumentCreditPurchaseUseCase', () => {
           expect.anything(),
           expect.objectContaining({
             billingProfileId,
-            creditType: CREDIT_TYPE_ENUM.BIOMETRIC_SIGNATURE,
+            creditType: CREDIT_TYPE_ENUM.BIOMETRIC,
           }),
           CREDIT_LEDGER_MOVEMENT_TYPE_ENUM.PURCHASE,
           expect.objectContaining({ checkoutOrderId: 'orden-1' }),
@@ -256,7 +256,7 @@ describe('RegisterDocumentCreditPurchaseUseCase', () => {
     );
 
     /** El criterio de aceptación, literal. */
-    it('un pago de 5 unidades acredita exactamente 5 documentos cuando documentsGranted=1', async () => {
+    it('un pago de 5 unidades acredita exactamente 5 documentos cuando quantity=1', async () => {
       compraDeCincoDocumentosSueltos();
 
       await useCase.handleCheckoutSessionCompleted(sesion());
@@ -272,7 +272,7 @@ describe('RegisterDocumentCreditPurchaseUseCase', () => {
         catalogPrice: {
           catalogItemId: 'catalog-item-10',
           stripePriceId: 'price_pack_10',
-          catalogItem: { documentCreditPack: { documentsGranted: 10 } },
+          catalogItem: { creditPack: { quantity: 10 } },
         },
       });
       lineas = [
@@ -487,7 +487,7 @@ describe('RegisterDocumentCreditPurchaseUseCase', () => {
       catalogPrice: {
         catalogItemId: 'catalog-item-1',
         stripePriceId: 'price_pack_5',
-        catalogItem: { documentCreditPack: null },
+        catalogItem: { creditPack: null },
       },
     });
 
