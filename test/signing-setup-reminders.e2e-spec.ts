@@ -102,6 +102,14 @@ describe('Recordatorios de configuración de firma (e2e)', () => {
     return row;
   }
 
+  /** Mueve el último envío exitoso al pasado para que ya toque el siguiente recordatorio. */
+  async function makeNextReminderDue(userId: string): Promise<void> {
+    await dataSource.query(
+      `UPDATE signing_setup_reminders SET last_sent_at = now() - interval '48 hours 1 minute' WHERE user_id = $1`,
+      [userId],
+    );
+  }
+
   /** Reclama hasta agotar los pendientes y devuelve los usuarios reclamados. */
   async function claimAll(): Promise<string[]> {
     const claimed: string[] = [];
@@ -273,6 +281,87 @@ describe('Recordatorios de configuración de firma (e2e)', () => {
     });
   });
 
+  describe('tope de tres recordatorios', () => {
+    it('el primero cuenta: tras tres envíos exitosos no se reclama más aunque pasen 48 horas', async () => {
+      const userId = await seedUser('ana', { ageHours: 200 });
+      await claims.createMissingReminders();
+
+      for (let expected = 1; expected <= 3; expected += 1) {
+        const claimed = await claims.claimNext();
+        expect(claimed?.userId).toBe(userId);
+        expect(await claims.markSent(claimed!)).toBe(true);
+        expect((await reminderOf(userId)).sent_count).toBe(expected);
+        await makeNextReminderDue(userId);
+      }
+
+      // Configuración todavía pendiente y 48 horas cumplidas, pero ya recibió tres.
+      expect(await claims.claimNext()).toBeNull();
+      await dataSource.query(
+        `UPDATE signing_setup_reminders SET last_sent_at = now() - interval '30 days' WHERE user_id = $1`,
+        [userId],
+      );
+      expect(await claims.claimNext()).toBeNull();
+      expect((await reminderOf(userId)).sent_count).toBe(3);
+    });
+
+    it('markSent no suma si la fila ya llegó al tope, aunque el reclamo sea vigente', async () => {
+      const userId = await seedUser('ana', { ageHours: 200 });
+      await claims.createMissingReminders();
+      await dataSource.query(
+        `UPDATE signing_setup_reminders SET sent_count = 2 WHERE user_id = $1`,
+        [userId],
+      );
+      const claimed = await claims.claimNext();
+      // Otro camino lo deja en el tope mientras el reclamo sigue vigente.
+      await dataSource.query(
+        `UPDATE signing_setup_reminders SET sent_count = 3 WHERE user_id = $1`,
+        [userId],
+      );
+
+      expect(await claims.markSent(claimed!)).toBe(false);
+      expect((await reminderOf(userId)).sent_count).toBe(3);
+    });
+
+    it('los fallos no consumen el tope: tres exitosos con fallos de por medio', async () => {
+      const userId = await seedUser('ana', { ageHours: 200 });
+      await claims.createMissingReminders();
+      const failingEmail = jest.fn(async () => {
+        throw new Error('SendGrid 503');
+      });
+      const workingEmail = jest.fn(async () => undefined);
+      const useCaseWith = (send: jest.Mock) =>
+        new SendSigningSetupRemindersUseCase(
+          claims,
+          dataSource.getRepository(UserEntity),
+          { sendSigningSetupReminderNotification: send } as never,
+        );
+
+      for (let round = 1; round <= 3; round += 1) {
+        expect(await useCaseWith(failingEmail).execute(50)).toMatchObject({
+          failed: 1,
+        });
+        const afterFailure = await reminderOf(userId);
+        expect(afterFailure.sent_count).toBe(round - 1);
+        // La espera del reintento vence y el reintento sale bien.
+        await dataSource.query(
+          `UPDATE signing_setup_reminders SET next_attempt_at = now() - interval '1 second' WHERE user_id = $1`,
+          [userId],
+        );
+        expect(await useCaseWith(workingEmail).execute(50)).toMatchObject({
+          sent: 1,
+        });
+        expect((await reminderOf(userId)).sent_count).toBe(round);
+        await makeNextReminderDue(userId);
+      }
+
+      expect(await useCaseWith(workingEmail).execute(50)).toMatchObject({
+        claimed: 0,
+      });
+      expect(failingEmail).toHaveBeenCalledTimes(3);
+      expect(workingEmail).toHaveBeenCalledTimes(3);
+    });
+  });
+
   describe('varias instancias', () => {
     it('un recordatorio reclamado no lo toma otra instancia hasta que vence su reclamo', async () => {
       const userId = await seedUser('ana');
@@ -331,6 +420,58 @@ describe('Recordatorios de configuración de firma (e2e)', () => {
       expect(claimed).toHaveLength(30);
       expect(new Set(claimed).size).toBe(30);
       expect([...claimed].sort()).toEqual([...userIds].sort());
+    });
+  });
+
+  describe('tope con varias instancias simultáneas', () => {
+    /**
+     * Ocho pasadas completas a la vez (como ocho instancias del cron) en cada ronda de 48 horas.
+     * Cada usuario recibe exactamente un correo por ronda y ninguno pasa de tres en total.
+     */
+    it('ocho instancias a la vez nunca mandan más de tres recordatorios por persona', async () => {
+      const userIds: string[] = [];
+      for (let i = 0; i < 10; i += 1) {
+        userIds.push(await seedUser(`capped${i}`, { ageHours: 100 + i }));
+      }
+      const sent: string[] = [];
+      const sendSigningSetupReminderNotification = jest.fn(
+        async (to: string) => {
+          // Un envío lento abre la ventana en la que otra instancia intentaría reclamar la fila.
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          sent.push(to);
+        },
+      );
+      const runEightInstances = () =>
+        Promise.all(
+          Array.from({ length: 8 }, () =>
+            new SendSigningSetupRemindersUseCase(
+              new SigningSetupReminderClaimsService(dataSource),
+              dataSource.getRepository(UserEntity),
+              { sendSigningSetupReminderNotification } as never,
+            ).execute(50),
+          ),
+        );
+
+      for (let round = 1; round <= 5; round += 1) {
+        await runEightInstances();
+        for (const userId of userIds) await makeNextReminderDue(userId);
+      }
+
+      const counts = await dataSource.query(
+        `SELECT sent_count FROM signing_setup_reminders WHERE user_id = ANY($1::uuid[])`,
+        [userIds],
+      );
+      expect(counts).toHaveLength(10);
+      expect(
+        counts.every((row: { sent_count: number }) => row.sent_count === 3),
+      ).toBe(true);
+      // Exactamente tres correos por persona: 10 × 3, ninguno repetido de más.
+      expect(sent).toHaveLength(30);
+      const perPerson = sent.reduce<Record<string, number>>((acc, to) => {
+        acc[to] = (acc[to] ?? 0) + 1;
+        return acc;
+      }, {});
+      expect(Object.values(perPerson).every((count) => count === 3)).toBe(true);
     });
   });
 

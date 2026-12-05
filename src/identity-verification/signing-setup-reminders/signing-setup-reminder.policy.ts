@@ -9,6 +9,13 @@ export const SIGNING_SETUP_REMINDER_INTERVAL_MS =
   SIGNING_SETUP_REMINDER_INTERVAL_HOURS * 60 * 60 * 1000;
 
 /**
+ * Recordatorios exitosos como máximo por persona, contando el primero. Al llegar a este número
+ * (`signing_setup_reminders.sent_count`) no se envían más, aunque la configuración siga pendiente.
+ * Los envíos fallidos no cuentan.
+ */
+export const SIGNING_SETUP_REMINDER_MAX_SENDS = 3;
+
+/**
  * Estados de la credencial de firma en los que se recuerda configurarla: los que el usuario puede
  * hacer avanzar por su cuenta.
  *
@@ -127,4 +134,25 @@ export function pendingSigningSetupStep(
   return status === SIGNING_CREDENTIAL_STATUS_ENUM.SIGNATURE_PENDING
     ? 'SIGNATURE'
     : 'IDENTITY';
+}
+
+/**
+ * Si a la persona todavía le quedan recordatorios por recibir.
+ *
+ * Es la regla que aplica en SQL `SigningSetupReminderClaimsService` (`claimNext` y `markSent`);
+ * aquí queda escrita para leerla y probarla sin base.
+ *
+ * @param sentCount - Recordatorios enviados con éxito hasta ahora.
+ * @returns `true` mientras `sentCount` sea menor que `SIGNING_SETUP_REMINDER_MAX_SENDS`.
+ *
+ * @throws Nada.
+ *
+ * @example
+ * ```ts
+ * hasSigningSetupRemindersLeft(2); // true: falta el tercero
+ * hasSigningSetupRemindersLeft(3); // false: límite alcanzado
+ * ```
+ */
+export function hasSigningSetupRemindersLeft(sentCount: number): boolean {
+  return sentCount < SIGNING_SETUP_REMINDER_MAX_SENDS;
 }

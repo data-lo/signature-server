@@ -18,7 +18,8 @@ import { UserEntity } from 'src/user/entities/user.entity';
  * elegible: eso se decide en cada pasada contra `users` (ver `isSigningSetupReminderEligible`), y
  * por eso completar la configuración detiene los recordatorios sin tocar esta tabla.
  *
- * - `lastSentAt` sólo se escribe tras un envío exitoso; un fallo no lo toca.
+ * - `lastSentAt` y `sentCount` sólo se escriben tras un envío exitoso; un fallo no los toca.
+ *   Con `sentCount` en 3 no se envían más recordatorios.
  * - `leaseToken` / `leaseExpiresAt`: reclamo de una instancia mientras envía. Otra instancia no
  *   toma la fila hasta que el reclamo se libere o venza.
  * - `nextAttemptAt`: tras un fallo, no se reintenta antes de esta fecha.
@@ -38,7 +39,10 @@ export class SigningSetupReminderEntity {
   @Column({ name: 'last_sent_at', type: 'timestamptz', nullable: true })
   lastSentAt: Date | null;
 
-  /** Recordatorios enviados con éxito. */
+  /**
+   * Recordatorios enviados con éxito, incluido el primero. Al llegar a
+   * `SIGNING_SETUP_REMINDER_MAX_SENDS` (3) ya no se envían más. Los fallos no cuentan.
+   */
   @Column({ name: 'sent_count', type: 'integer', default: 0 })
   sentCount: number;
 

@@ -6,6 +6,7 @@ import { USER_LIFECYCLE_STATUS_ENUM } from 'src/user/enums/user-lifecycle-status
 
 import {
   SIGNING_SETUP_REMINDER_INTERVAL_HOURS,
+  SIGNING_SETUP_REMINDER_MAX_SENDS,
   SIGNING_SETUP_REMINDER_STATUSES,
 } from './signing-setup-reminder.policy';
 
@@ -48,8 +49,16 @@ const ELIGIBLE_USER_SQL = `
  * El resultado (`markSent`, `markFailed`, `release`) sólo se escribe si el token sigue siendo el
  * del reclamo: si el lease venció y otra instancia la tomó, no se pisa su trabajo.
  *
- * Si la instancia muere entre el envío y `markSent`, el lease vence y el recordatorio se reenvía:
- * la garantía es "al menos una vez", con un duplicado posible sólo en ese caso.
+ * **Tope de tres recordatorios por persona** (`SIGNING_SETUP_REMINDER_MAX_SENDS`). `sent_count`
+ * cuenta sólo los envíos exitosos, incluido el primero. Se aplica dos veces: `claimNext` no reclama
+ * filas que ya llegaron al tope, y `markSent` no suma si la fila ya está en él. Como sólo quien
+ * tiene el reclamo vigente puede sumar, y el reclamo es de una sola instancia a la vez, el
+ * contador no pasa de tres aunque el proceso corra en varias instancias.
+ *
+ * Si la instancia muere —o tarda más que el lease— entre el envío y `markSent`, el lease vence y
+ * el recordatorio se reenvía: la garantía es "al menos una vez", con un duplicado posible sólo en
+ * ese caso. El contador sigue sin pasar de tres (el `markSent` tardío no escribe), pero ese envío
+ * duplicado no queda contado.
  */
 @Injectable()
 export class SigningSetupReminderClaimsService {
@@ -86,9 +95,10 @@ export class SigningSetupReminderClaimsService {
   }
 
   /**
-   * Reclama el siguiente recordatorio que toca enviar: usuario todavía elegible, al menos 48 horas
-   * desde el último envío exitoso (o desde el alta, si no hubo ninguno), sin espera de reintento
-   * pendiente y sin reclamo vigente. Primero los que llevan más tiempo esperando.
+   * Reclama el siguiente recordatorio que toca enviar: usuario todavía elegible, con menos de tres
+   * recordatorios exitosos, al menos 48 horas desde el último envío exitoso (o desde el alta, si no
+   * hubo ninguno), sin espera de reintento pendiente y sin reclamo vigente. Primero los que llevan
+   * más tiempo esperando.
    *
    * @returns El recordatorio reclamado, o `null` si no queda ninguno.
    *
@@ -106,6 +116,7 @@ export class SigningSetupReminderClaimsService {
            FROM signing_setup_reminders r
            JOIN users u ON u.id = r.user_id
           WHERE ${ELIGIBLE_USER_SQL}
+            AND r.sent_count < $5
             AND COALESCE(r.last_sent_at, u.created_at) <= now() - make_interval(hours => $3)
             AND (r.next_attempt_at IS NULL OR r.next_attempt_at <= now())
             AND (r.lease_expires_at IS NULL OR r.lease_expires_at < now())
@@ -124,6 +135,7 @@ export class SigningSetupReminderClaimsService {
         ...this.eligibilityParameters(),
         SIGNING_SETUP_REMINDER_INTERVAL_HOURS,
         SIGNING_SETUP_REMINDER_LEASE_SECONDS,
+        SIGNING_SETUP_REMINDER_MAX_SENDS,
       ],
     );
 
@@ -135,8 +147,12 @@ export class SigningSetupReminderClaimsService {
    * Registra un envío exitoso: guarda su fecha y hora, suma uno a `sent_count`, borra los fallos
    * acumulados y libera el reclamo.
    *
+   * Sólo escribe si la fila no llegó ya al tope de tres: `claimNext` no la habría reclamado, pero
+   * la condición queda aquí también para que el contador no pueda pasarse por ningún camino.
+   *
    * @param claimed - Recordatorio reclamado.
-   * @returns `false` si el reclamo ya no era de esta instancia (no se escribió nada).
+   * @returns `false` si el reclamo ya no era de esta instancia o la fila ya estaba en el tope (no
+   *   se escribió nada).
    *
    * @throws {QueryFailedError} Si falla la base.
    *
@@ -152,12 +168,14 @@ export class SigningSetupReminderClaimsService {
        sent_count = sent_count + 1,
        failure_count = 0,
        next_attempt_at = NULL`,
+      `sent_count < ${SIGNING_SETUP_REMINDER_MAX_SENDS}`,
     );
   }
 
   /**
-   * Registra un envío fallido SIN tocar `last_sent_at`: suma el fallo y programa el reintento para
-   * dentro de una hora. Libera el reclamo.
+   * Registra un envío fallido SIN tocar `last_sent_at` ni `sent_count`: suma el fallo y programa el
+   * reintento para dentro de una hora. Un fallo no consume ninguno de los tres recordatorios.
+   * Libera el reclamo.
    *
    * @param claimed - Recordatorio reclamado.
    * @returns `false` si el reclamo ya no era de esta instancia (no se escribió nada).
@@ -201,6 +219,7 @@ export class SigningSetupReminderClaimsService {
    *
    * @param claimed - Recordatorio reclamado.
    * @param assignments - Asignaciones SQL adicionales (constantes, sin datos del usuario).
+   * @param condition - Condición SQL adicional del `WHERE` (constante, sin datos del usuario).
    * @returns `true` si se actualizó la fila.
    *
    * @throws {QueryFailedError} Si falla la base.
@@ -213,6 +232,7 @@ export class SigningSetupReminderClaimsService {
   private async updateClaimed(
     claimed: ClaimedSigningSetupReminder,
     assignments: string,
+    condition?: string,
   ): Promise<boolean> {
     const result: unknown = await this.dataSource.query(
       `UPDATE signing_setup_reminders
@@ -222,6 +242,7 @@ export class SigningSetupReminderClaimsService {
               updated_at = now()
         WHERE user_id = $1
           AND lease_token = $2
+          ${condition ? `AND ${condition}` : ''}
        RETURNING user_id`,
       [claimed.userId, claimed.leaseToken],
     );
