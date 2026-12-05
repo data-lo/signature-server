@@ -5,7 +5,12 @@ import { UserEntity } from 'src/user/entities/user.entity';
 import { PersonalInformationEntity } from 'src/user/entities/personal-information.entity';
 import { MinioService } from 'src/common/minio/minio.service';
 import { BUCKET_TYPES_ENUM } from 'src/common/minio/enums/bucket-types.enum';
-import { extractIdentityDocumentImageUrls } from '../didit/didit-identity-images';
+import { IDENTITY_DOCUMENT_TYPE_ENUM } from 'src/user/enums/identity-document-type.enum';
+import {
+  extractIdentityDocumentImageUrls,
+  toIdentityDocumentType,
+  type IdentityDocumentImageUrls,
+} from '../didit/didit-identity-images';
 import {
   DiditMediaDownloaderService,
   type DownloadedIdentityImage,
@@ -22,17 +27,19 @@ export interface StoreVerifiedIdentityImagesInput {
 }
 
 /**
- * Guarda en el bucket privado las imágenes frontal y trasera de la INE que Didit verificó, y deja
- * sus llaves en `personal_information`.
+ * Guarda en el bucket privado las imágenes del documento de identidad que Didit verificó (frontal
+ * y trasera de la INE, o la página de datos del pasaporte), y deja sus llaves y el tipo de
+ * documento en `personal_information`.
  *
  * @remarks
  * Flujo:
  *
  * 1. Resuelve la información personal del usuario.
- * 2. Si ya tiene las dos llaves de ESTE intento, termina: es un reintento del webhook.
- * 3. Extrae del veredicto las URLs de las dos imágenes; si falta alguna, falla.
- * 4. Descarga y valida ambas (host, protocolo, tipo, tamaño y bytes mágicos).
- * 5. Las sube a `identity-documents` y, sólo con las DOS guardadas, actualiza las llaves.
+ * 2. Si ya tiene las llaves de ESTE intento, termina: es un reintento del webhook.
+ * 3. Extrae del veredicto las URLs y el tipo de documento, y decide qué imágenes exige
+ *    (`resolveIdentityDocumentToStore`); si falta alguna, falla.
+ * 4. Descarga y valida cada una (host, protocolo, tipo, tamaño y bytes mágicos).
+ * 5. Las sube a `identity-documents` y, sólo con TODAS guardadas, actualiza llaves y tipo.
  *
  * **Llaves deterministas por intento**: `{personalInformationId}/{verificationId}/front.jpg`. Dos
  * UUID y nada del titular. Un reintento que falló a medias sobrescribe los mismos objetos en vez
@@ -57,14 +64,15 @@ export class StoreVerifiedIdentityImagesUseCase {
   ) {}
 
   /**
-   * Descarga, guarda y enlaza las imágenes de la INE de una identidad aprobada.
+   * Descarga, guarda y enlaza las imágenes del documento de identidad de una identidad aprobada.
    *
    * @param input - Usuario, intento aprobado y veredicto de Didit.
-   * @returns Nada; si regresa, las dos llaves de este intento quedaron guardadas.
+   * @returns Nada; si regresa, las llaves de este intento y el tipo de documento quedaron guardados.
    *
    * @throws {IdentityDocumentImagesProcessingException} Si el usuario no tiene información personal,
-   *   el veredicto no trae las dos imágenes, alguna no se puede descargar o validar, o no se pueden
-   *   guardar en MinIO. No deja llaves a medias: sin las dos guardadas no se actualiza nada.
+   *   el veredicto no trae las imágenes que exige su tipo (dos caras de INE, o la página de datos
+   *   del pasaporte), alguna no se puede descargar o validar, o no se pueden guardar en MinIO. No
+   *   deja llaves a medias: sin todas guardadas no se actualiza nada.
    *
    * @example
    * ```ts
@@ -77,27 +85,30 @@ export class StoreVerifiedIdentityImagesUseCase {
     );
     const keyPrefix = `${personalInformation.id}/${input.verificationId}/`;
 
-    if (
-      personalInformation.frontImageKey?.startsWith(keyPrefix) &&
-      personalInformation.backImageKey?.startsWith(keyPrefix)
-    ) {
+    if (isAlreadyStored(personalInformation, keyPrefix)) {
       this.logger.log(
-        `Las imágenes de la INE de la verificación ${input.verificationId} ya estaban guardadas; no se vuelven a descargar.`,
+        `Las imágenes del documento de identidad de la verificación ${input.verificationId} ya estaban guardadas; no se vuelven a descargar.`,
       );
       return;
     }
 
-    const urls = extractIdentityDocumentImageUrls(input.decision);
+    const plan = resolveIdentityDocumentToStore(
+      extractIdentityDocumentImageUrls(input.decision),
+    );
 
-    if (!urls.front || !urls.back) {
-      throw new IdentityDocumentImagesProcessingException(
-        'el veredicto aprobado no incluye las imágenes frontal y trasera de la INE',
+    if (plan.unrecognizedDocumentType) {
+      // El tipo no es dato del titular ("Driver's License"…): se puede registrar.
+      this.logger.warn(
+        `Didit reportó el tipo de documento "${plan.unrecognizedDocumentType}" en la verificación ${input.verificationId}; se guardan sus imágenes sin tipo y el sellado de firma simple lo rechazará.`,
       );
     }
 
-    const [front, back] = await this.downloadBoth(urls.front, urls.back);
+    const [front, back] = await this.downloadImages(
+      plan.frontUrl,
+      plan.backUrl,
+    );
     const frontImageKey = `${keyPrefix}front.${front.extension}`;
-    const backImageKey = `${keyPrefix}back.${back.extension}`;
+    const backImageKey = back ? `${keyPrefix}back.${back.extension}` : null;
 
     try {
       await this.minioService.putSensitiveObject(
@@ -106,12 +117,14 @@ export class StoreVerifiedIdentityImagesUseCase {
         front.content,
         front.contentType,
       );
-      await this.minioService.putSensitiveObject(
-        BUCKET_TYPES_ENUM.IDENTITY_DOCUMENTS,
-        backImageKey,
-        back.content,
-        back.contentType,
-      );
+      if (back && backImageKey) {
+        await this.minioService.putSensitiveObject(
+          BUCKET_TYPES_ENUM.IDENTITY_DOCUMENTS,
+          backImageKey,
+          back.content,
+          back.contentType,
+        );
+      }
     } catch (error) {
       throw new IdentityDocumentImagesProcessingException(
         `no se pudieron guardar en el almacenamiento privado (${
@@ -120,16 +133,18 @@ export class StoreVerifiedIdentityImagesUseCase {
       );
     } finally {
       front.content.fill(0);
-      back.content.fill(0);
+      back?.content.fill(0);
     }
 
+    // Un pasaporte deja la trasera en `null`: la de una INE anterior ya no es el documento vigente.
     await this.personalInformationRepository.update(personalInformation.id, {
       frontImageKey,
       backImageKey,
+      identityDocumentType: plan.documentType,
     });
 
     this.logger.log(
-      `Imágenes de la INE de la verificación ${input.verificationId} guardadas en el almacenamiento privado.`,
+      `Imágenes del documento de identidad (${plan.documentType ?? 'tipo no reconocido'}) de la verificación ${input.verificationId} guardadas en el almacenamiento privado.`,
     );
   }
 
@@ -157,7 +172,12 @@ export class StoreVerifiedIdentityImagesUseCase {
     const personalInformation = user?.personalInformationId
       ? await this.personalInformationRepository.findOne({
           where: { id: user.personalInformationId },
-          select: { id: true, frontImageKey: true, backImageKey: true },
+          select: {
+            id: true,
+            frontImageKey: true,
+            backImageKey: true,
+            identityDocumentType: true,
+          },
         })
       : null;
 
@@ -171,26 +191,28 @@ export class StoreVerifiedIdentityImagesUseCase {
   }
 
   /**
-   * Descarga las dos caras en paralelo; si una falla, borra la otra antes de propagar el error.
+   * Descarga las caras en paralelo; si una falla, borra la otra antes de propagar el error.
    *
-   * @param frontUrl - URL de la cara frontal.
-   * @param backUrl - URL de la cara trasera.
-   * @returns Las dos imágenes validadas, en orden frontal y trasera.
+   * @param frontUrl - URL de la cara frontal (o de la página de datos del pasaporte).
+   * @param backUrl - URL de la cara trasera, o `null` si no se guarda (pasaporte).
+   * @returns Las imágenes validadas, en orden frontal y trasera; la trasera `null` si no se pidió.
    *
    * @throws {IdentityDocumentImagesProcessingException} El primer fallo de descarga o validación.
    *
    * @example
    * ```ts
-   * const [front, back] = await this.downloadBoth(urls.front, urls.back);
+   * const [front, back] = await this.downloadImages(plan.frontUrl, plan.backUrl);
    * ```
    */
-  private async downloadBoth(
+  private async downloadImages(
     frontUrl: string,
-    backUrl: string,
-  ): Promise<[DownloadedIdentityImage, DownloadedIdentityImage]> {
+    backUrl: string | null,
+  ): Promise<[DownloadedIdentityImage, DownloadedIdentityImage | null]> {
     const [front, back] = await Promise.allSettled([
       this.mediaDownloader.download(frontUrl, 'frontal'),
-      this.mediaDownloader.download(backUrl, 'trasera'),
+      backUrl
+        ? this.mediaDownloader.download(backUrl, 'trasera')
+        : Promise.resolve(null),
     ]);
 
     if (front.status === 'fulfilled' && back.status === 'fulfilled') {
@@ -199,7 +221,7 @@ export class StoreVerifiedIdentityImagesUseCase {
 
     [front, back].forEach((result) => {
       if (result.status === 'fulfilled') {
-        result.value.content.fill(0);
+        result.value?.content.fill(0);
       }
     });
 
@@ -207,4 +229,105 @@ export class StoreVerifiedIdentityImagesUseCase {
       ? front.reason
       : (back as PromiseRejectedResult).reason;
   }
+}
+
+/** Qué imágenes del documento verificado se guardan y con qué tipo. */
+export interface IdentityDocumentStoragePlan {
+  /** Tipo con el que queda la ficha; `null` si Didit reportó uno que no reconocemos. */
+  documentType: IDENTITY_DOCUMENT_TYPE_ENUM | null;
+  /** URL de la cara frontal o de la página de datos del pasaporte. */
+  frontUrl: string;
+  /** URL de la cara trasera; `null` en un pasaporte. */
+  backUrl: string | null;
+  /** `document_type` crudo de Didit cuando no se reconoce, para el aviso en el log. */
+  unrecognizedDocumentType: string | null;
+}
+
+/**
+ * Decide qué imágenes de una verificación aprobada se guardan, según el tipo de documento que
+ * reportó Didit.
+ *
+ * - **Pasaporte:** exige la página de datos (la imagen frontal) y no guarda trasera.
+ * - **INE o tipo ausente:** exige frontal y trasera. Sin `document_type` se asume INE, que es lo
+ *   único que aceptaba el flujo hasta ahora (y lo que envía el doble de Didit de las e2e).
+ * - **Tipo no reconocido** (licencia, permiso de residencia…): exige las dos caras, como antes, pero
+ *   la ficha queda sin tipo y el sellado de firma simple la rechaza con un error explícito.
+ *
+ * @param urls - Imágenes y tipo extraídos del veredicto.
+ * @returns El plan de guardado.
+ *
+ * @throws {IdentityDocumentImagesProcessingException} Si falta una imagen que el tipo exige.
+ *
+ * @example
+ * ```ts
+ * resolveIdentityDocumentToStore({ front: 'https://…/p.jpg', back: null, documentType: 'Passport' });
+ * // { documentType: 'PASSPORT', frontUrl: 'https://…/p.jpg', backUrl: null, unrecognizedDocumentType: null }
+ * ```
+ */
+export function resolveIdentityDocumentToStore(
+  urls: IdentityDocumentImageUrls,
+): IdentityDocumentStoragePlan {
+  const recognized = toIdentityDocumentType(urls.documentType);
+
+  if (recognized === IDENTITY_DOCUMENT_TYPE_ENUM.PASSPORT) {
+    if (!urls.front) {
+      throw new IdentityDocumentImagesProcessingException(
+        'el veredicto aprobado no incluye la imagen de la página de datos del pasaporte',
+      );
+    }
+    return {
+      documentType: IDENTITY_DOCUMENT_TYPE_ENUM.PASSPORT,
+      frontUrl: urls.front,
+      backUrl: null,
+      unrecognizedDocumentType: null,
+    };
+  }
+
+  if (!urls.front || !urls.back) {
+    throw new IdentityDocumentImagesProcessingException(
+      'el veredicto aprobado no incluye las imágenes frontal y trasera de la INE',
+    );
+  }
+
+  const unrecognizedDocumentType =
+    !recognized && urls.documentType ? urls.documentType : null;
+
+  return {
+    documentType: unrecognizedDocumentType
+      ? null
+      : IDENTITY_DOCUMENT_TYPE_ENUM.NATIONAL_ID,
+    frontUrl: urls.front,
+    backUrl: urls.back,
+    unrecognizedDocumentType,
+  };
+}
+
+/**
+ * Indica si la ficha ya tiene guardadas las imágenes de ESTE intento: la frontal y, salvo en un
+ * pasaporte, la trasera, ambas bajo el prefijo del intento.
+ *
+ * @param personalInformation - Ficha con sus llaves y tipo cargados.
+ * @param keyPrefix - `{personalInformationId}/{verificationId}/`.
+ * @returns `true` si es un reintento del webhook que no hay que volver a descargar.
+ *
+ * @example
+ * ```ts
+ * isAlreadyStored({ frontImageKey: 'p/v/front.jpg', backImageKey: null, identityDocumentType: 'PASSPORT' }, 'p/v/'); // true
+ * ```
+ */
+export function isAlreadyStored(
+  personalInformation: Pick<
+    PersonalInformationEntity,
+    'frontImageKey' | 'backImageKey' | 'identityDocumentType'
+  >,
+  keyPrefix: string,
+): boolean {
+  if (!personalInformation.frontImageKey?.startsWith(keyPrefix)) {
+    return false;
+  }
+  return (
+    personalInformation.identityDocumentType ===
+      IDENTITY_DOCUMENT_TYPE_ENUM.PASSPORT ||
+    Boolean(personalInformation.backImageKey?.startsWith(keyPrefix))
+  );
 }

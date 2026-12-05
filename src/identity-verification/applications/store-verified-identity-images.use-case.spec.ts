@@ -7,6 +7,7 @@ import { BUCKET_TYPES_ENUM } from 'src/common/minio/enums/bucket-types.enum';
 import { StoreVerifiedIdentityImagesUseCase } from './store-verified-identity-images.use-case';
 import { DiditMediaDownloaderService } from '../didit/didit-media-downloader.service';
 import { IdentityDocumentImagesProcessingException } from '../exceptions/identity-verification.exceptions';
+import { IDENTITY_DOCUMENT_TYPE_ENUM } from 'src/user/enums/identity-document-type.enum';
 
 const USER_ID = 'user-1';
 const PERSONAL_INFORMATION_ID = 'pi-1';
@@ -22,6 +23,10 @@ const DECISION = {
 
 const EXPECTED_FRONT_KEY = `${PERSONAL_INFORMATION_ID}/${VERIFICATION_ID}/front.jpg`;
 const EXPECTED_BACK_KEY = `${PERSONAL_INFORMATION_ID}/${VERIFICATION_ID}/back.jpg`;
+const PASSPORT_URL = `https://media.didit.me/passport.jpg?${URL_SECRET}`;
+const PASSPORT_DECISION = {
+  id_verifications: [{ document_type: 'Passport', front_image: PASSPORT_URL }],
+};
 
 describe('StoreVerifiedIdentityImagesUseCase', () => {
   let useCase: StoreVerifiedIdentityImagesUseCase;
@@ -130,7 +135,11 @@ describe('StoreVerifiedIdentityImagesUseCase', () => {
 
       expect(personalInformationRepository.update).toHaveBeenCalledWith(
         PERSONAL_INFORMATION_ID,
-        { frontImageKey: EXPECTED_FRONT_KEY, backImageKey: EXPECTED_BACK_KEY },
+        {
+          frontImageKey: EXPECTED_FRONT_KEY,
+          backImageKey: EXPECTED_BACK_KEY,
+          identityDocumentType: IDENTITY_DOCUMENT_TYPE_ENUM.NATIONAL_ID,
+        },
       );
       const written = JSON.stringify(
         personalInformationRepository.update.mock.calls[0],
@@ -191,7 +200,104 @@ describe('StoreVerifiedIdentityImagesUseCase', () => {
 
       expect(personalInformationRepository.update).toHaveBeenCalledWith(
         PERSONAL_INFORMATION_ID,
-        { frontImageKey: EXPECTED_FRONT_KEY, backImageKey: EXPECTED_BACK_KEY },
+        {
+          frontImageKey: EXPECTED_FRONT_KEY,
+          backImageKey: EXPECTED_BACK_KEY,
+          identityDocumentType: IDENTITY_DOCUMENT_TYPE_ENUM.NATIONAL_ID,
+        },
+      );
+    });
+  });
+
+  describe('tipo de documento', () => {
+    it('guarda como NATIONAL_ID una INE reportada por Didit', async () => {
+      await store({
+        id_verifications: [
+          {
+            document_type: 'Identity Card',
+            front_image: FRONT_URL,
+            back_image: BACK_URL,
+          },
+        ],
+      });
+
+      expect(personalInformationRepository.update).toHaveBeenCalledWith(
+        PERSONAL_INFORMATION_ID,
+        expect.objectContaining({
+          identityDocumentType: IDENTITY_DOCUMENT_TYPE_ENUM.NATIONAL_ID,
+        }),
+      );
+    });
+
+    it('guarda un pasaporte con sólo la página de datos y sin trasera', async () => {
+      personalInformationRepository.findOne.mockResolvedValue({
+        id: PERSONAL_INFORMATION_ID,
+        frontImageKey: `${PERSONAL_INFORMATION_ID}/verif-viejo/front.jpg`,
+        backImageKey: `${PERSONAL_INFORMATION_ID}/verif-viejo/back.jpg`,
+        identityDocumentType: IDENTITY_DOCUMENT_TYPE_ENUM.NATIONAL_ID,
+      });
+
+      await store(PASSPORT_DECISION);
+
+      expect(mediaDownloader.download).toHaveBeenCalledTimes(1);
+      expect(mediaDownloader.download).toHaveBeenCalledWith(
+        PASSPORT_URL,
+        'frontal',
+      );
+      expect(
+        minioService.putSensitiveObject.mock.calls.map((call) => call[1]),
+      ).toEqual([EXPECTED_FRONT_KEY]);
+      // La trasera de la INE anterior deja de ser el documento vigente.
+      expect(personalInformationRepository.update).toHaveBeenCalledWith(
+        PERSONAL_INFORMATION_ID,
+        {
+          frontImageKey: EXPECTED_FRONT_KEY,
+          backImageKey: null,
+          identityDocumentType: IDENTITY_DOCUMENT_TYPE_ENUM.PASSPORT,
+        },
+      );
+      expect(downloaded[0].every((byte) => byte === 0)).toBe(true);
+    });
+
+    it('un pasaporte ya guardado en este intento no se vuelve a descargar', async () => {
+      personalInformationRepository.findOne.mockResolvedValue({
+        id: PERSONAL_INFORMATION_ID,
+        frontImageKey: EXPECTED_FRONT_KEY,
+        backImageKey: null,
+        identityDocumentType: IDENTITY_DOCUMENT_TYPE_ENUM.PASSPORT,
+      });
+
+      await store(PASSPORT_DECISION);
+
+      expect(mediaDownloader.download).not.toHaveBeenCalled();
+      expect(personalInformationRepository.update).not.toHaveBeenCalled();
+    });
+
+    it('falla si el pasaporte no trae la página de datos', async () => {
+      await expect(
+        store({ id_verifications: [{ document_type: 'Passport' }] }),
+      ).rejects.toThrow('página de datos del pasaporte');
+      expect(mediaDownloader.download).not.toHaveBeenCalled();
+    });
+
+    it('guarda sin tipo un documento que Didit reporta y no reconocemos', async () => {
+      await store({
+        id_verifications: [
+          {
+            document_type: "Driver's License",
+            front_image: FRONT_URL,
+            back_image: BACK_URL,
+          },
+        ],
+      });
+
+      expect(personalInformationRepository.update).toHaveBeenCalledWith(
+        PERSONAL_INFORMATION_ID,
+        {
+          frontImageKey: EXPECTED_FRONT_KEY,
+          backImageKey: EXPECTED_BACK_KEY,
+          identityDocumentType: null,
+        },
       );
     });
   });

@@ -22,6 +22,7 @@ import {
   SealReconciliationRequiredException,
   SealingRequestSnapshotMismatchException,
   SignedPdfIntegrityException,
+  UnsupportedIdentityDocumentTypeException,
   VerificationRecordDigestException,
 } from '../exceptions/seal.exceptions';
 import {
@@ -177,7 +178,10 @@ export function classifySealingError(
       phase,
     );
   }
-  if (error instanceof IncompleteSimpleSignatureDataException) {
+  if (
+    error instanceof IncompleteSimpleSignatureDataException ||
+    error instanceof UnsupportedIdentityDocumentTypeException
+  ) {
     return sealingFailure(
       TERMINAL,
       CODE.SIMPLE_EVIDENCE_INCOMPLETE,
