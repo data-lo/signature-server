@@ -22,6 +22,7 @@ import { PasswordResetCodeEntity } from './entities/password-reset-code.entity';
 import { UserModule } from '../user/user.module';
 import { AccountModule } from '../account/account.module';
 import { SharedModule } from '../common/shared.module';
+import { ACCESS_TOKEN_TTL_SECONDS } from './constants/session.constants';
 
 /**
  * Módulo de autenticación.
@@ -40,7 +41,8 @@ import { SharedModule } from '../common/shared.module';
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({
         secret: config.get('JWT_SECRET'),
-        signOptions: { expiresIn: config.get('JWT_EXPIRES_IN') ?? '1h' },
+        // La vigencia de la sesión es fija (4 h); ver `ACCESS_TOKEN_TTL_SECONDS`.
+        signOptions: { expiresIn: ACCESS_TOKEN_TTL_SECONDS },
       }),
     }),
   ],
