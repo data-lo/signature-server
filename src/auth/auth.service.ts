@@ -7,10 +7,11 @@ import { UserEntity } from '../user/entities/user.entity';
 import { JwtPayload } from './interfaces/jwt-payload.interface';
 import { PasswordResetTokenPayload } from './interfaces/password-reset-token-payload.interface';
 import { tokenValidAfterKey } from './utils/token-valid-after.util';
+import { ACCESS_TOKEN_TTL_SECONDS } from './constants/session.constants';
 
 /**
- * TTL de la marca de invalidación de sesiones — solo necesita sobrevivir cualquier JWT vivo, no
- * depende de parsear JWT_EXPIRES_IN.
+ * TTL de la marca de invalidación de sesiones — solo necesita sobrevivir cualquier JWT vivo
+ * (`ACCESS_TOKEN_TTL_SECONDS`, 4 h); se deja con holgura amplia.
  */
 const TOKEN_VALID_AFTER_TTL_SECONDS = 60 * 60 * 24 * 30;
 
@@ -39,6 +40,15 @@ export class AuthService {
    *
    * El `jti` es lo que hace posible cerrar una sesión concreta: sin identificador por token,
    * `logout` no tendría qué poner en la lista negra.
+   *
+   * Vence a las 4 horas de emitirse (`ACCESS_TOKEN_TTL_SECONDS`). Se pasa explícito y no sólo
+   * como opción del módulo para que ninguna configuración de `JwtModule` lo cambie sin querer.
+   *
+   * @param user - Usuario que inicia la sesión.
+   * @returns El JWT firmado.
+   *
+   * @example
+   * const token = authService.signJwtForUser(user); // exp - iat === 14400
    */
   signJwtForUser(user: UserEntity): string {
     const payload: JwtPayload = {
@@ -49,7 +59,9 @@ export class AuthService {
       jti: randomUUID(),
     };
 
-    return this.jwtService.sign(payload);
+    return this.jwtService.sign(payload, {
+      expiresIn: ACCESS_TOKEN_TTL_SECONDS,
+    });
   }
 
   /**
