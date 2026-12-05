@@ -27,8 +27,14 @@ export interface ArchivedDocumentData {
  *
  * **Archivar es una decisión personal, no un cambio en el documento.** El documento no cambia de
  * estatus, no se borra y no se mueve: lo único que ocurre es que se escribe una fecha en la
- * preferencia del par documento-usuario (ver `DocumentUserPreferenceEntity`). Un contrato que su
+ * preferencia del par documento-cuenta (ver `DocumentUserPreferenceEntity`). Un contrato que su
  * creador archiva sigue apareciendo, intacto, en la bandeja de cada uno de sus firmantes.
+ *
+ * **Y afecta sólo a la cuenta activa.** La misma persona puede ver un documento en dos bandejas
+ * —el de su organización en el que también firma está en la organización y en su cuenta
+ * personal—, y archivarlo en una lo deja intacto en la otra. Antes la preferencia se guardaba por
+ * usuario y archivar en una cuenta lo sacaba de todas (bug "documentos visibles en dos cuentas y
+ * archivo compartido"); el listado ya se aísla por `X-Account-Id`, y el archivo ahora también.
  *
  * **Se archiva lo que se puede ver.** La autorización es la misma que la del detalle y la del
  * listado: `DOCUMENT + READ`, confrontado con ESTE documento por `DocumentReadAccessService`. Con
@@ -61,14 +67,16 @@ export class ArchiveCompletedDocumentUseCase {
   ) {}
 
   /**
-   * Archiva un documento firmado para el usuario autorizado, sin importar quién lo creó.
+   * Archiva un documento firmado en la cuenta activa del usuario autorizado, sin importar quién
+   * lo creó. Sus otras cuentas no se enteran.
    *
    * Primero autoriza y después valida el estatus: a quien no puede ver el documento no se le
    * cuenta en qué estado está.
    *
    * @param params.documentId - Documento pedido en la ruta.
-   * @param params.authorization - Contexto que dejó `PermissionsGuard` (usuario, organización
-   *   activa y alcances concedidos para `DOCUMENT + READ`).
+   * @param params.authorization - Contexto que dejó `PermissionsGuard` (usuario, cuenta y
+   *   organización activas, y alcances concedidos para `DOCUMENT + READ`). `accountId` es la
+   *   bandeja en la que queda archivado.
    * @returns El documento archivado y la fecha con la que quedó registrado.
    *
    * @throws {NotFoundException} (404) Si el documento no existe.
@@ -126,7 +134,7 @@ export class ArchiveCompletedDocumentUseCase {
      * `upsert` y no "buscar, y crear o actualizar": las dos consultas separadas dejan una ventana
      * entre la lectura y la escritura, y un doble clic en "Archivar" —o la misma persona con dos
      * pestañas abiertas— entra dos veces con el mismo resultado de la lectura ("no existe") y la
-     * segunda inserción choca contra `UQ_document_user_preferences_document_user` con un 500.
+     * segunda inserción choca contra `UQ_document_user_preferences_document_account` con un 500.
      *
      * Con un solo `INSERT ... ON CONFLICT DO UPDATE` la carrera la resuelve Postgres: la fila se
      * crea si no estaba y se actualiza si estaba, siempre una sola, sin importar cuántas
@@ -134,8 +142,13 @@ export class ArchiveCompletedDocumentUseCase {
      * historia — archivar dos veces no falla ni duplica; sólo mueve la fecha.
      */
     await this.preferenceRepository.upsert(
-      { documentId, userId: authorization.userId, archivedAt },
-      { conflictPaths: ['documentId', 'userId'] },
+      {
+        documentId,
+        userId: authorization.userId,
+        accountId: authorization.accountId,
+        archivedAt,
+      },
+      { conflictPaths: ['documentId', 'accountId'] },
     );
 
     return {

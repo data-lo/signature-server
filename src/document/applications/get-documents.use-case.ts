@@ -74,8 +74,8 @@ const ACTING_COLLABORATOR_TYPES = [
  * 2. Valida los rangos de fecha.
  * 3. Resuelve el correo del usuario en el servidor, que es con el que se busca su participación.
  * 4. Aplica la VISIBILIDAD: la cuenta activa (o su organización) y aquello en lo que participa.
- * 5. Aplica el `view` pedido y el filtro de archivado: excluye lo que este usuario archivó o, con
- *    `archived=true`, muestra sólo eso.
+ * 5. Aplica el `view` pedido y el filtro de archivado: excluye lo que se archivó desde la cuenta
+ *    activa o, con `archived=true`, muestra sólo eso.
  * 6. Suma los filtros opcionales: id, estados, búsqueda, participante y rangos de fecha.
  * 7. Pagina, ordena con desempate estable y arma la respuesta; opcionalmente firma URLs de MinIO.
  *
@@ -182,7 +182,7 @@ export class GetDocumentsUseCase {
       canReadOrganization: scopes.includes(PERMISSION_SCOPE_ENUM.ORGANIZATION),
     });
     this.applyView(qb, view, userId, callerEmail);
-    this.applyArchiveFilter(qb, userId, archived);
+    this.applyArchiveFilter(qb, accountId, archived);
 
     if (id) {
       qb.andWhere('document.id = :id', { id });
@@ -434,25 +434,30 @@ export class GetDocumentsUseCase {
   }
 
   /**
-   * Recorta el listado según lo que ESTE usuario archivó: por omisión lo deja fuera y, con el
-   * filtro "Archivados", deja sólo eso.
+   * Recorta el listado según lo que se archivó DESDE LA CUENTA ACTIVA: por omisión lo deja fuera
+   * y, con el filtro "Archivados", deja sólo eso.
    *
    * `leftJoin` y no `innerJoin`: la mayoría de los documentos no tienen preferencia de nadie, y
    * un `INNER JOIN` vaciaría el listado entero. Sin fila, `archivedAt` es `NULL` y el documento
    * pasa el filtro por omisión — que es exactamente lo que significa "no he dicho nada sobre este
    * documento". Con `archived`, esa misma fila ausente lo deja fuera.
    *
-   * El `user_id` va en la condición del JOIN y no en el `WHERE`: puesto abajo, un documento
-   * archivado por OTRO participante traería su fila y desaparecería también de mi listado —o,
-   * con el filtro, aparecería en mis archivados—, con lo que archivar dejaría de ser una decisión
-   * personal.
+   * La cuenta va en la condición del JOIN y no en el `WHERE`: puesto abajo, un documento
+   * archivado por OTRO participante —u otra cuenta de la misma persona— traería su fila y
+   * desaparecería también de este listado, con lo que archivar dejaría de ser una decisión de una
+   * sola bandeja.
+   *
+   * **Por cuenta y no por usuario.** Bug corregido ("documentos visibles en dos cuentas y archivo
+   * compartido"): el JOIN emparejaba por `userId`, y un documento de organización en el que la
+   * persona también participa —visible en la organización Y en su cuenta personal por
+   * `applyVisibility`— desaparecía de las dos al archivarlo en una.
    *
    * No sustituye al acceso: corre después de `applyVisibility` y del `view`, así que un documento
-   * que el usuario archivó y ya no puede ver (perdió el rol, salió de la organización) tampoco
-   * aparece entre sus archivados.
+   * que se archivó y ya no se puede ver (perdió el rol, salió de la organización) tampoco aparece
+   * entre los archivados.
    *
    * @param qb - Consulta del listado, con la visibilidad ya aplicada.
-   * @param userId - Usuario que consulta; sólo cuentan SUS preferencias.
+   * @param accountId - Cuenta activa (`X-Account-Id`); sólo cuentan SUS preferencias.
    * @param archived - `true` para listar sólo lo archivado; `false` para excluirlo.
    * @returns Nada: agrega el `LEFT JOIN` y la condición a `qb`.
    *
@@ -460,19 +465,19 @@ export class GetDocumentsUseCase {
    *
    * @example
    * ```ts
-   * this.applyArchiveFilter(qb, 'user-1', true); // sólo lo que user-1 archivó
+   * this.applyArchiveFilter(qb, 'account-1', true); // sólo lo que se archivó desde account-1
    * ```
    */
   private applyArchiveFilter(
     qb: SelectQueryBuilder<DocumentEntity>,
-    userId: string,
+    accountId: string,
     archived: boolean,
   ): void {
     qb.leftJoin(
       DocumentUserPreferenceEntity,
       'myPreference',
-      'myPreference.documentId = document.id AND myPreference.userId = :preferenceUserId',
-      { preferenceUserId: userId },
+      'myPreference.documentId = document.id AND myPreference.accountId = :preferenceAccountId',
+      { preferenceAccountId: accountId },
     ).andWhere(
       archived
         ? 'myPreference.archivedAt IS NOT NULL'
@@ -570,5 +575,4 @@ export class GetDocumentsUseCase {
 
     return DOCUMENT_PARTICIPATION_ENUM.PARTICIPANT;
   }
-
 }
