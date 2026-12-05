@@ -121,14 +121,14 @@ export function ApiGetDirectoryContact() {
   );
 }
 
-/** `GET /directory-contacts?email=` — búsqueda por correo. */
+/** `GET /directory-contacts?search=` — búsqueda por nombre o correo. */
 export function ApiSearchDirectoryContacts() {
   return applyDecorators(
     directoryContactsCommon(),
     ApiOperation({
-      summary: 'Buscar contactos del directorio por correo',
+      summary: 'Buscar contactos del directorio por nombre o correo',
       description:
-        'Coincidencia parcial y sin distinguir mayúsculas, sólo dentro del directorio de la cuenta activa.',
+        'Coincidencia parcial y sin distinguir mayúsculas contra el nombre completo (nombre y apellidos) y el correo, sólo entre los contactos vigentes del directorio de la cuenta activa. Ordena por apellido y nombre. `email` es el parámetro anterior y se conserva como alias obsoleto de `search`.',
     }),
     ApiResponse({
       status: 200,
