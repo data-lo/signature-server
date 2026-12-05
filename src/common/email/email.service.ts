@@ -25,6 +25,7 @@ import {
   organizationMemberJoinedTemplate,
   passwordResetOtpTemplate,
   registrationOtpTemplate,
+  signingSetupReminderTemplate,
   verificationCodeTemplate,
 } from './templates/email.templates';
 import { EmailType } from './enums/email-type.enum';
@@ -499,6 +500,44 @@ export class EmailService {
         roleName,
         membersUrl,
       ),
+      EmailType.NOTIFICATION,
+    );
+  }
+
+  /**
+   * Recuerda al usuario que termine de configurar su firma, con un botón a la pantalla «Identidad
+   * y firma». Lo envía el proceso programado de recordatorios cada 48 horas mientras siga
+   * pendiente.
+   *
+   * @param to - Correo del usuario.
+   * @param firstName - Nombre del usuario, para el saludo.
+   * @param pendingStep - Qué le falta: verificar su identidad (`IDENTITY`) o registrar su firma
+   *   (`SIGNATURE`).
+   * @param setupUrl - Enlace a la pantalla de configuración (`buildSigningSetupUrl`).
+   * @returns Nada, una vez que SendGrid aceptó el mensaje.
+   *
+   * @throws {InternalServerErrorException} Si SendGrid rechaza o no recibe el envío.
+   *
+   * @example
+   * ```ts
+   * await emailService.sendSigningSetupReminderNotification(
+   *   'ana@correo.com',
+   *   'Ana',
+   *   'SIGNATURE',
+   *   buildSigningSetupUrl(),
+   * );
+   * ```
+   */
+  async sendSigningSetupReminderNotification(
+    to: string,
+    firstName: string,
+    pendingStep: 'IDENTITY' | 'SIGNATURE',
+    setupUrl: string,
+  ): Promise<void> {
+    await this.sendEmail(
+      to,
+      EmailSubject.SIGNING_SETUP_REMINDER,
+      signingSetupReminderTemplate(firstName, pendingStep, setupUrl),
       EmailType.NOTIFICATION,
     );
   }
