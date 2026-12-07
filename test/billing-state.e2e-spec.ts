@@ -114,7 +114,7 @@ describe('Estado de facturación (e2e)', () => {
   }) {
     await creditLots.save({
       origin: CREDIT_LOT_ORIGIN_ENUM.CURRENT_PERIOD,
-      creditType: CREDIT_TYPE_ENUM.DOCUMENT_SIGNATURE,
+      creditType: CREDIT_TYPE_ENUM.DOCUMENT,
       issued: lote.remaining,
       reserved: 0,
       expiresAt: null,
@@ -334,7 +334,7 @@ describe('Estado de facturación (e2e)', () => {
         id: 'lote-biometrico',
         billingProfileId: 'perfil-personal',
         origin: CREDIT_LOT_ORIGIN_ENUM.ADD_ON,
-        creditType: CREDIT_TYPE_ENUM.BIOMETRIC_SIGNATURE,
+        creditType: CREDIT_TYPE_ENUM.BIOMETRIC,
         remaining: 10,
         reserved: 2,
       });

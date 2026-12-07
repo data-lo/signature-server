@@ -15,8 +15,10 @@ export class MissingPlanTypeMetadataException extends InternalServerErrorExcepti
 }
 
 /**
- * Un precio de un producto marcado como paquete de documentos llegó sin `metadata.documentsGranted`
- * (ni en el precio ni en el producto). Cuántos documentos concede el paquete es justamente lo que
+ * Un precio de un producto marcado como paquete de créditos llegó sin `metadata.documentsGranted`
+ * (ni en el precio ni en el producto), o con un `metadata.creditType` desconocido. La clave de Stripe
+ * conserva su nombre histórico y se guarda como `credit_packs.quantity`. Cuántos créditos concede
+ * el paquete es justamente lo que
  * se vende: no hay valor por defecto razonable, y uno inventado se traduciría en saldo real
  * regalado o negado a quien pague.
  *

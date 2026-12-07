@@ -142,7 +142,7 @@ export class FinalizeBiometricSignatureCreditsUseCase {
       );
       let resolved = 0;
       for (const reservation of active) {
-        if (reservation.creditType !== CREDIT_TYPE_ENUM.DOCUMENT_SIGNATURE) {
+        if (reservation.creditType !== CREDIT_TYPE_ENUM.DOCUMENT) {
           continue;
         }
         const { applied } = await this.credits.release(

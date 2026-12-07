@@ -1,7 +1,10 @@
+import { CREDIT_TYPE_ENUM } from '../enums/credit-type.enum';
+
 /**
- * Un paquete de documentos que la cuenta activa puede comprar, tal como lo pinta el frontend.
+ * Un paquete de créditos (de documentos o biométricos) que la cuenta activa puede comprar, tal
+ * como lo pinta el frontend.
  *
- * **Todo sale del catálogo local** (`catalog_items` + `document_credit_packs` +
+ * **Todo sale del catálogo local** (`catalog_items` + `credit_packs` +
  * `catalog_prices`), nunca de Stripe en vivo ni de constantes en el código: el importe y los
  * documentos que se prometen tienen que salir de filas nuestras, versionadas y auditables, o no
  * hay forma de responder después por qué se le cobró eso a alguien.
@@ -11,7 +14,15 @@ export interface DocumentCreditOfferResponse {
   catalogPriceId: string;
   /** Nombre del ítem de catálogo ("Documento adicional"). */
   name: string;
-  /** Documentos que acredita el paquete cuando el pago se confirma. */
+  /** Tipo de los créditos que acredita el paquete: `DOCUMENT` o `BIOMETRIC`. */
+  creditType: CREDIT_TYPE_ENUM;
+  /** Créditos que acredita UNA unidad del paquete cuando el pago se confirma. */
+  quantity: number;
+  /**
+   * @deprecated Alias de `quantity` con el nombre anterior. Se mantiene para que una versión de
+   *   la app que aún no lee `quantity` siga funcionando durante el despliegue; retirarlo cuando
+   *   la app desplegada ya use `quantity`.
+   */
   documentsGranted: number;
   /** Importe en la unidad mínima de la moneda (centavos), como en el resto del módulo. */
   amount: number;

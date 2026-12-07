@@ -51,7 +51,7 @@ function buildCreditPrice(overrides: Record<string, unknown> = {}) {
       name: 'Documento adicional',
       isActive: true,
       itemType: CATALOG_ITEM_TYPE_ENUM.DOCUMENT_CREDIT,
-      documentCreditPack: { documentsGranted: 1 },
+      creditPack: { quantity: 1 },
       scopes: [],
     },
     ...overrides,
@@ -200,7 +200,7 @@ describe('BillingCatalogService', () => {
     });
 
     /**
-     * Un ítem marcado como paquete pero sin su fila en `document_credit_packs` no dice cuántos
+     * Un ítem marcado como paquete pero sin su fila en `credit_packs` no dice cuántos
      * documentos concede: ofrecerlo sería vender una cantidad inventada.
      */
     it('descarta el ítem que no declara cuántos documentos concede', async () => {
@@ -208,7 +208,7 @@ describe('BillingCatalogService', () => {
         buildCreditPrice({
           catalogItem: {
             ...buildCreditPrice().catalogItem,
-            documentCreditPack: null,
+            creditPack: null,
           },
         }),
       ]);

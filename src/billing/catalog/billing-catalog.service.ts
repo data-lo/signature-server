@@ -106,7 +106,7 @@ export class BillingCatalogService {
    *
    * @example
    * const ofertas = await catalog.findAvailableDocumentCreditPrices('free', owner);
-   * ofertas[0].catalogItem.documentCreditPack.documentsGranted; // 1
+   * ofertas[0].catalogItem.creditPack.quantity; // 1
    */
   async findAvailableDocumentCreditPrices(
     planType: string,
@@ -123,7 +123,7 @@ export class BillingCatalogService {
         },
       },
       relations: {
-        catalogItem: { documentCreditPack: true, scopes: true },
+        catalogItem: { creditPack: true, scopes: true },
       },
       /** Del más barato al más caro: es el orden en que se ofrecen. */
       order: { amount: 'ASC' },
@@ -132,11 +132,11 @@ export class BillingCatalogService {
     return prices.filter(
       (price) =>
         /**
-         * Un ítem marcado como paquete pero sin su fila en `document_credit_packs` no dice
+         * Un ítem marcado como paquete pero sin su fila en `credit_packs` no dice
          * cuántos documentos concede. Se descarta en vez de ofrecerlo con un cero inventado: una
          * oferta que no acredita nada es peor que una oferta que no aparece.
          */
-        Boolean(price.catalogItem.documentCreditPack) &&
+        Boolean(price.catalogItem.creditPack) &&
         this.isInEffectiveWindow(price) &&
         this.isAvailableToOwner(price, owner),
     );
@@ -171,7 +171,7 @@ export class BillingCatalogService {
     const price = await this.catalogPriceRepository.findOne({
       where: { id: catalogPriceId },
       relations: {
-        catalogItem: { documentCreditPack: true, scopes: true },
+        catalogItem: { creditPack: true, scopes: true },
       },
     });
 
@@ -209,7 +209,7 @@ export class BillingCatalogService {
       );
     }
 
-    if (!price.catalogItem.documentCreditPack) {
+    if (!price.catalogItem.creditPack) {
       return rechazar('el ítem no declara cuántos documentos concede');
     }
 

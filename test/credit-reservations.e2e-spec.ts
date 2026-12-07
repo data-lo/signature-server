@@ -30,8 +30,14 @@ import { BillingProfileEntity } from './../src/billing/profiles/billing-profile.
 
 config();
 
-const DOC = CREDIT_TYPE_ENUM.DOCUMENT_SIGNATURE;
-const BIO = CREDIT_TYPE_ENUM.BIOMETRIC_SIGNATURE;
+const DOC = CREDIT_TYPE_ENUM.DOCUMENT;
+const BIO = CREDIT_TYPE_ENUM.BIOMETRIC;
+/**
+ * Nombres del enum antes de la migración 109. Las pruebas que revierten migraciones anteriores a la
+ * 109 escriben en un esquema donde `credit_type_enum` todavía tiene estos valores.
+ */
+const LEGACY_DOC = 'DOCUMENT_SIGNATURE' as CREDIT_TYPE_ENUM;
+const LEGACY_BIO = 'BIOMETRIC_SIGNATURE' as CREDIT_TYPE_ENUM;
 
 /**
  * Reservas de créditos contra Postgres real (base desechable con TODAS las migraciones).
@@ -323,7 +329,7 @@ describe('Reservas de créditos biométricos (e2e)', () => {
       await undoMigrationsThrough(
         'AddCollaboratorToCreditReservations1784300000098',
       );
-      const lotId = await issueLot(ids.personalProfile, BIO, 1);
+      const lotId = await issueLot(ids.personalProfile, LEGACY_BIO, 1);
       const documentId = await createDocument(ids.personalAccount);
       const attemptId = await createAttempt(documentId, 'IN_PROGRESS');
       const [{ collaborator_id: collaboratorId }] = await dataSource.query(
@@ -382,6 +388,66 @@ describe('Reservas de créditos biométricos (e2e)', () => {
         `SELECT 1 FROM information_schema.columns WHERE table_name = 'credit_reservations' AND column_name = 'collaborator_id'`,
       );
       expect(column).toBeDefined();
+      // El rechazo llegó tras deshacer las posteriores a la 098 (entre ellas la 109): se reaplican
+      // para que las pruebas siguientes corran con el esquema vigente.
+      await dataSource.runMigrations({ transaction: 'each' });
+    });
+
+    it('109: paquetes, lotes y ledger conservan su tipo al renombrar el enum, y se revierte sin perder datos', async () => {
+      await undoMigrationsThrough('GeneralizeCreditPacks1784300000109');
+
+      // Datos "de antes": tabla document_credit_packs, columna documents_granted y nombres viejos.
+      const packs: Record<string, string> = {};
+      for (const [label, type, quantity] of [
+        ['doc', LEGACY_DOC, 10],
+        ['bio', LEGACY_BIO, 5],
+      ] as const) {
+        const itemId = await insertReturningId(
+          `INSERT INTO catalog_items (item_type, source, name) VALUES ('DOCUMENT_CREDIT', 'MANUAL', $1)`,
+          [`Paquete ${label} ${randomUUID()}`],
+        );
+        packs[label] = await insertReturningId(
+          `INSERT INTO document_credit_packs (catalog_item_id, documents_granted, credit_type) VALUES ($1, $2, $3)`,
+          [itemId, quantity, type],
+        );
+      }
+      const bioLot = await issueLot(ids.personalProfile, LEGACY_BIO, 3);
+
+      await dataSource.runMigrations({ transaction: 'each' });
+
+      const migrated = await dataSource.query(
+        `SELECT p.id, p.quantity, p.credit_type, i.name IS NOT NULL AS has_item
+           FROM credit_packs p JOIN catalog_items i ON i.id = p.catalog_item_id
+          WHERE p.id = ANY($1) ORDER BY p.quantity`,
+        [[packs.doc, packs.bio]],
+      );
+      expect(migrated).toEqual([
+        { id: packs.bio, quantity: 5, credit_type: BIO, has_item: true },
+        { id: packs.doc, quantity: 10, credit_type: DOC, has_item: true },
+      ]);
+      const [lotRow] = await dataSource.query(
+        `SELECT credit_type FROM credit_lots WHERE id = $1`,
+        [bioLot],
+      );
+      expect(lotRow.credit_type).toBe(BIO);
+      const ledger = await dataSource.query(
+        `SELECT credit_type FROM credit_ledger_entries WHERE credit_lot_id = $1`,
+        [bioLot],
+      );
+      expect(ledger).toEqual([{ credit_type: BIO }]);
+      expect(
+        await countAvailableCredits(
+          dataSource.manager,
+          ids.personalProfile,
+          BIO,
+        ),
+      ).toBeGreaterThanOrEqual(3);
+
+      await expect(
+        dataSource.query(`UPDATE credit_packs SET quantity = 0 WHERE id = $1`, [
+          packs.doc,
+        ]),
+      ).rejects.toThrow(/CHK_credit_packs_quantity_positive/);
     });
 
     it('el ledger es inmutable: rechaza UPDATE, DELETE y TRUNCATE', async () => {
@@ -870,7 +936,7 @@ describe('Reservas de créditos biométricos (e2e)', () => {
       });
       const insert = (collaboratorId: string | null, quantity = 1) =>
         dataSource.query(
-          `INSERT INTO credit_reservations (billing_profile_id, credit_lot_id, credit_type, document_id, collaborator_id, quantity) VALUES ($1, $2, 'BIOMETRIC_SIGNATURE', $3, $4, $5)`,
+          `INSERT INTO credit_reservations (billing_profile_id, credit_lot_id, credit_type, document_id, collaborator_id, quantity) VALUES ($1, $2, 'BIOMETRIC', $3, $4, $5)`,
           [ids.personalProfile, bioLot, documentId, collaboratorId, quantity],
         );
 
@@ -1395,7 +1461,7 @@ describe('Reservas de créditos biométricos (e2e)', () => {
 
       await expect(
         dataSource.query(
-          `INSERT INTO credit_reservations (billing_profile_id, credit_lot_id, credit_type, document_id, quantity) VALUES ($1, $2, 'DOCUMENT_SIGNATURE', $3, 1)`,
+          `INSERT INTO credit_reservations (billing_profile_id, credit_lot_id, credit_type, document_id, quantity) VALUES ($1, $2, 'DOCUMENT', $3, 1)`,
           [ids.personalProfile, otherLot, documentId],
         ),
       ).rejects.toThrow(/FK_credit_reservations_credit_lot/);

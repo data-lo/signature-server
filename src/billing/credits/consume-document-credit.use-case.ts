@@ -48,7 +48,7 @@ const CREDITS_PER_DOCUMENT = 1;
  * 6. Registra el movimiento `CONSUME` en `credit_ledger_entries`, con la misma clave
  *    (`consume:document:<id>`) que usaría el consumo de una reserva documental.
  *
- * Sólo gasta créditos `DOCUMENT_SIGNATURE` y sólo los no reservados (`remaining - reserved`): los
+ * Sólo gasta créditos `DOCUMENT` y sólo los no reservados (`remaining - reserved`): los
  * bloqueados por un documento biométrico pendiente no están disponibles para otra alta.
  *
  * **Corre dentro de la transacción de quien crea el documento**, y por eso recibe un
@@ -158,7 +158,7 @@ export class ConsumeDocumentCreditUseCase {
     const recorded = await recordCreditLedgerEntry(manager, {
       billingProfileId: profile.id,
       creditLotId,
-      creditType: CREDIT_TYPE_ENUM.DOCUMENT_SIGNATURE,
+      creditType: CREDIT_TYPE_ENUM.DOCUMENT,
       movementType: CREDIT_LEDGER_MOVEMENT_TYPE_ENUM.CONSUME,
       quantity: CREDITS_PER_DOCUMENT,
       idempotencyKey: documentConsumptionLedgerKey(input.documentId),
@@ -205,7 +205,7 @@ export class ConsumeDocumentCreditUseCase {
         billingProfileId,
       })
       .andWhere('lot.credit_type = :creditType', {
-        creditType: CREDIT_TYPE_ENUM.DOCUMENT_SIGNATURE,
+        creditType: CREDIT_TYPE_ENUM.DOCUMENT,
       })
       .andWhere('lot.remaining > lot.reserved')
       .andWhere('(lot.expires_at IS NULL OR lot.expires_at > now())')

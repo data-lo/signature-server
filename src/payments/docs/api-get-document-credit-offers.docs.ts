@@ -6,9 +6,9 @@ export function ApiGetDocumentCreditOffers() {
   return applyDecorators(
     ApiOperation({
       summary:
-        'Consultar los paquetes de documentos disponibles para la cuenta activa',
+        'Consultar los paquetes de créditos disponibles para la cuenta activa',
       description:
-        'Devuelve los paquetes de documentos que se le pueden vender HOY a la cuenta activa, según su plan vigente. Todo sale del catálogo LOCAL (`catalog_items` + `document_credit_packs` + `catalog_prices`), sincronizado desde Stripe por webhook: ni el importe ni los documentos concedidos se consultan al proveedor en vivo. Se filtra por `catalog_price.eligible_plan_type = billing_profile.current_plan_type`, así que una cuenta Free no ve —ni puede comprar— el paquete de Premium. Requiere `X-Account-Id`: el plan es de la cuenta activa, no del usuario. Una lista vacía es una respuesta normal y significa que ese plan no tiene paquetes configurados.',
+        'Devuelve los paquetes de créditos —de documentos (`creditType: DOCUMENT`) y biométricos (`creditType: BIOMETRIC`)— que se le pueden vender HOY a la cuenta activa, según su plan vigente. Cada oferta trae `quantity`, los créditos que concede una unidad (`documentsGranted` queda como alias obsoleto de `quantity`). Todo sale del catálogo LOCAL (`catalog_items` + `credit_packs` + `catalog_prices`), sincronizado desde Stripe por webhook: ni el importe ni los créditos concedidos se consultan al proveedor en vivo. Se filtra por `catalog_price.eligible_plan_type = billing_profile.current_plan_type`, así que una cuenta Free no ve —ni puede comprar— el paquete de Premium. Requiere `X-Account-Id`: el plan es de la cuenta activa, no del usuario. Una lista vacía es una respuesta normal y significa que ese plan no tiene paquetes configurados.',
     }),
     ApiResponse({
       status: 200,

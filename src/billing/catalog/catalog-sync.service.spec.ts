@@ -4,7 +4,7 @@ import Stripe = require('stripe');
 import { CatalogSyncService } from './catalog-sync.service';
 import { CatalogItemEntity } from './catalog-item.entity';
 import { CatalogPriceEntity } from './catalog-price.entity';
-import { DocumentCreditPackEntity } from './document-credit-pack.entity';
+import { CreditPackEntity } from './credit-pack.entity';
 import { PlanEntity } from './plan.entity';
 import { CATALOG_ITEM_TYPE_ENUM } from '../enums/catalog-item-type.enum';
 import { CATALOG_PRICE_BILLING_MODE_ENUM } from '../enums/catalog-price-billing-mode.enum';
@@ -92,7 +92,7 @@ describe('CatalogSyncService', () => {
         },
         { provide: getRepositoryToken(PlanEntity), useValue: planRepository },
         {
-          provide: getRepositoryToken(DocumentCreditPackEntity),
+          provide: getRepositoryToken(CreditPackEntity),
           useValue: packRepository,
         },
       ],
@@ -140,12 +140,12 @@ describe('CatalogSyncService', () => {
     );
     expect(packRepository.create).toHaveBeenCalledWith({
       catalogItemId: 'generated-id',
-      documentsGranted: 50,
-      creditType: CREDIT_TYPE_ENUM.DOCUMENT_SIGNATURE,
+      quantity: 50,
+      creditType: CREDIT_TYPE_ENUM.DOCUMENT,
     });
   });
 
-  it('un paquete con metadata.creditType BIOMETRIC_SIGNATURE acredita créditos biométricos', async () => {
+  it('un paquete con metadata.creditType BIOMETRIC acredita créditos biométricos', async () => {
     itemRepository.findOne.mockResolvedValue(null);
     packRepository.findOne.mockResolvedValue(null);
 
@@ -154,17 +154,48 @@ describe('CatalogSyncService', () => {
         metadata: {
           catalogType: 'document_pack',
           documentsGranted: '20',
-          creditType: 'biometric_signature',
+          creditType: 'biometric',
         },
       }),
     );
 
     expect(packRepository.create).toHaveBeenCalledWith({
       catalogItemId: 'generated-id',
-      documentsGranted: 20,
-      creditType: CREDIT_TYPE_ENUM.BIOMETRIC_SIGNATURE,
+      quantity: 20,
+      creditType: CREDIT_TYPE_ENUM.BIOMETRIC,
     });
   });
+
+  /**
+   * Los productos dados de alta en Stripe antes de la migración 109 llevan los nombres viejos del
+   * enum: tienen que seguir sincronizándose al tipo nuevo sin tocarlos en el panel.
+   */
+  it.each([
+    ['biometric_signature', CREDIT_TYPE_ENUM.BIOMETRIC],
+    ['DOCUMENT_SIGNATURE', CREDIT_TYPE_ENUM.DOCUMENT],
+  ])(
+    'acepta el nombre anterior %s en metadata.creditType',
+    async (legacyValue, expected) => {
+      itemRepository.findOne.mockResolvedValue(null);
+      packRepository.findOne.mockResolvedValue(null);
+
+      await service.syncProductUpserted(
+        creditProduct({
+          metadata: {
+            catalogType: 'document_pack',
+            documentsGranted: '20',
+            creditType: legacyValue,
+          },
+        }),
+      );
+
+      expect(packRepository.create).toHaveBeenCalledWith({
+        catalogItemId: 'generated-id',
+        quantity: 20,
+        creditType: expected,
+      });
+    },
+  );
 
   it('rechaza un metadata.creditType desconocido en vez de acreditar el tipo equivocado', async () => {
     itemRepository.findOne.mockResolvedValue(null);
@@ -274,8 +305,8 @@ describe('CatalogSyncService', () => {
 
     expect(packRepository.create).toHaveBeenCalledWith({
       catalogItemId: 'credit-item',
-      documentsGranted: 50,
-      creditType: CREDIT_TYPE_ENUM.DOCUMENT_SIGNATURE,
+      quantity: 50,
+      creditType: CREDIT_TYPE_ENUM.DOCUMENT,
     });
     expect(priceRepository.create).toHaveBeenCalledWith(
       expect.objectContaining({

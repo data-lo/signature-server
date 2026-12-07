@@ -5,6 +5,7 @@ import { CreditReservationEntity } from './credit-reservation.entity';
 import { CreditReservationService } from './credit-reservation.service';
 import { BillingOwnerService } from '../profiles/billing-owner.service';
 import { CREDIT_TYPE_ENUM } from '../enums/credit-type.enum';
+import { RESERVATION_LEDGER_KEY_SEGMENT } from './credit-ledger.util';
 import { BILLING_SIGNATURE_TYPE_ENUM } from '../enums/billing-signature-type.enum';
 import { InsufficientDocumentCreditsException } from '../exceptions/billing.exceptions';
 
@@ -33,7 +34,7 @@ export interface ReserveDocumentCreditInput {
  * ```
  */
 export function documentReservationKey(documentId: string): string {
-  return `reserve:${CREDIT_TYPE_ENUM.DOCUMENT_SIGNATURE}:${documentId}`;
+  return `reserve:${RESERVATION_LEDGER_KEY_SEGMENT[CREDIT_TYPE_ENUM.DOCUMENT]}:${documentId}`;
 }
 
 /**
@@ -95,7 +96,7 @@ export class ReserveDocumentCreditUseCase {
     const { reservation } = await this.credits.reserve(
       {
         billingProfileId: profile.id,
-        creditType: CREDIT_TYPE_ENUM.DOCUMENT_SIGNATURE,
+        creditType: CREDIT_TYPE_ENUM.DOCUMENT,
         quantity: CREDITS_PER_DOCUMENT,
         documentId: input.documentId,
         biometricSignatureAttemptId: null,
