@@ -99,7 +99,7 @@ export class CreditReservationService {
    * ```ts
    * const { reservation } = await credits.reserve({
    *   billingProfileId: 'bp-1',
-   *   creditType: CREDIT_TYPE_ENUM.BIOMETRIC_SIGNATURE,
+   *   creditType: CREDIT_TYPE_ENUM.BIOMETRIC,
    *   quantity: 1,
    *   documentId: 'doc-1',
    *   collaboratorId: 'col-1',
@@ -199,7 +199,7 @@ export class CreditReservationService {
    * ```ts
    * const lot = await credits.findAvailableLot({
    *   billingProfileId: 'bp-1',
-   *   creditType: CREDIT_TYPE_ENUM.BIOMETRIC_SIGNATURE,
+   *   creditType: CREDIT_TYPE_ENUM.BIOMETRIC,
    *   quantity: 1,
    * });
    * ```
@@ -241,7 +241,7 @@ export class CreditReservationService {
       .findOne({
         where: {
           biometricSignatureAttemptId,
-          creditType: CREDIT_TYPE_ENUM.BIOMETRIC_SIGNATURE,
+          creditType: CREDIT_TYPE_ENUM.BIOMETRIC,
         },
         order: { createdAt: 'DESC' },
       });
@@ -270,7 +270,7 @@ export class CreditReservationService {
         where: {
           documentId: input.documentId,
           collaboratorId: input.collaboratorId,
-          creditType: CREDIT_TYPE_ENUM.BIOMETRIC_SIGNATURE,
+          creditType: CREDIT_TYPE_ENUM.BIOMETRIC,
           status: CREDIT_RESERVATION_STATUS_ENUM.ACTIVE,
         },
       });
@@ -318,7 +318,7 @@ export class CreditReservationService {
       .set({ biometricSignatureAttemptId: input.biometricSignatureAttemptId })
       .where('id = :id', { id: input.reservationId })
       .andWhere('credit_type = :creditType', {
-        creditType: CREDIT_TYPE_ENUM.BIOMETRIC_SIGNATURE,
+        creditType: CREDIT_TYPE_ENUM.BIOMETRIC,
       })
       .andWhere('status = :active', {
         active: CREDIT_RESERVATION_STATUS_ENUM.ACTIVE,
@@ -350,7 +350,7 @@ export class CreditReservationService {
     return (manager ?? this.dataSource.manager)
       .getRepository(CreditReservationEntity)
       .findOne({
-        where: { documentId, creditType: CREDIT_TYPE_ENUM.DOCUMENT_SIGNATURE },
+        where: { documentId, creditType: CREDIT_TYPE_ENUM.DOCUMENT },
         order: { createdAt: 'DESC' },
       });
   }
@@ -403,7 +403,7 @@ export class CreditReservationService {
       );
     }
     if (
-      input.creditType === CREDIT_TYPE_ENUM.BIOMETRIC_SIGNATURE &&
+      input.creditType === CREDIT_TYPE_ENUM.BIOMETRIC &&
       (!input.documentId || !input.collaboratorId || input.quantity !== 1)
     ) {
       throw new Error(
@@ -741,7 +741,7 @@ export class CreditReservationService {
  *
  * @example
  * ```ts
- * throw insufficientCredits(CREDIT_TYPE_ENUM.BIOMETRIC_SIGNATURE, 1, 0);
+ * throw insufficientCredits(CREDIT_TYPE_ENUM.BIOMETRIC, 1, 0);
  * ```
  */
 export function insufficientCredits(
@@ -750,7 +750,7 @@ export function insufficientCredits(
   available: number,
   detail?: string,
 ): HttpException {
-  return creditType === CREDIT_TYPE_ENUM.BIOMETRIC_SIGNATURE
+  return creditType === CREDIT_TYPE_ENUM.BIOMETRIC
     ? new InsufficientBiometricCreditsException(required, available, detail)
     : new InsufficientDocumentCreditsException(required, available, detail);
 }

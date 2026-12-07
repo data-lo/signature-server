@@ -281,6 +281,11 @@ describe('UserService', () => {
       nationalId: 'GOMA900101MDFRNN01',
       rfc: 'GOMA900101XYZ',
     };
+    /** La que arma `TermsAcceptanceService` en el registro: fecha y versión del servidor. */
+    const termsAcceptance = {
+      acceptedAt: new Date('2026-12-02T15:30:00.000Z'),
+      version: '2026-12',
+    };
 
     /**
      * Antes de esta historia el alta guardaba los nombres con `toUpperCase()`, así que se veían
@@ -321,6 +326,7 @@ describe('UserService', () => {
           await service.createFromSignup(
             { ...dto, firstName, lastName },
             'hashed-password',
+            termsAcceptance,
           );
 
           expect(savedNames()).toEqual({
@@ -340,6 +346,7 @@ describe('UserService', () => {
         await service.createFromSignup(
           { ...dto, firstName: 'ana', lastName: 'lopez' },
           'hashed-password',
+          termsAcceptance,
         );
 
         const [personalInformation, user] =
@@ -357,7 +364,11 @@ describe('UserService', () => {
         .mockResolvedValueOnce(null); // búsqueda por email
       personalInformationRepository.findOne.mockResolvedValue(null); // RFC libre
 
-      const result = await service.createFromSignup(dto, 'hashed-password');
+      const result = await service.createFromSignup(
+        dto,
+        'hashed-password',
+        termsAcceptance,
+      );
 
       expect(result.success).toBe(true);
       expect(queryRunner.commitTransaction).toHaveBeenCalled();
@@ -386,6 +397,24 @@ describe('UserService', () => {
       expect(result.data.maskedEmail).toBe('a***a@empresa.com');
     });
 
+    /** Historia "Agregar aceptación de términos al formulario de creación de cuenta". */
+    it('guarda en el usuario nuevo la fecha y la versión de los términos aceptados', async () => {
+      userRepository.findOne
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(null);
+      personalInformationRepository.findOne.mockResolvedValue(null);
+
+      await service.createFromSignup(dto, 'hashed-password', termsAcceptance);
+
+      const [, user] = queryRunner.manager.create.mock.calls.map(
+        ([, data]) => data,
+      );
+      expect(user).toMatchObject({
+        termsAcceptedAt: termsAcceptance.acceptedAt,
+        termsVersion: '2026-12',
+      });
+    });
+
     it('Caso A: CURP con pre-registro pendiente (isEmailVerified:false) reenvía el OTP al correo ya asociado, sin abrir transacción ni tocar los datos reenviados', async () => {
       const existingUser = {
         id: 'existing-user',
@@ -394,7 +423,11 @@ describe('UserService', () => {
       };
       userRepository.findOne.mockResolvedValueOnce(existingUser);
 
-      const result = await service.createFromSignup(dto, 'hashed-password');
+      const result = await service.createFromSignup(
+        dto,
+        'hashed-password',
+        termsAcceptance,
+      );
 
       expect(dataSource.createQueryRunner).not.toHaveBeenCalled();
       expect(emailVerificationCodeService.issue).toHaveBeenCalledWith(
@@ -420,7 +453,7 @@ describe('UserService', () => {
       });
 
       await expect(
-        service.createFromSignup(dto, 'hashed-password'),
+        service.createFromSignup(dto, 'hashed-password', termsAcceptance),
       ).rejects.toThrow(ConflictException);
       expect(dataSource.createQueryRunner).not.toHaveBeenCalled();
       expect(emailVerificationCodeService.issue).not.toHaveBeenCalled();
@@ -432,7 +465,7 @@ describe('UserService', () => {
         .mockResolvedValueOnce({ id: 'existing' }); // email
 
       await expect(
-        service.createFromSignup(dto, 'hashed-password'),
+        service.createFromSignup(dto, 'hashed-password', termsAcceptance),
       ).rejects.toThrow(ConflictException);
     });
 
@@ -445,7 +478,7 @@ describe('UserService', () => {
       });
 
       await expect(
-        service.createFromSignup(dto, 'hashed-password'),
+        service.createFromSignup(dto, 'hashed-password', termsAcceptance),
       ).rejects.toThrow(ConflictException);
     });
   });

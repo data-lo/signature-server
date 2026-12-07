@@ -194,7 +194,8 @@ export class CreateDocumentCreditCheckoutUseCase {
 
     this.logger.log(
       `Checkout de créditos abierto para el perfil ${profile.id}: ${input.quantity} × ` +
-        `${catalogPrice.catalogItem.documentCreditPack?.documentsGranted} documento(s) por ` +
+        `${catalogPrice.catalogItem.creditPack?.quantity} crédito(s) ` +
+        `${catalogPrice.catalogItem.creditPack?.creditType} por ` +
         `${expectedAmount} ${catalogPrice.currency}, plan ${profile.currentPlanType}.`,
     );
 

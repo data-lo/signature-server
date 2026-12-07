@@ -71,8 +71,8 @@ export interface CreditBalance {
 
 /**
  * Saldos de la cuenta agrupados por tipo de crédito. Los nombres públicos son cortos y estables
- * (`document`, `biometric`) y no repiten el enum interno (`DOCUMENT_SIGNATURE`,
- * `BIOMETRIC_SIGNATURE`): un tipo nuevo se agrega como otra llave sin tocar las existentes.
+ * (`document`, `biometric`) y no repiten el enum interno (`DOCUMENT`,
+ * `BIOMETRIC`): un tipo nuevo se agrega como otra llave sin tocar las existentes.
  */
 export interface BillingCredits {
   /** Créditos para crear documentos. Lo reservado por documentos biométricos pendientes no cuenta. */

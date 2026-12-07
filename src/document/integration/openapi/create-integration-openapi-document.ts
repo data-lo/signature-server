@@ -255,16 +255,21 @@ function isHeader(
 /**
  * Los esquemas que alcanzan las operaciones conservadas, siguiendo los `$ref` de esquema en esquema.
  *
+ * También lo usa `removeIntegrationOperations` para saber qué esquemas quedan huérfanos al quitar
+ * la API de integración del documento general.
+ *
  * @param paths - Operaciones ya filtradas.
  * @param schemas - Todos los esquemas del documento general.
- * @returns Sólo los referenciados, directa o transitivamente.
+ * @returns Sólo los referenciados, directa o transitivamente, ordenados por nombre.
+ *
+ * @throws Nada.
  *
  * @example
  * ```ts
  * collectReferencedSchemas(paths, document.components.schemas);
  * ```
  */
-function collectReferencedSchemas(
+export function collectReferencedSchemas(
   paths: OpenAPIObject['paths'],
   schemas: NonNullable<OpenAPIObject['components']>['schemas'],
 ): NonNullable<OpenAPIObject['components']>['schemas'] {

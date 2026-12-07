@@ -116,7 +116,7 @@ describe('GrantOrganizationCreditsUseCase', () => {
       expect(lots.create).toHaveBeenCalledWith({
         billingProfileId: 'bp-1',
         origin: CREDIT_LOT_ORIGIN_ENUM.ADD_ON,
-        creditType: CREDIT_TYPE_ENUM.DOCUMENT_SIGNATURE,
+        creditType: CREDIT_TYPE_ENUM.DOCUMENT,
         issued: 500,
         remaining: 500,
         reserved: 0,

@@ -73,7 +73,7 @@ export class AssertBiometricCreditsAvailableUseCase {
       ? await countAvailableCredits(
           manager ?? this.dataSource.manager,
           profile.id,
-          CREDIT_TYPE_ENUM.BIOMETRIC_SIGNATURE,
+          CREDIT_TYPE_ENUM.BIOMETRIC,
         )
       : 0;
 

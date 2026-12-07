@@ -12,7 +12,7 @@ import { PlanEntity } from 'src/billing/catalog/plan.entity';
 import { CatalogItemEntity } from 'src/billing/catalog/catalog-item.entity';
 import { CatalogPriceEntity } from 'src/billing/catalog/catalog-price.entity';
 import { CatalogItemScopeEntity } from 'src/billing/catalog/catalog-item-scope.entity';
-import { DocumentCreditPackEntity } from 'src/billing/catalog/document-credit-pack.entity';
+import { CreditPackEntity } from 'src/billing/catalog/credit-pack.entity';
 import { BillingProfileEntity } from 'src/billing/profiles/billing-profile.entity';
 import { CheckoutOrderEntity } from 'src/billing/checkout/checkout-order.entity';
 import { CreditLotEntity } from 'src/billing/credits/credit-lot.entity';
@@ -113,7 +113,7 @@ describe('WebhooksModule', () => {
       .useValue(repositoryStub)
       .overrideProvider(getRepositoryToken(CatalogItemScopeEntity))
       .useValue(repositoryStub)
-      .overrideProvider(getRepositoryToken(DocumentCreditPackEntity))
+      .overrideProvider(getRepositoryToken(CreditPackEntity))
       .useValue(repositoryStub)
       .overrideProvider(getRepositoryToken(BillingProfileEntity))
       .useValue(repositoryStub)

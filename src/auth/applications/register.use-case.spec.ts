@@ -1,4 +1,8 @@
-import { BadRequestException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
 
 import { PasswordService } from 'src/common/password/password.service';
@@ -10,6 +14,7 @@ import { TurnstileService } from 'src/common/turnstile/turnstile.service';
 import { UserService } from 'src/user/user.service';
 
 import { RegisterUseCase } from './register.use-case';
+import { TermsAcceptanceService } from '../terms-acceptance.service';
 
 describe('RegisterUseCase', () => {
   let useCase: RegisterUseCase;
@@ -18,6 +23,8 @@ describe('RegisterUseCase', () => {
   let turnstileService: { verifyToken: jest.Mock };
   /** La política real: es la misma que usan el cambio y el restablecimiento. */
   let passwordPolicy: PasswordPolicyService;
+  /** Configuración de la que `TermsAcceptanceService` (real) lee `TERMS_VERSION`. */
+  let configValues: Record<string, string | undefined>;
 
   const dto = {
     firstName: 'Ana',
@@ -28,6 +35,7 @@ describe('RegisterUseCase', () => {
     password: 'mi gato duerme en la azotea',
     confirmPassword: 'mi gato duerme en la azotea',
     turnstileToken: '0.token-del-widget',
+    acceptedTerms: true,
   };
   const pendingVerificationData = {
     userId: 'user-1',
@@ -44,6 +52,7 @@ describe('RegisterUseCase', () => {
     };
     passwordService = { hash: jest.fn().mockResolvedValue('hashed-pw') };
     turnstileService = { verifyToken: jest.fn().mockResolvedValue(undefined) };
+    configValues = { TERMS_VERSION: '2026-12' };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -52,6 +61,11 @@ describe('RegisterUseCase', () => {
         { provide: PasswordService, useValue: passwordService },
         { provide: TurnstileService, useValue: turnstileService },
         PasswordPolicyService,
+        TermsAcceptanceService,
+        {
+          provide: ConfigService,
+          useValue: { get: (key: string) => configValues[key] },
+        },
       ],
     }).compile();
 
@@ -65,7 +79,11 @@ describe('RegisterUseCase', () => {
     expect(passwordService.hash).toHaveBeenCalledWith(
       'mi gato duerme en la azotea',
     );
-    expect(userService.createFromSignup).toHaveBeenCalledWith(dto, 'hashed-pw');
+    expect(userService.createFromSignup).toHaveBeenCalledWith(
+      dto,
+      'hashed-pw',
+      { acceptedAt: expect.any(Date), version: '2026-12' },
+    );
   });
 
   it('verifica el CAPTCHA de Turnstile antes de crear el pre-registro', async () => {
@@ -145,5 +163,56 @@ describe('RegisterUseCase', () => {
         expect(userService.createFromSignup).not.toHaveBeenCalled();
       },
     );
+  });
+
+  /** Historia "Agregar aceptación de términos al formulario de creación de cuenta". */
+  describe('aceptación de términos', () => {
+    it('la fecha la fija el servidor en el momento del registro y la versión sale de TERMS_VERSION', async () => {
+      const before = Date.now();
+
+      await useCase.execute(dto as never);
+
+      const [, , acceptance] = userService.createFromSignup.mock.calls[0];
+      expect(acceptance.version).toBe('2026-12');
+      expect(acceptance.acceptedAt.getTime()).toBeGreaterThanOrEqual(before);
+      expect(acceptance.acceptedAt.getTime()).toBeLessThanOrEqual(Date.now());
+    });
+
+    /** El cliente sólo confirma: una fecha o versión en el cuerpo no llega al usuario. */
+    it('ignora la fecha y la versión que mande el cliente', async () => {
+      await useCase.execute({
+        ...dto,
+        termsAcceptedAt: '2000-01-01T00:00:00.000Z',
+        termsVersion: 'inventada',
+      } as never);
+
+      const [, , acceptance] = userService.createFromSignup.mock.calls[0];
+      expect(acceptance.version).toBe('2026-12');
+      expect(acceptance.acceptedAt.getFullYear()).toBeGreaterThan(2000);
+    });
+
+    it.each([false, undefined, 'true', 1])(
+      'rechaza con 400 acceptedTerms=%p sin canjear el CAPTCHA ni crear nada',
+      async (acceptedTerms) => {
+        await expect(
+          useCase.execute({ ...dto, acceptedTerms } as never),
+        ).rejects.toThrow(BadRequestException);
+
+        expect(turnstileService.verifyToken).not.toHaveBeenCalled();
+        expect(passwordService.hash).not.toHaveBeenCalled();
+        expect(userService.createFromSignup).not.toHaveBeenCalled();
+      },
+    );
+
+    it('sin TERMS_VERSION responde 503 sin canjear el CAPTCHA ni crear nada', async () => {
+      configValues = {};
+
+      await expect(useCase.execute(dto as never)).rejects.toThrow(
+        ServiceUnavailableException,
+      );
+
+      expect(turnstileService.verifyToken).not.toHaveBeenCalled();
+      expect(userService.createFromSignup).not.toHaveBeenCalled();
+    });
   });
 });

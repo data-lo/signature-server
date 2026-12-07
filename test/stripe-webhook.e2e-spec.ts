@@ -38,7 +38,7 @@ import { CreditLotEntity } from './../src/billing/credits/credit-lot.entity';
 import { PlanEntity } from './../src/billing/catalog/plan.entity';
 import { CatalogItemEntity } from './../src/billing/catalog/catalog-item.entity';
 import { CatalogPriceEntity } from './../src/billing/catalog/catalog-price.entity';
-import { DocumentCreditPackEntity } from './../src/billing/catalog/document-credit-pack.entity';
+import { CreditPackEntity } from './../src/billing/catalog/credit-pack.entity';
 import { BILLING_PROFILE_STATUS_ENUM } from './../src/billing/enums/billing-profile-status.enum';
 import { BILLING_INTERVAL_ENUM } from './../src/billing/enums/billing-interval.enum';
 import { CHECKOUT_ORDER_STATUS_ENUM } from './../src/billing/enums/checkout-order-status.enum';
@@ -320,7 +320,7 @@ describe('Webhook de Stripe (e2e)', () => {
           useValue: catalogItems,
         },
         {
-          provide: getRepositoryToken(DocumentCreditPackEntity),
+          provide: getRepositoryToken(CreditPackEntity),
           useValue: createInMemoryRepository(),
         },
       ],

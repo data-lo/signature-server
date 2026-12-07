@@ -15,7 +15,7 @@ Este servicio cubre ese flujo de punta a punta y, sobre todo, **produce la evide
 - **Ciclo de vida del documento** — creación con firmantes y observadores, colocación de las firmas sobre la página, envío a firma (secuencial o libre), avisos por correo, rechazo y cancelación.
 - **Evidencia y verificación** — hoja de firmas anexada al PDF, sellado ante el PSC, vista pública verificable por QR sin necesidad de cuenta, y descarga del expediente de auditoría en XML.
 - **Cuentas y organizaciones** — contexto personal u organizacional, invitación de miembros por correo, roles y permisos granulares (RBAC).
-- **Facturación** — suscripciones y paquetes de documentos con Stripe: catálogo, Checkout y webhooks.
+- **Facturación** — suscripciones y paquetes de créditos (de documentos y biométricos) con Stripe: catálogo, Checkout y webhooks.
 
 > Este repositorio es **sólo el backend**. El frontend es [`signature-app`](../signature-app) (Next.js) y el sellado ante el PSC lo hace [`seal-service`](../seal-service), un microservicio aparte.
 
@@ -47,7 +47,7 @@ Para el detalle interno —flujo de firmado paso a paso, modelo de datos y endpo
 
 | Servicio | Para qué | Si falta |
 |---|---|---|
-| **Stripe** | Suscripciones y paquetes de documentos | **La aplicación no arranca**: el módulo de pagos falla al construirse. |
+| **Stripe** | Suscripciones y paquetes de créditos | **La aplicación no arranca**: el módulo de pagos falla al construirse. |
 | SendGrid | Correos de OTP, invitación y avisos de firma | El envío falla y se registra, pero ningún flujo se detiene. |
 | Didit | Validación de identidad (INE + prueba de vida) | Nadie puede pasar de "identidad pendiente" a registrar su rúbrica. |
 | Cloudflare Turnstile | CAPTCHA del registro | El registro se rechaza (falla cerrado). Hay una clave de prueba que siempre aprueba. |
@@ -89,14 +89,16 @@ curl http://localhost:3000/health
 
 Y la documentación interactiva de la API en <http://localhost:3000/api/v1/docs>.
 
-La API de integración tiene además **su propia documentación para clientes**, sin el resto de los endpoints:
+La API de integración tiene además **su propia documentación para clientes**, sin el resto de los endpoints. **Sólo se publica con `ENABLE_INTEGRATION_SWAGGER=true`** en el `.env` (en producción se deja sin definir):
 
 | URL | Qué es |
 | --- | --- |
 | <http://localhost:3000/api/v1/integration/docs> | Swagger UI de **Firmalo Integration API**. Pública (no pide sesión). El cliente pega su `fma_live_*` en «Authorize» y sólo puede probar las rutas de integración. |
 | <http://localhost:3000/api/v1/integration/docs-json> | El contrato OpenAPI en JSON, para importarlo en Postman o Insomnia o generar un SDK. |
 
-Sólo contiene las rutas que empiezan con `/api/v1/integration/` y el esquema de seguridad `X-API-Key`: ni JWT, ni la `API_KEY` de servicios, ni `INTERNAL_PLATFORM_API_KEY`, ni rutas administrativas o internas. Sale del documento general con `createIntegrationOpenApiDocument` (`src/document/integration/openapi/`), que filtra rutas, tags, seguridad y esquemas no referenciados; los ejemplos (llave, `Idempotency-Key`, payload) son ficticios y viven en `docs/api-integration-examples.docs.ts`.
+Sin la variable (o con cualquier valor distinto de `true`) esas URLs responden 404 y `/api/v1/docs` se publica sin las rutas `/api/v1/integration/...` ni los esquemas y la seguridad que sólo usaban ellas (`removeIntegrationOperations`). Los endpoints de integración responden igual en ambos casos, con su API key y sus permisos: la variable sólo decide qué documentación se publica. El montaje de los dos Swagger está en `setupSwaggerDocs` (`src/swagger/`).
+
+El contrato sólo contiene las rutas que empiezan con `/api/v1/integration/` y el esquema de seguridad `X-API-Key`: ni JWT, ni la `API_KEY` de servicios, ni `INTERNAL_PLATFORM_API_KEY`, ni rutas administrativas o internas. Sale del documento general con `createIntegrationOpenApiDocument` (`src/document/integration/openapi/`), que filtra rutas, tags, seguridad y esquemas no referenciados; los ejemplos (llave, `Idempotency-Key`, payload) son ficticios y viven en `docs/api-integration-examples.docs.ts`.
 
 ### Detalles que sorprenden la primera vez
 
@@ -876,6 +878,7 @@ La plantilla completa y comentada es [`.env.example`](.env.example): trae valore
 | **Didit** | `DIDIT_API_KEY`, `DIDIT_WORKFLOW_ID`, `DIDIT_API_URL`, `DIDIT_WEBHOOK_SECRET_KEY` | La API key nunca sale del servidor: al frontend sólo le llega la URL hospedada. Sin el secreto del webhook se rechazan todas las entregas y ningún usuario avanza de "identidad pendiente". |
 | **Indexador** | `INDEXER_WEBHOOK_SECRET` | Sin él se rechazan todas las entregas del indexador y los trabajos de indexación se quedan en `PENDING`. |
 | **Turnstile** | `TURNSTILE_SECRET_KEY` | Clave **privada**, sólo acá. Su pareja pública `TURNSTILE_SITE_KEY` vive en el `.env` de `signature-app`. Para desarrollo, Cloudflare publica una clave de prueba que siempre aprueba. |
+| **Recordatorios de firma** | `SIGNING_SETUP_REMINDERS_ENABLED`, `SIGNING_SETUP_REMINDERS_BATCH_SIZE` | Correo cada 48 horas a quien tiene pendiente configurar su firma (`IDENTITY_VERIFICATION_REQUIRED`, `_PENDING`, `_IN_PROGRESS`, `_RETRY_REQUIRED` o `SIGNATURE_PENDING`; usuario `ACTIVE`, activo y con correo verificado); el primero, a las 48 horas del alta, y como máximo tres envíos exitosos por persona (`sent_count`; los fallidos no cuentan). Apagado por omisión. Varias instancias no duplican envíos (reclamo con `FOR UPDATE SKIP LOCKED` en `signing_setup_reminders`); un envío fallido se reintenta a la hora sin tocar la fecha del último exitoso. Ver `src/identity-verification/signing-setup-reminders/`. |
 | **Seal Service** | `SEAL_SERVICE_URL`, `SEAL_SERVICE_API_KEY` | La API key tiene que ser idéntica a la `API_KEY` del `.env` de `seal-service`, o su guard responde 401. El puerto debe coincidir con el `PORT` de ese servicio: su valor por defecto es `3001`, que en local ya ocupa `signature-app`. |
 
 ## 6. Operación: migraciones, seeds y Docker

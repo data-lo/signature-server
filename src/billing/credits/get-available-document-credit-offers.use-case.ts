@@ -4,7 +4,8 @@ import { BillingCatalogService } from '../catalog/billing-catalog.service';
 import { DocumentCreditOfferResponse } from './document-credit-offer.interface';
 
 /**
- * Paquetes de documentos que la cuenta activa puede comprar HOY, según su plan vigente.
+ * Paquetes de créditos (de documentos y biométricos) que la cuenta activa puede comprar HOY,
+ * según su plan vigente. Cada oferta dice su `creditType` para que el frontend las separe.
  *
  * @remarks
  * Flujo:
@@ -80,14 +81,19 @@ export class GetAvailableDocumentCreditOffersUseCase {
       );
     }
 
-    return vendibles.map((price) => ({
-      catalogPriceId: price.id,
-      name: price.catalogItem.name,
+    return vendibles.map((price) => {
       // `findAvailableDocumentCreditPrices` ya descarta los ítems sin paquete.
-      documentsGranted: price.catalogItem.documentCreditPack!.documentsGranted,
-      amount: price.amount,
-      currency: price.currency,
-      stripePriceId: price.stripePriceId,
-    }));
+      const pack = price.catalogItem.creditPack!;
+      return {
+        catalogPriceId: price.id,
+        name: price.catalogItem.name,
+        creditType: pack.creditType,
+        quantity: pack.quantity,
+        documentsGranted: pack.quantity,
+        amount: price.amount,
+        currency: price.currency,
+        stripePriceId: price.stripePriceId,
+      };
+    });
   }
 }

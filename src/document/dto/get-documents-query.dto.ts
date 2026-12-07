@@ -84,7 +84,8 @@ export class GetDocumentsQueryDto {
   /**
    * Filtro "Archivados": invierte la exclusión del archivado en vez de sumarse a ella.
    *
-   * Archivar es una preferencia personal (`document_user_preferences.archived_at`), no un estatus
+   * Archivar es una preferencia de la cuenta activa (`document_user_preferences.archived_at`,
+   * por `account_id`), no un estatus
    * del documento, así que no cabe en `statuses`; y tampoco es un `view`, que es excluyente: como
    * filtro aparte se combina con cualquiera de ellos ("archivados que creé yo") y con la búsqueda,
    * las fechas, el orden y la paginación. Sin el parámetro —o en `false`— el listado sigue
@@ -92,7 +93,7 @@ export class GetDocumentsQueryDto {
    */
   @ApiPropertyOptional({
     description:
-      'Con `true`, lista SÓLO los documentos que el usuario autenticado archivó. Sin él (o en `false`), los excluye.',
+      'Con `true`, lista SÓLO los documentos archivados desde la cuenta activa (X-Account-Id). Sin él (o en `false`), los excluye.',
     default: false,
   })
   @IsOptional()

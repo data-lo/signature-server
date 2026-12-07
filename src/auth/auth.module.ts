@@ -7,6 +7,7 @@ import { ApiKeyGuard } from './guards/api-key.guard';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
+import { TermsAcceptanceService } from './terms-acceptance.service';
 import { RegisterUseCase } from './applications/register.use-case';
 import { LoginUseCase } from './applications/login.use-case';
 import { VerifyRegistrationOtpUseCase } from './applications/verify-registration-otp.use-case';
@@ -51,6 +52,7 @@ import { ACCESS_TOKEN_TTL_SECONDS } from './constants/session.constants';
     AuthService,
     PasswordResetCodeService,
     RegisterUseCase,
+    TermsAcceptanceService,
     LoginUseCase,
     VerifyRegistrationOtpUseCase,
     UpdatePreRegistrationUseCase,
