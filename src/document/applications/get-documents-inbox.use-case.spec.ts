@@ -10,17 +10,20 @@ import { UserService } from 'src/user/user.service';
 
 import {
   GetDocumentsUseCase,
-  IN_PROGRESS_DOCUMENT_STATUSES,
+  PENDING_DOCUMENT_STATUSES,
 } from './get-documents.use-case';
 import { DocumentService } from '../document.service';
 import { GetDocumentsQueryDto } from '../dto/get-documents-query.dto';
 import { DocumentEntity } from '../entities/document.entity';
+import { Brackets } from 'typeorm';
 import {
   DOCUMENT_SORT_FIELD_ENUM,
   SORT_DIRECTION_ENUM,
 } from '../enum/document-sort-field.enum';
 import { DOCUMENT_STATUS_ENUM } from '../enum/document-status.enum';
 import { DOCUMENT_VIEW_ENUM } from '../enum/document-view.enum';
+import { COLABORATOR_TYPE_ENUM } from '../enum/colaborator-type.enum';
+import { COLLABORATOR_STATUS_ENUM } from '../enum/collaborator-status.enum';
 
 /**
  * Query builder de TypeORM doblado: registra cada llamada y se devuelve a sí mismo para que el
@@ -135,21 +138,69 @@ describe('GetDocumentsUseCase — bandeja', () => {
     return { qb, response };
   }
 
-  describe('vista "En proceso"', () => {
-    it('lista sólo lo enviado con el flujo abierto', async () => {
-      const { qb, response } = list({ view: DOCUMENT_VIEW_ENUM.IN_PROGRESS });
+  /**
+   * Condiciones de un `Brackets`: lo ejecuta contra un constructor doblado y devuelve cada
+   * `where`/`orWhere` con sus parámetros.
+   */
+  function bracketConditions(brackets: Brackets) {
+    const calls: [string, Record<string, unknown> | undefined][] = [];
+    const where = {
+      where: (condition: string, params?: Record<string, unknown>) => {
+        calls.push([condition, params]);
+        return where;
+      },
+      orWhere: (condition: string, params?: Record<string, unknown>) => {
+        calls.push([condition, params]);
+        return where;
+      },
+    };
+    (
+      brackets as unknown as { whereFactory: (w: unknown) => void }
+    ).whereFactory(where);
+    return calls;
+  }
+
+  describe('vista "Pendientes de mi firma"', () => {
+    /** Sólo firmantes: revisores y testigos no tienen una firma pendiente. */
+    it('exige ser FIRMANTE con la firma pendiente y el documento abierto a firma', async () => {
+      const { qb, response } = list({
+        view: DOCUMENT_VIEW_ENUM.REQUIRES_MY_SIGNATURE,
+      });
+      await response;
+
+      const conditions = plainCalls(qb);
+      expect(conditions).toContainEqual([
+        'document.status = :pendingStatus',
+        { pendingStatus: DOCUMENT_STATUS_ENUM.PENDING_SIGNATURE },
+      ]);
+      const collaborator = conditions.find(([condition]) =>
+        condition.includes('FROM collaborators c'),
+      );
+      expect(collaborator?.[0]).toContain('c.status = :pendingSigneeStatus');
+      expect(collaborator?.[1]).toMatchObject({
+        actingTypes: [COLABORATOR_TYPE_ENUM.SIGNER],
+        pendingSigneeStatus: COLLABORATOR_STATUS_ENUM.PENDING,
+        userId: 'user-1',
+        callerEmail: 'ana@correo.com',
+      });
+    });
+  });
+
+  describe('vista "Pendientes"', () => {
+    it('lista sólo documentos pendientes', async () => {
+      const { qb, response } = list({ view: DOCUMENT_VIEW_ENUM.PENDING });
       await response;
 
       const call = plainCalls(qb).find(([condition]) =>
-        condition.includes(':...inProgressStatuses'),
+        condition.includes(':...pendingStatuses'),
       );
       expect(call?.[1]).toEqual({
-        inProgressStatuses: IN_PROGRESS_DOCUMENT_STATUSES,
+        pendingStatuses: PENDING_DOCUMENT_STATUSES,
       });
     });
 
     it('deja fuera borradores y estados finales', () => {
-      expect([...IN_PROGRESS_DOCUMENT_STATUSES].sort()).toEqual(
+      expect([...PENDING_DOCUMENT_STATUSES].sort()).toEqual(
         [
           DOCUMENT_STATUS_ENUM.CANCELLATION_PENDING,
           DOCUMENT_STATUS_ENUM.PENDING_APPROVAL,
@@ -158,9 +209,43 @@ describe('GetDocumentsUseCase — bandeja', () => {
       );
     });
 
+    /**
+     * Participo si lo creé o soy colaborador, sin mirar el estado de mi colaborador: lo que ya
+     * firmé y sigue pendiente se queda aquí aunque salga de "Pendientes de mi firma".
+     */
+    it('exige que el usuario participe, sin importar si ya firmó', async () => {
+      const { qb, response } = list({ view: DOCUMENT_VIEW_ENUM.PENDING });
+      await response;
+
+      const brackets = qb.andWhere.mock.calls
+        .map(([condition]) => condition)
+        .filter(
+          (condition): condition is Brackets => condition instanceof Brackets,
+        );
+      const participation = brackets
+        .map(bracketConditions)
+        .find((calls) =>
+          calls.some(([condition]) => condition.includes(':pendingCreatorId')),
+        );
+
+      expect(participation).toBeDefined();
+      const [creator, collaborator] = participation!;
+      expect(creator).toEqual([
+        'document.createdBy = :pendingCreatorId',
+        { pendingCreatorId: 'user-1' },
+      ]);
+      expect(collaborator[0]).toContain('FROM collaborators c');
+      expect(collaborator[0]).not.toContain('c.status');
+      expect(collaborator[0]).not.toContain('colaborator_type');
+      expect(collaborator[1]).toEqual({
+        pendingParticipantId: 'user-1',
+        pendingParticipantEmail: 'ana@correo.com',
+      });
+    });
+
     it('se combina con estados, búsqueda y "Creados por mí"', async () => {
       const { qb, response } = list({
-        view: DOCUMENT_VIEW_ENUM.IN_PROGRESS,
+        view: DOCUMENT_VIEW_ENUM.PENDING,
         statuses: [DOCUMENT_STATUS_ENUM.PENDING_APPROVAL],
         createdByMe: true,
         search: 'contrato',
@@ -168,12 +253,9 @@ describe('GetDocumentsUseCase — bandeja', () => {
       await response;
 
       const conditions = plainCalls(qb).map(([condition]) => condition);
-      expect(conditions).toContain(
-        'document.status IN (:...inProgressStatuses)',
-      );
+      expect(conditions).toContain('document.status IN (:...pendingStatuses)');
       expect(conditions).toContain('document.status IN (:...statuses)');
       expect(conditions).toContain('document.createdBy = :creatorUserId');
-      // La búsqueda va en `Brackets` (nombre O participante).
       expect(
         qb.andWhere.mock.calls.some(
           ([, parameters]) =>
@@ -261,11 +343,17 @@ describe('GetDocumentsQueryDto — bandeja', () => {
     return { dto, errors };
   }
 
-  it('acepta view=in_progress', async () => {
-    const { dto, errors } = await parse({ view: 'in_progress' });
+  it('acepta view=pending', async () => {
+    const { dto, errors } = await parse({ view: 'pending' });
 
     expect(errors).toHaveLength(0);
-    expect(dto.view).toBe(DOCUMENT_VIEW_ENUM.IN_PROGRESS);
+    expect(dto.view).toBe(DOCUMENT_VIEW_ENUM.PENDING);
+  });
+
+  it('ya no acepta view=in_progress', async () => {
+    const { errors } = await parse({ view: 'in_progress' });
+
+    expect(errors).not.toHaveLength(0);
   });
 
   it('acepta sortBy=lastActivityAt', async () => {
