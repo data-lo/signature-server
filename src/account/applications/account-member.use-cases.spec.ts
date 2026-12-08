@@ -388,7 +388,7 @@ describe('casos de uso de miembros de organización', () => {
   });
 
   describe('GetOrganizationMemberListUseCase', () => {
-    it('mapea email/rfc/rol/fecha de ingreso desde el join a user.personalInformation y role', async () => {
+    it('mapea email/taxId (y su alias rfc)/rol/fecha de ingreso desde el join a user.personalInformation y role', async () => {
       accountRepository.findOne.mockResolvedValue(adminAccount());
       accountRepository.find.mockResolvedValue([
         {
@@ -400,7 +400,7 @@ describe('casos de uso de miembros de organización', () => {
           joinedAt: new Date('2023-10-25T10:00:00Z'),
           status: ACCOUNT_STATUS_ENUM.ACTIVE,
           isActive: true,
-          user: { personalInformation: { rfc: 'XAXX010101000' } },
+          user: { personalInformation: { taxId: 'XAXX010101000' } },
         },
         {
           id: 'account-2',
@@ -411,7 +411,7 @@ describe('casos de uso de miembros de organización', () => {
           joinedAt: null,
           status: ACCOUNT_STATUS_ENUM.ACTIVE,
           isActive: true,
-          user: { personalInformation: { rfc: null } },
+          user: { personalInformation: { taxId: null } },
         },
       ]);
 
@@ -427,6 +427,7 @@ describe('casos de uso de miembros de organización', () => {
           accountId: 'account-1',
           userId: 'user-1',
           email: 'miembro@empresa.com',
+          taxId: 'XAXX010101000',
           rfc: 'XAXX010101000',
           role: { id: 'member-role-1', name: 'MEMBER' },
           joinedAt: new Date('2023-10-25T10:00:00Z'),
@@ -438,6 +439,7 @@ describe('casos de uso de miembros de organización', () => {
           accountId: 'account-2',
           userId: 'user-2',
           email: 'sin-rfc@empresa.com',
+          taxId: null,
           rfc: null,
           role: null,
           joinedAt: null,
@@ -463,7 +465,7 @@ describe('casos de uso de miembros de organización', () => {
           role: MEMBER_ROLE,
           isActive: true,
           status: ACCOUNT_STATUS_ENUM.ACTIVE,
-          user: { personalInformation: { rfc: null } },
+          user: { personalInformation: { taxId: null } },
         },
         {
           id: 'account-2',
@@ -473,7 +475,7 @@ describe('casos de uso de miembros de organización', () => {
           role: MEMBER_ROLE,
           isActive: true,
           status: ACCOUNT_STATUS_ENUM.ACTIVE,
-          user: { personalInformation: { rfc: null } },
+          user: { personalInformation: { taxId: null } },
         },
       ]);
 
@@ -857,7 +859,7 @@ describe('casos de uso de miembros de organización', () => {
         isActive: true,
         status: ACCOUNT_STATUS_ENUM.ACTIVE,
         joinedAt: new Date('2026-09-10T10:00:00Z'),
-        user: { personalInformation: { rfc: null } },
+        user: { personalInformation: { taxId: null } },
         ...overrides,
       };
     }

@@ -57,12 +57,15 @@ export class DocumentEntity {
 
   /**
    * SHA-256 (hex, 64 caracteres) del PDF final de `finalized_documents`: el firmado CON la hoja de
-   * firmas y evidencia. Es lo que la consulta pública `/verify` busca al recibir un PDF.
+   * firmas y evidencia, en su versión VIGENTE.
    *
    * No es `signedHash` (el PDF antes de la hoja). Se escribe cada vez que se publica el PDF final:
    * al cerrar el documento (hoja sin constancia) y al terminar el sellado (hoja con constancia), así
    * que siempre corresponde al objeto almacenado. `null` en documentos sin firmar y en los firmados
-   * antes de existir la columna.
+   * antes de existir la columna mientras no corra `npm run verification:backfill`.
+   *
+   * `/verify` NO busca aquí: busca en `document_final_digests`, que conserva también las versiones
+   * anteriores (la del correo de cierre), porque el sellado reemplaza este valor.
    */
   @Column({
     name: 'final_document_digest',

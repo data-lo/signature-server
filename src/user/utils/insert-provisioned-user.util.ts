@@ -60,8 +60,8 @@ export async function insertProvisionedUser(
     personalInformationRepository.create({
       name: firstName,
       lastName,
-      curp: null,
-      rfc: null,
+      nationalId: null,
+      taxId: null,
     }),
   );
 

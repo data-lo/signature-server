@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
+import { DocumentFinalDigestEntity } from '../entities/document-final-digest.entity';
 import { DocumentEntity } from '../entities/document.entity';
 import { SealEntity } from '../seal/entities/seal.entity';
 import { toIsoStringOrNull } from '../utils/iso-date.util';
@@ -30,7 +31,8 @@ type VerifiedDocument = Pick<DocumentEntity, 'id' | 'fileName' | 'signedAt'>;
  * `POST /document/public/verify`: decide si un XML de auditoría o un PDF final corresponde a un
  * documento firmado, comparando su SHA-256 con las huellas indexadas al completar la firma:
  *
- * - PDF → `documents.final_document_digest`. Coincide: `VALID`; si no, `NOT_FOUND`.
+ * - PDF → cualquier versión publicada del PDF final (`document_final_digests`). Coincide:
+ *   `VALID`; si no, `NOT_FOUND`.
  * - XML → `document_seals.verification_record_digest`. Coincide: `VALID`. Si no, se busca el
  *   `documentId` de la raíz (ya validado como UUID por el analizador): si el documento existe y
  *   tiene huella registrada, `COMPROMISED` (es su XML, pero modificado); si no, `NOT_FOUND`.
@@ -133,14 +135,24 @@ export class VerifyPublicDocumentUseCase {
     return count > 0;
   }
 
-  /** Busca por `final_document_digest` (índice parcial `IDX_documents_final_document_digest`). */
+  /**
+   * Busca el PDF en el historial `document_final_digests` (índice `IDX_document_final_digests_digest`),
+   * no en `documents.final_document_digest`: esa columna sólo tiene la última versión publicada, y el
+   * sellado la reemplaza. Buscar ahí dejaba sin verificar la copia del correo de cierre y cualquier
+   * descarga anterior al sellado.
+   */
   private findByFinalDocumentDigest(
     digest: string,
   ): Promise<VerifiedDocument | null> {
     return this.documentRepository
       .createQueryBuilder('document')
       .select(['document.id', 'document.fileName', 'document.signedAt'])
-      .where('document.finalDocumentDigest = :digest', { digest })
+      .innerJoin(
+        DocumentFinalDigestEntity,
+        'finalDigest',
+        'finalDigest.documentId = document.id',
+      )
+      .where('finalDigest.digest = :digest', { digest })
       .orderBy('document.signedAt', 'DESC')
       .getOne();
   }

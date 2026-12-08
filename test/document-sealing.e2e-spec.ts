@@ -907,7 +907,7 @@ describe('Sellado de documentos: recuperación con proveedores controlados (e2e)
       minio.write(BUCKET_TYPES_ENUM.IDENTITY_DOCUMENTS, 'ine/back', JPEG);
 
       const personalId = await db.insertReturningId(
-        `INSERT INTO personal_information (name, last_name, curp, front_image_key, back_image_key) VALUES ('Luis', 'Martínez', 'MAML900101HDFRRS09', 'ine/front', 'ine/back')`,
+        `INSERT INTO personal_information (name, last_name, national_id, front_image_key, back_image_key) VALUES ('Luis', 'Martínez', 'MAML900101HDFRRS09', 'ine/front', 'ine/back')`,
         [],
       );
       const userId = await db.insertReturningId(
@@ -954,7 +954,7 @@ describe('Sellado de documentos: recuperación con proveedores controlados (e2e)
 
       // Entre intentos, el firmante corrige su perfil.
       await db.dataSource.query(
-        `UPDATE personal_information SET curp = 'OTRA800101HDFRRN01', name = 'Otro' WHERE id = $1`,
+        `UPDATE personal_information SET national_id = 'OTRA800101HDFRRN01', name = 'Otro' WHERE id = $1`,
         [personalId],
       );
       await elapse();

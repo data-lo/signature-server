@@ -2,7 +2,7 @@ import { NotFoundException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 
 import { UserService } from '../user.service';
-import { CheckRfcAvailabilityUseCase } from './check-rfc-availability.use-case';
+import { CheckTaxIdAvailabilityUseCase } from './check-tax-id-availability.use-case';
 import { ListUsersUseCase } from './list-users.use-case';
 import { GetUserUseCase } from './get-user.use-case';
 import { UpdateUserUseCase } from './update-user.use-case';
@@ -10,13 +10,13 @@ import { DeleteUserUseCase } from './delete-user.use-case';
 
 describe('casos de uso de lectura y escritura de usuarios', () => {
   let userService: {
-    isRfcRegistered: jest.Mock;
+    isTaxIdRegistered: jest.Mock;
     listActiveUsers: jest.Mock;
     getActiveUserProfile: jest.Mock;
     applyUserUpdate: jest.Mock;
     softDelete: jest.Mock;
   };
-  let checkRfcAvailability: CheckRfcAvailabilityUseCase;
+  let checkRfcAvailability: CheckTaxIdAvailabilityUseCase;
   let listUsers: ListUsersUseCase;
   let getUser: GetUserUseCase;
   let updateUser: UpdateUserUseCase;
@@ -24,7 +24,7 @@ describe('casos de uso de lectura y escritura de usuarios', () => {
 
   beforeEach(async () => {
     userService = {
-      isRfcRegistered: jest.fn().mockResolvedValue(false),
+      isTaxIdRegistered: jest.fn().mockResolvedValue(false),
       listActiveUsers: jest.fn().mockResolvedValue([]),
       getActiveUserProfile: jest.fn().mockResolvedValue({ id: 'user-1' }),
       applyUserUpdate: jest.fn().mockResolvedValue(undefined),
@@ -33,7 +33,7 @@ describe('casos de uso de lectura y escritura de usuarios', () => {
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
-        CheckRfcAvailabilityUseCase,
+        CheckTaxIdAvailabilityUseCase,
         ListUsersUseCase,
         GetUserUseCase,
         UpdateUserUseCase,
@@ -42,26 +42,28 @@ describe('casos de uso de lectura y escritura de usuarios', () => {
       ],
     }).compile();
 
-    checkRfcAvailability = module.get(CheckRfcAvailabilityUseCase);
+    checkRfcAvailability = module.get(CheckTaxIdAvailabilityUseCase);
     listUsers = module.get(ListUsersUseCase);
     getUser = module.get(GetUserUseCase);
     updateUser = module.get(UpdateUserUseCase);
     deleteUser = module.get(DeleteUserUseCase);
   });
 
-  describe('CheckRfcAvailabilityUseCase', () => {
+  describe('CheckTaxIdAvailabilityUseCase', () => {
     it('retorna exists:true si el RFC ya tiene cuenta', async () => {
-      userService.isRfcRegistered.mockResolvedValue(true);
+      userService.isTaxIdRegistered.mockResolvedValue(true);
 
       const result = await checkRfcAvailability.execute('pelj850101abc');
 
-      expect(userService.isRfcRegistered).toHaveBeenCalledWith('pelj850101abc');
+      expect(userService.isTaxIdRegistered).toHaveBeenCalledWith(
+        'pelj850101abc',
+      );
       expect(result.data).toEqual({ exists: true });
     });
 
     /** El RFC es público: decir a quién pertenece convertiría esto en un buscador de personas. */
     it('solo expone el booleano, nunca de quien es el RFC', async () => {
-      userService.isRfcRegistered.mockResolvedValue(true);
+      userService.isTaxIdRegistered.mockResolvedValue(true);
 
       const result = await checkRfcAvailability.execute('pelj850101abc');
 

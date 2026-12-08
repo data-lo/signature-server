@@ -77,7 +77,7 @@ describe('Configuración de integración desde la Integration API (e2e)', () => 
 
   async function seedOwner(userKey: string, organizationKey: string) {
     const [info] = await dataSource.query(
-      `INSERT INTO personal_information (name, last_name, curp) VALUES ($1, 'E2E', $2) RETURNING id`,
+      `INSERT INTO personal_information (name, last_name, national_id) VALUES ($1, 'E2E', $2) RETURNING id`,
       [userKey, `CURP${userKey}`.slice(0, 18)],
     );
     const [user] = await dataSource.query(
