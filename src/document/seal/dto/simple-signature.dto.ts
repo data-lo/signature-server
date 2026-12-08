@@ -1,3 +1,5 @@
+import type { IDENTITY_DOCUMENT_TYPE_ENUM } from 'src/user/enums/identity-document-type.enum';
+
 /**
  * Contrato de `POST /seal/simple-signature`: qué mandamos a Seal Service cuando un documento de
  * firma simple queda firmado por todos sus firmantes.
@@ -23,6 +25,12 @@ export interface SimpleSignatureDTO {
 export interface SimpleSignerSignature {
   /** CURP del firmante, tomada de su información personal canónica. */
   curp: string;
+  /**
+   * Documento de identidad con que Didit verificó al firmante. Decide qué imágenes de
+   * `signatureMedia` son obligatorias: las dos caras en `NATIONAL_ID`, sólo la página de datos
+   * (`identityDocumentFrontImage`) en `PASSPORT`.
+   */
+  identityDocumentType: IDENTITY_DOCUMENT_TYPE_ENUM;
   email: string;
   name: string;
   lastName: string;
@@ -50,13 +58,18 @@ export interface SimpleSignatureMedia {
    */
   signatureImage: string;
   /**
-   * Anverso de la INE verificada por Didit, en Base64 sin prefijo `data:` (el contrato de Seal
-   * Service, que lo incluye tal cual en el XML canónico que sella).
+   * Anverso de la INE, o página de datos del pasaporte, verificados por Didit, en Base64 sin
+   * prefijo `data:` (el contrato de Seal Service, que lo incluye tal cual en el XML canónico que
+   * sella).
    *
-   * Obligatorio: sale del bucket privado `identity-documents` por la llave de
+   * Obligatorio en ambos tipos: sale del bucket privado `identity-documents` por la llave de
    * `personal_information`, y si falta el caso de uso no envía nada. Nunca es una URL.
    */
   identityDocumentFrontImage: string;
-  /** Reverso de la INE verificada, con las mismas reglas que `identityDocumentFrontImage`. */
-  identityDocumentBackImage: string;
+  /**
+   * Reverso de la INE verificada, con las mismas reglas que `identityDocumentFrontImage`.
+   * Obligatorio en `NATIONAL_ID`; en `PASSPORT` se omite (el campo no viaja) salvo que se haya
+   * guardado una imagen trasera.
+   */
+  identityDocumentBackImage?: string;
 }

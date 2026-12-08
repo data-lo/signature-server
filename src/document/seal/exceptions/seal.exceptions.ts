@@ -95,6 +95,28 @@ export class IncompleteSimpleSignatureDataException extends UnprocessableEntityE
 }
 
 /**
+ * El documento de identidad verificado de un firmante simple no tiene un tipo que Seal Service
+ * admita (`NATIONAL_ID` o `PASSPORT`): falta, o Didit reportó otro (licencia, permiso…). Sin el
+ * tipo no se sabe qué imágenes exigir, así que no se envía nada.
+ *
+ * Mismo criterio de privacidad que `IncompleteSimpleSignatureDataException`: sólo el id de la fila
+ * de colaborador y el tipo recibido, que no es dato del titular.
+ */
+export class UnsupportedIdentityDocumentTypeException extends UnprocessableEntityException {
+  constructor(collaboratorId: string, receivedType: unknown) {
+    super(
+      `No se puede enviar la firma simple a Seal Service: el tipo de documento de identidad del firmante ${collaboratorId} ${
+        receivedType === null ||
+        receivedType === undefined ||
+        receivedType === ''
+          ? 'no está registrado'
+          : `(${String(receivedType)}) no se reconoce`
+      }; se admite NATIONAL_ID o PASSPORT.`,
+    );
+  }
+}
+
+/**
  * Seal Service ya está emitiendo la evidencia de este documento con la misma clave (respondió
  * `202`). No es un fallo: el siguiente intento recibirá la evidencia sin otra emisión.
  */
