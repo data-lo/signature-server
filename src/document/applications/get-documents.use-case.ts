@@ -64,6 +64,19 @@ const ACTING_COLLABORATOR_TYPES = [
 ];
 
 /**
+ * Estados de la vista "En proceso": el documento ya se envió y su flujo sigue abierto.
+ *
+ * `CREATED` queda fuera porque es un borrador que todavía no circula (se puede editar y borrar);
+ * `SIGNED`, `REJECTED`, `EXPIRED` y `CANCELLED` son finales. `CANCELLATION_PENDING` sí entra: la
+ * cancelación está pedida pero no resuelta, así que el documento todavía no terminó.
+ */
+export const IN_PROGRESS_DOCUMENT_STATUSES: readonly DOCUMENT_STATUS_ENUM[] = [
+  DOCUMENT_STATUS_ENUM.PENDING_APPROVAL,
+  DOCUMENT_STATUS_ENUM.PENDING_SIGNATURE,
+  DOCUMENT_STATUS_ENUM.CANCELLATION_PENDING,
+];
+
+/**
  * Lista los documentos que la cuenta activa puede ver, con búsqueda, recorte, orden y paginación.
  *
  * @remarks
@@ -135,6 +148,7 @@ export class GetDocumentsUseCase {
       id,
       withUrl,
       archived = false,
+      createdByMe = false,
     } = filters;
 
     assertValidDocumentDateRanges({
@@ -183,6 +197,13 @@ export class GetDocumentsUseCase {
     });
     this.applyView(qb, view, userId, callerEmail);
     this.applyArchiveFilter(qb, accountId, archived);
+
+    if (createdByMe) {
+      // Parámetro propio (`creatorUserId`): no depende de que otra condición ligue `:userId`.
+      qb.andWhere('document.createdBy = :creatorUserId', {
+        creatorUserId: userId,
+      });
+    }
 
     if (id) {
       qb.andWhere('document.id = :id', { id });
@@ -260,6 +281,13 @@ export class GetDocumentsUseCase {
            * mientras eso no ocurra: el listado lo muestra como "No disponible".
            */
           signedAt: doc.signedAt ?? null,
+          /**
+           * Columna "Última actividad": el último cambio registrado sobre el documento
+           * (`updated_at`). Se mueve con el alta, la edición del borrador, cada firma —que
+           * incrementa `completed_signers_count`—, la aprobación, el rechazo y cualquier cambio
+           * de estado. Es el mismo campo por el que ordena `sortBy=lastActivityAt`.
+           */
+          lastActivityAt: doc.updatedAt ?? null,
         };
 
         if (!withUrl) {
@@ -419,6 +447,12 @@ export class GetDocumentsUseCase {
 
       case DOCUMENT_VIEW_ENUM.CREATED_BY_ME:
         qb.andWhere('document.createdBy = :userId', { userId });
+        return;
+
+      case DOCUMENT_VIEW_ENUM.IN_PROGRESS:
+        qb.andWhere('document.status IN (:...inProgressStatuses)', {
+          inProgressStatuses: IN_PROGRESS_DOCUMENT_STATUSES,
+        });
         return;
 
       case DOCUMENT_VIEW_ENUM.COMPLETED:
