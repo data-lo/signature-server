@@ -139,7 +139,7 @@ describe('ResendIntegrationSigningInvitationUseCase', () => {
   it.each([
     [
       'el documento ya no espera firmas',
-      () => (document!.status = DOCUMENT_STATUS_ENUM.SIGNED),
+      () => (document!.status = DOCUMENT_STATUS_ENUM.COMPLETED),
       'prov@correo.com',
     ],
     [

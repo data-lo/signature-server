@@ -35,7 +35,7 @@ describe('document-list-query.util', () => {
     const qb = queryBuilder();
 
     applyDocumentStatusAndDateFilters(qb, {
-      statuses: [DOCUMENT_STATUS_ENUM.SIGNED],
+      statuses: [DOCUMENT_STATUS_ENUM.COMPLETED],
       createdFrom: '2026-01-01T00:00:00.000Z',
       createdTo: '2026-02-01T00:00:00.000Z',
       signedFrom: '2026-01-10T00:00:00.000Z',
@@ -43,7 +43,7 @@ describe('document-list-query.util', () => {
     });
 
     expect(qb.andWhere.mock.calls).toEqual([
-      ['document.status IN (:...statuses)', { statuses: ['SIGNED'] }],
+      ['document.status IN (:...statuses)', { statuses: ['COMPLETED'] }],
       [
         'document.createdAt >= :createdFrom',
         { createdFrom: new Date('2026-01-01T00:00:00.000Z') },

@@ -16,16 +16,24 @@ import {
   RegisterDocumentSealingJobUseCase,
   SealingJobBlocker,
 } from '../document/seal/use-cases/register-document-sealing-job.use-case';
+import { syncDocumentStatusWithSealingJob } from '../document/seal/utils/document-status-for-sealing-job.util';
 import { resolveSealingType } from '../document/seal/utils/resolve-sealing-type.util';
 
 /**
  * Registra el trabajo de sellado de los documentos firmados ANTES de `document_sealing_jobs` que
  * siguen esperando su constancia.
  *
- * **Candidatos, y sólo ellos:** documentos `SIGNED` con `sealing_pending_at`, sin trabajo y sin
- * constancia. Un documento histórico sin sello y SIN la marca no se toca: puede no ser elegible
- * (biométrico, o firmado antes de que existiera el sellado), y clasificarlo como pendiente sellaría
- * cosas que nadie pidió.
+ * **Candidatos, y sólo ellos:** documentos en certificación (`CERTIFICATION_PENDING` o
+ * `CERTIFICATION_FAILED`) con `sealing_pending_at`, sin trabajo y sin constancia. Un documento
+ * histórico sin sello y SIN la marca no se toca por omisión: puede no ser elegible (biométrico, o
+ * firmado antes de que existiera el sellado), y clasificarlo como pendiente sellaría cosas que
+ * nadie pidió. La migración `StandardizeDocumentStatuses` los deja en `CERTIFICATION_FAILED`
+ * ("requiere atención"); quien los revise y decida certificarlos los incluye con
+ * `--include-undetermined`.
+ *
+ * Al registrar el trabajo, el documento toma el estado que le corresponde
+ * (`documentStatusForSealingJob`): `CERTIFICATION_PENDING`, o `CERTIFICATION_FAILED` si el trabajo
+ * nace bloqueado.
  *
  * Por cada candidato:
  * - Sin contrato de sellado (`resolveSealingType` → `null`, p. ej. biométrico) o sin `signed_hash`:
@@ -44,6 +52,7 @@ import { resolveSealingType } from '../document/seal/utils/resolve-sealing-type.
  *
  *   npm run sealing:backfill -- --dry-run
  *   npm run sealing:backfill -- --limit=200
+ *   npm run sealing:backfill -- --include-undetermined --dry-run
  *   npm run sealing:backfill:prod -- --dry-run   # sobre dist/
  */
 
@@ -75,6 +84,11 @@ export interface BackfillOptions {
   dryRun: boolean;
   /** Candidatos como máximo en esta corrida. */
   limit: number;
+  /**
+   * Incluye los documentos sin `sealing_pending_at` (los indeterminados de la migración, en
+   * `CERTIFICATION_FAILED`). Por omisión `false`.
+   */
+  includeUndetermined?: boolean;
 }
 
 export interface BackfillDependencies {
@@ -115,13 +129,13 @@ export async function backfillPendingSealingJobs(
   const candidates = (await deps.dataSource.query(
     `SELECT d.id, d.original_hash, d.signed_hash
        FROM documents d
-      WHERE d.status = 'SIGNED'
-        AND d.sealing_pending_at IS NOT NULL
+      WHERE d.status IN ('CERTIFICATION_PENDING', 'CERTIFICATION_FAILED')
+        AND (d.sealing_pending_at IS NOT NULL OR $2::boolean)
         AND NOT EXISTS (SELECT 1 FROM document_sealing_jobs j WHERE j.document_id = d.id)
         AND NOT EXISTS (SELECT 1 FROM document_seals s WHERE s.document_id = d.id)
-      ORDER BY d.sealing_pending_at, d.id
+      ORDER BY d.sealing_pending_at NULLS LAST, d.id
       LIMIT $1`,
-    [options.limit],
+    [options.limit, options.includeUndetermined === true],
   )) as CandidateRow[];
 
   const summary: BackfillSummary = {
@@ -216,11 +230,20 @@ async function backfillOne(
       }
     }
 
-    const { job, created } = await deps.dataSource.transaction((manager) =>
-      deps.registerJob.execute(
-        { documentId, sealType, request, blocker },
-        manager,
-      ),
+    const { job, created } = await deps.dataSource.transaction(
+      async (manager) => {
+        const registered = await deps.registerJob.execute(
+          { documentId, sealType, request, blocker },
+          manager,
+        );
+        // El documento sigue a su trabajo: en proceso, o requiere atención si nació bloqueado.
+        await syncDocumentStatusWithSealingJob(
+          manager,
+          [documentId],
+          registered.job.status,
+        );
+        return registered;
+      },
     );
 
     if (!created) {
@@ -256,7 +279,7 @@ async function backfillOne(
 }
 
 /**
- * Lee `--dry-run` y `--limit=N`.
+ * Lee `--dry-run`, `--limit=N` e `--include-undetermined`.
  *
  * @param argv - Argumentos de la línea de comandos (sin `node` ni el script).
  * @returns Las opciones; `limit` por omisión 500.
@@ -273,6 +296,8 @@ export function parseBackfillArgs(argv: string[]): BackfillOptions {
   for (const arg of argv) {
     if (arg === '--dry-run') {
       options.dryRun = true;
+    } else if (arg === '--include-undetermined') {
+      options.includeUndetermined = true;
     } else if (arg.startsWith('--limit=')) {
       const value = arg.slice('--limit='.length);
       if (!/^\d+$/.test(value) || Number(value) < 1) {

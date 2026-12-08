@@ -293,7 +293,7 @@ describe('Reservas de créditos biométricos (e2e)', () => {
       );
       const legacyDocument = await insertReturningId(
         `INSERT INTO documents (object_key, file_name, file_type, total_pages, ip_address, original_hash, created_by, account_id, total_signers, status)
-         VALUES ($1, 'viejo.pdf', 'application/pdf', 1, '127.0.0.1', 'hash', $2, $3, 1, 'SIGNED')`,
+         VALUES ($1, 'viejo.pdf', 'application/pdf', 1, '127.0.0.1', 'hash', $2, $3, 1, 'COMPLETED')`,
         [`${randomUUID()}.pdf`, ids.user, ids.personalAccount],
       );
       await dataSource.query(
@@ -1156,7 +1156,7 @@ describe('Reservas de créditos biométricos (e2e)', () => {
     }
 
     it.each([
-      [DOCUMENT_CLOSURE_REASON_ENUM.DOCUMENT_SIGNED, 'SIGNED'],
+      [DOCUMENT_CLOSURE_REASON_ENUM.DOCUMENT_SIGNED, 'COMPLETED'],
       [DOCUMENT_CLOSURE_REASON_ENUM.DOCUMENT_REJECTED, 'REJECTED'],
       [DOCUMENT_CLOSURE_REASON_ENUM.DOCUMENT_CANCELLED, 'CANCELLED'],
       [DOCUMENT_CLOSURE_REASON_ENUM.DOCUMENT_EXPIRED, 'EXPIRED'],

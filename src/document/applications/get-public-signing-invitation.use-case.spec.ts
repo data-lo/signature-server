@@ -70,7 +70,7 @@ describe('GetPublicSigningInvitationUseCase', () => {
   it.each([
     [
       'el documento ya no está pendiente',
-      () => (document!.status = DOCUMENT_STATUS_ENUM.SIGNED),
+      () => (document!.status = DOCUMENT_STATUS_ENUM.COMPLETED),
     ],
     [
       'el firmante ya respondió',

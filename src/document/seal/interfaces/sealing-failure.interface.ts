@@ -35,7 +35,7 @@ export enum SEALING_FAILURE_CODE_ENUM {
   ADVANCED_EVIDENCE_INCOMPLETE = 'ADVANCED_EVIDENCE_INCOMPLETE',
   /** A un firmante simple le falta evidencia (rúbrica, INE…). */
   SIMPLE_EVIDENCE_INCOMPLETE = 'SIMPLE_EVIDENCE_INCOMPLETE',
-  /** El documento dejó de estar en `SIGNED`. */
+  /** El documento dejó de estar en certificación (`CERTIFICATION_PENDING` o `CERTIFICATION_FAILED`). */
   DOCUMENT_NOT_SIGNED = 'DOCUMENT_NOT_SIGNED',
   /** No hay payload congelado o no coincide con su hash. */
   SEALING_REQUEST_UNAVAILABLE = 'SEALING_REQUEST_UNAVAILABLE',

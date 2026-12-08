@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 
-import { DOCUMENT_STATUS_ENUM } from '../enum/document-status.enum';
+import { isFullySignedDocumentStatus } from '../enum/document-status.enum';
 import {
   SEAL_ARTIFACT_DESCRIPTORS,
   SEAL_ARTIFACT_ENUM,
@@ -30,7 +30,7 @@ export class GetPublicSealArtifactUseCase {
   ): Promise<PublicSealArtifact> {
     const document = await this.documentService.findOne(documentId);
 
-    if (document.status !== DOCUMENT_STATUS_ENUM.SIGNED) {
+    if (!isFullySignedDocumentStatus(document.status)) {
       throw new NotFoundException(
         'El documento todavía no se ha completado de firmar',
       );

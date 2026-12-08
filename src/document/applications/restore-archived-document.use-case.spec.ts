@@ -84,7 +84,7 @@ function buildDocument(
 ): DocumentEntity {
   return Object.assign(new DocumentEntity(), {
     id: DOCUMENT_ID,
-    status: DOCUMENT_STATUS_ENUM.SIGNED,
+    status: DOCUMENT_STATUS_ENUM.COMPLETED,
     createdBy: CREATOR_ID,
     organizationId: ORGANIZATION_ID,
     collaborators: [signer(SIGNER_ID)],

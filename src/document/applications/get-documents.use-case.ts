@@ -11,7 +11,10 @@ import { GetDocumentsQueryDto } from '../dto/get-documents-query.dto';
 import { DocumentEntity } from '../entities/document.entity';
 import { DocumentUserPreferenceEntity } from '../preferences/document-user-preference.entity';
 import { COLABORATOR_TYPE_ENUM } from '../enum/colaborator-type.enum';
-import { DOCUMENT_STATUS_ENUM } from '../enum/document-status.enum';
+import {
+  DOCUMENT_STATUS_ENUM,
+  FULLY_SIGNED_DOCUMENT_STATUSES,
+} from '../enum/document-status.enum';
 import { COLLABORATOR_STATUS_ENUM } from '../enum/collaborator-status.enum';
 import {
   DOCUMENT_SORT_FIELD_ENUM,
@@ -481,8 +484,11 @@ export class GetDocumentsUseCase {
         return;
 
       case DOCUMENT_VIEW_ENUM.COMPLETED:
-        qb.andWhere('document.status = :signedStatus', {
-          signedStatus: DOCUMENT_STATUS_ENUM.SIGNED,
+        // Firmados por todos, con la certificación terminada o no: quien mira "Completados"
+        // busca lo que ya no espera ninguna firma. El estado de cada uno dice si falta la
+        // constancia.
+        qb.andWhere('document.status IN (:...fullySignedStatuses)', {
+          fullySignedStatuses: FULLY_SIGNED_DOCUMENT_STATUSES,
         });
         return;
 

@@ -147,7 +147,7 @@ export class DocumentReadService {
    * ```ts
    * const { items, pagination } = await documentReadService.listOrganizationDocuments({
    *   organizationId: 'org-1',
-   *   filters: { page: 1, limit: 25, statuses: [DOCUMENT_STATUS_ENUM.SIGNED] },
+   *   filters: { page: 1, limit: 25, statuses: [DOCUMENT_STATUS_ENUM.COMPLETED] },
    * });
    * ```
    */

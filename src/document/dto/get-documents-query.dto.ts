@@ -14,7 +14,11 @@ import {
   Min,
 } from 'class-validator';
 
-import { DOCUMENT_STATUS_ENUM } from '../enum/document-status.enum';
+import {
+  DOCUMENT_STATUS_ENUM,
+  FULLY_SIGNED_DOCUMENT_STATUSES,
+  LEGACY_SIGNED_DOCUMENT_STATUS,
+} from '../enum/document-status.enum';
 import {
   DOCUMENT_SORT_FIELD_ENUM,
   SORT_DIRECTION_ENUM,
@@ -64,7 +68,7 @@ export class GetDocumentsQueryDto {
     enum: DOCUMENT_STATUS_ENUM,
     isArray: true,
     description:
-      'Uno o varios estatus del documento. Repetible (`?statuses=pending&statuses=signed`) o separado por comas.',
+      'Uno o varios estatus del documento. Repetible (`?statuses=PENDING_SIGNATURE&statuses=COMPLETED`) o separado por comas. `SIGNED` se acepta por compatibilidad y equivale a `CERTIFICATION_PENDING`, `CERTIFICATION_FAILED` y `COMPLETED` (obsoleto).',
   })
   @IsOptional()
   @IsArray()
@@ -74,10 +78,23 @@ export class GetDocumentsQueryDto {
    * que el parámetro era una lista de un elemento. Sin normalizarlo, `@IsArray` lo rechazaría y
    * filtrar por un único estado —el caso más común— respondería 400.
    */
+  /*
+   * `SIGNED` dejó de existir al partirse en los tres estados con todas las firmas; quien todavía
+   * lo manda (una integración, o la app anterior mientras se despliega la nueva) recibe esos tres
+   * en vez de un 400.
+   */
   @Transform(({ value }) => {
     if (value === undefined || value === null) return value;
     const raw = Array.isArray(value) ? value : String(value).split(',');
-    return raw.map((item) => String(item).trim()).filter(Boolean);
+    const statuses = raw
+      .map((item) => String(item).trim())
+      .filter(Boolean)
+      .flatMap((item) =>
+        item === LEGACY_SIGNED_DOCUMENT_STATUS
+          ? [...FULLY_SIGNED_DOCUMENT_STATUSES]
+          : [item],
+      );
+    return [...new Set(statuses)];
   })
   statuses?: DOCUMENT_STATUS_ENUM[];
 

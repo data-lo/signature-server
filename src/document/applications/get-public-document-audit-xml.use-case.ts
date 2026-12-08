@@ -48,7 +48,7 @@ export class GetPublicDocumentAuditXmlUseCase {
    * @param documentId - Documento firmado.
    * @returns El archivo, su tipo MIME y su nombre.
    *
-   * @throws {NotFoundException} Si el documento no existe o todavía no está en `SIGNED`.
+   * @throws {NotFoundException} Si el documento no existe o todavía le falta alguna firma.
    * @throws {IncompleteAuditEvidenceException} Si falta evidencia obligatoria.
    *
    * @example

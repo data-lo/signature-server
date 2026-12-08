@@ -79,6 +79,7 @@ import { EfirmaService } from 'src/efirma/efirma.service';
 import type { SignatureResult } from 'src/efirma/interfaces/signature-result.interface';
 import { SealingRequestSnapshotService } from './seal/services/sealing-request-snapshot.service';
 import { RegisterDocumentSealingJobUseCase } from './seal/use-cases/register-document-sealing-job.use-case';
+import { documentStatusForSealingJob } from './seal/utils/document-status-for-sealing-job.util';
 import { toSealSignature } from './seal/mappers/advanced-signature-seal.mapper';
 import { resolveSealingType } from './seal/utils/resolve-sealing-type.util';
 import { SEALING_TYPE_ENUM } from './seal/enums/sealing-type.enum';
@@ -157,7 +158,13 @@ export class DocumentService {
     // de firmas— y no la copia de `signed_documents`, que existe solo como insumo interno del
     // `signedHash` (ver `attachSignaturesSheet`). CANCELLATION_PENDING es un estado posterior a la
     // firma, así que muestra esa misma versión mientras se resuelve la solicitud de cancelación.
-    [DOCUMENT_STATUS_ENUM.SIGNED]: BUCKET_TYPES_ENUM.FINALIZED_DOCUMENTS,
+    // Los tres estados con todas las firmas sirven el PDF final, termine o no la certificación:
+    // el worker sólo reemplaza esa versión por otra con la constancia impresa.
+    [DOCUMENT_STATUS_ENUM.CERTIFICATION_PENDING]:
+      BUCKET_TYPES_ENUM.FINALIZED_DOCUMENTS,
+    [DOCUMENT_STATUS_ENUM.CERTIFICATION_FAILED]:
+      BUCKET_TYPES_ENUM.FINALIZED_DOCUMENTS,
+    [DOCUMENT_STATUS_ENUM.COMPLETED]: BUCKET_TYPES_ENUM.FINALIZED_DOCUMENTS,
     [DOCUMENT_STATUS_ENUM.CANCELLATION_PENDING]:
       BUCKET_TYPES_ENUM.FINALIZED_DOCUMENTS,
     [DOCUMENT_STATUS_ENUM.PENDING_SIGNATURE]:
@@ -1068,7 +1075,8 @@ export class DocumentService {
    * que guarda juntos:
    * - la evidencia definitiva del último firmante (geolocalización, IP y, en FIEL, su firma
    *   avanzada), para que el worker la encuentre en cuanto el trabajo exista;
-   * - el documento en `SIGNED`, con `signed_hash`, `final_document_digest` (SHA-256 del PDF final
+   * - el documento en `CERTIFICATION_PENDING` (o `CERTIFICATION_FAILED` si el trabajo nació
+   *   bloqueado) si requiere certificación, o en `COMPLETED` si no; con `signed_hash`, `final_document_digest` (SHA-256 del PDF final
    *   publicado), `signed_at` y la marca compatible
    *   `sealing_pending_at` mientras el trabajo esté pendiente;
    * - el consumo de las reservas biométricas;
@@ -1129,7 +1137,7 @@ export class DocumentService {
 
       // Hoja inicial, sin constancia: la imprime el worker cuando la obtiene. Se arma ANTES de la
       // transacción porque sube a MinIO, y si falla el documento no se cierra. Su SHA-256 se guarda
-      // en la misma transacción que pasa el documento a SIGNED: no hay documento cerrado sin la
+      // en la misma transacción que cierra el documento: no hay documento cerrado sin la
       // huella del PDF final que se publicó.
       document.finalDocumentDigest = await this.attachSignaturesSheet(
         document,
@@ -1144,8 +1152,6 @@ export class DocumentService {
         ({ frozenRequest, blocker } =
           await this.freezeSimpleSealingRequest(document));
       }
-
-      document.status = DOCUMENT_STATUS_ENUM.SIGNED;
 
       const job = await this.documentRepository.manager.transaction(
         async (manager) => {
@@ -1162,6 +1168,13 @@ export class DocumentService {
                 manager,
               )
             : null;
+
+          // Con la última firma, el estado depende de la certificación: sin contrato de sellado
+          // (p. ej. biométrico) termina aquí; con él, sigue el trabajo —en proceso o, si nació
+          // bloqueado, requiere atención—.
+          document.status = registered
+            ? documentStatusForSealingJob(registered.job.status)
+            : DOCUMENT_STATUS_ENUM.COMPLETED;
 
           if (
             registered &&

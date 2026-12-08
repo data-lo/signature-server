@@ -1,6 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { And, LessThan, MoreThan, MoreThanOrEqual, Repository } from 'typeorm';
+import {
+  And,
+  In,
+  LessThan,
+  MoreThan,
+  MoreThanOrEqual,
+  Repository,
+} from 'typeorm';
 
 import { OrganizationEntity } from 'src/account/entities/organization.entity';
 import { ApiKeyOrganizationInactiveException } from 'src/api-key/exceptions/api-key.exceptions';
@@ -13,7 +20,7 @@ import { BillingProfileEntity } from 'src/billing/profiles/billing-profile.entit
 import { BaseResponse } from 'src/interfaces/api-response.dto';
 
 import { DocumentEntity } from '../../entities/document.entity';
-import { DOCUMENT_STATUS_ENUM } from '../../enum/document-status.enum';
+import { FULLY_SIGNED_DOCUMENT_STATUSES } from '../../enum/document-status.enum';
 import {
   INTEGRATION_BILLING_CYCLE_ENUM,
   INTEGRATION_PAYMENT_STATUS_ENUM,
@@ -292,7 +299,7 @@ export class GetIntegrationOrganizationContextUseCase {
     return this.documentRepository.count({
       where: {
         organizationId,
-        status: DOCUMENT_STATUS_ENUM.SIGNED,
+        status: In([...FULLY_SIGNED_DOCUMENT_STATUSES]),
         signedAt: And(MoreThanOrEqual(periodStart), LessThan(periodEnd)),
       },
     });

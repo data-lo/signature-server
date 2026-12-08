@@ -35,7 +35,7 @@ function signedDocument(overrides: Record<string, unknown> = {}) {
     objectKey: 'key.pdf',
     fileName: 'contrato.pdf',
     fileType: 'application/pdf',
-    status: DOCUMENT_STATUS_ENUM.SIGNED,
+    status: DOCUMENT_STATUS_ENUM.COMPLETED,
     totalPages: 3,
     originalHash: 'hash-original',
     signedHash: 'hash-firmado',
