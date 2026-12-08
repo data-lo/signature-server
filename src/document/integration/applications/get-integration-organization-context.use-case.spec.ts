@@ -1,3 +1,4 @@
+import { In } from 'typeorm';
 import { countAvailableCredits } from 'src/billing/credits/count-available-credits.util';
 import { BILLING_PROFILE_STATUS_ENUM as STATUS } from 'src/billing/enums/billing-profile-status.enum';
 
@@ -119,7 +120,14 @@ describe('GetIntegrationOrganizationContextUseCase', () => {
     await execute();
 
     const [{ where }] = documentCount.mock.calls[0];
-    expect(where).toMatchObject({ organizationId: 'org-1', status: 'SIGNED' });
+    expect(where).toMatchObject({
+      organizationId: 'org-1',
+      status: In([
+        'CERTIFICATION_PENDING',
+        'CERTIFICATION_FAILED',
+        'COMPLETED',
+      ]),
+    });
     expect(where.signedAt.type).toBe('and');
   });
 

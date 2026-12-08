@@ -344,7 +344,7 @@ async function main() {
     },
     {
       fileName: `${QA_PREFIX} Firmado - Factura de Servicios Enero.pdf`,
-      status: DOCUMENT_STATUS_ENUM.SIGNED,
+      status: DOCUMENT_STATUS_ENUM.COMPLETED,
       createdBy: primaryUser,
       createdAt: daysAgo(40),
       signedAt: daysAgo(35),
@@ -368,7 +368,7 @@ async function main() {
     },
     {
       fileName: `${QA_PREFIX} Firmado - Acuerdo de Colaboración.pdf`,
-      status: DOCUMENT_STATUS_ENUM.SIGNED,
+      status: DOCUMENT_STATUS_ENUM.COMPLETED,
       createdBy: primaryUser,
       createdAt: daysAgo(10),
       signedAt: daysAgo(8),

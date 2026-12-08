@@ -17,7 +17,7 @@ import type { SealEntity } from '../entities/seal.entity';
  */
 export interface SealedDocumentEvidenceRefresher {
   /**
-   * @param documentId - Documento en `SIGNED`.
+   * @param documentId - Documento firmado por todos, en certificación.
    * @param seal - Constancia persistida que la hoja debe mostrar.
    * @returns Nada, cuando el PDF final ya está publicado y su digest guardado.
    *

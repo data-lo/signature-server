@@ -30,12 +30,12 @@ export class RecordVerificationRecordDigestUseCase {
   /**
    * Arma el registro de verificación, calcula su SHA-256 y lo guarda en la constancia.
    *
-   * @param documentId - Documento en `SIGNED` con el PDF final ya publicado.
+   * @param documentId - Documento firmado por todos, con el PDF final ya publicado.
    * @param seal - Constancia persistida del documento.
    * @returns El digest guardado (64 caracteres hexadecimales).
    *
    * @throws {VerificationRecordDigestException} Si el XML no se pudo armar (evidencia ilegible en
-   *   MinIO, documento fuera de `SIGNED`…) o el digest no se pudo guardar. Reintentable.
+   *   MinIO, documento al que le falta alguna firma…) o el digest no se pudo guardar. Reintentable.
    *
    * @example
    * ```ts

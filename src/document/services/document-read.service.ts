@@ -9,7 +9,10 @@ import { CollaboratorEntity } from '../entities/collaborator.entity';
 import { DocumentEntity } from '../entities/document.entity';
 import { COLABORATOR_TYPE_ENUM } from '../enum/colaborator-type.enum';
 import { COLLABORATOR_STATUS_ENUM } from '../enum/collaborator-status.enum';
-import { DOCUMENT_STATUS_ENUM } from '../enum/document-status.enum';
+import {
+  DOCUMENT_STATUS_ENUM,
+  isFullySignedDocumentStatus,
+} from '../enum/document-status.enum';
 import {
   DOCUMENT_SORT_FIELD_ENUM,
   SORT_DIRECTION_ENUM,
@@ -29,6 +32,12 @@ export interface DocumentSummary {
   id: string;
   fileName: string;
   status: DOCUMENT_STATUS_ENUM;
+  /**
+   * Si ya firmaron todos (`CERTIFICATION_PENDING`, `CERTIFICATION_FAILED` o `COMPLETED`). Es lo
+   * que antes decía `status === 'SIGNED'`, en un campo que no cambia cuando cambia la
+   * certificación.
+   */
+  allSigned: boolean;
   signatureType: SIGNATURE_TYPE_ENUM | null;
   createdAt: Date;
   signedAt: Date | null;
@@ -147,7 +156,7 @@ export class DocumentReadService {
    * ```ts
    * const { items, pagination } = await documentReadService.listOrganizationDocuments({
    *   organizationId: 'org-1',
-   *   filters: { page: 1, limit: 25, statuses: [DOCUMENT_STATUS_ENUM.SIGNED] },
+   *   filters: { page: 1, limit: 25, statuses: [DOCUMENT_STATUS_ENUM.COMPLETED] },
    * });
    * ```
    */
@@ -311,6 +320,7 @@ export class DocumentReadService {
       id: document.id,
       fileName: document.fileName,
       status: document.status,
+      allSigned: isFullySignedDocumentStatus(document.status),
       signatureType:
         document.signatureType ??
         this.documentService.resolveDocumentSignatureType(

@@ -12,7 +12,10 @@ import { OUTBOUND_WEBHOOK_EVENT_TYPE_ENUM } from '../enums/outbound-webhook-even
 /** Documento al que se refiere el evento. */
 export interface WebhookPayloadV1Document {
   id: string;
-  /** Valor de `DOCUMENT_STATUS_ENUM` justo después del hecho. */
+  /**
+   * Valor de `DOCUMENT_STATUS_ENUM` justo después del hecho. Con la última firma,
+   * `CERTIFICATION_PENDING` o `COMPLETED`; nunca `SIGNED`, que dejó de existir.
+   */
   status: string;
 }
 

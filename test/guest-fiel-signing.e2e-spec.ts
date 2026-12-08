@@ -189,7 +189,7 @@ describe('Firma electrónica sin cuenta: Firma Avanzada de invitado (e2e)', () =
       finalizeSignedDocument: jest.fn(
         async (_document: unknown, _signers: unknown, lastSigner: object) => {
           await (collaboratorRepository.save as jest.Mock)(lastSigner);
-          document.status = DOCUMENT_STATUS_ENUM.SIGNED;
+          document.status = DOCUMENT_STATUS_ENUM.CERTIFICATION_PENDING;
         },
       ),
       refreshPartiallySignedPreview: jest.fn(),
@@ -401,7 +401,7 @@ describe('Firma electrónica sin cuenta: Firma Avanzada de invitado (e2e)', () =
         data: { id: DOCUMENT_ID, documentCompleted: true },
       }),
     );
-    expect(document.status).toBe(DOCUMENT_STATUS_ENUM.SIGNED);
+    expect(document.status).toBe(DOCUMENT_STATUS_ENUM.CERTIFICATION_PENDING);
   });
 
   it('deja evidencia y trazabilidad: firmante, documento, fecha, IP, ubicación y método de validación', async () => {

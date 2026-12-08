@@ -7,7 +7,10 @@ import { CollaboratorEntity } from 'src/document/entities/collaborator.entity';
 import { DocumentEntity } from 'src/document/entities/document.entity';
 import { COLABORATOR_TYPE_ENUM } from 'src/document/enum/colaborator-type.enum';
 import { COLLABORATOR_STATUS_ENUM } from 'src/document/enum/collaborator-status.enum';
-import { DOCUMENT_STATUS_ENUM } from 'src/document/enum/document-status.enum';
+import {
+  DOCUMENT_STATUS_ENUM,
+  isFullySignedDocumentStatus,
+} from 'src/document/enum/document-status.enum';
 import { isSignerTurn } from 'src/document/utils/next-signer.util';
 import { SigningInvitationEntity } from 'src/signing-invitation/entities/signing-invitation.entity';
 import { isPublicSigningAllowed } from 'src/signing-invitation/public-signing-eligibility';
@@ -64,7 +67,7 @@ export function resolveSigningInvitationStatus(
   }
   if (
     collaborator.status === COLLABORATOR_STATUS_ENUM.SIGNED ||
-    document.status === DOCUMENT_STATUS_ENUM.SIGNED
+    isFullySignedDocumentStatus(document.status)
   ) {
     return SIGNING_INVITATION_STATUS_ENUM.ALREADY_SIGNED;
   }

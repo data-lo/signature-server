@@ -73,7 +73,9 @@ describe('backfillVerificationDigests', () => {
     );
 
     const [pdfSql, pdfParams] = query.mock.calls[0];
-    expect(pdfSql).toContain("d.status IN ('SIGNED', 'CANCELLATION_PENDING')");
+    expect(pdfSql).toContain(
+      "d.status IN ('CERTIFICATION_PENDING', 'CERTIFICATION_FAILED', 'COMPLETED', 'CANCELLATION_PENDING')",
+    );
     expect(pdfSql).toContain('d.final_document_digest IS NULL');
     expect(pdfParams).toEqual([50]);
     const [xmlSql] = query.mock.calls[1];

@@ -8,7 +8,7 @@ import { UserService } from 'src/user/user.service';
 
 import { CollaboratorEntity } from '../entities/collaborator.entity';
 import { COLABORATOR_TYPE_ENUM } from '../enum/colaborator-type.enum';
-import { DOCUMENT_STATUS_ENUM } from '../enum/document-status.enum';
+import { isFullySignedDocumentStatus } from '../enum/document-status.enum';
 import {
   DocumentPublicViewResponse,
   PUBLIC_SEALING_STATUS_ENUM,
@@ -47,7 +47,7 @@ export class GetPublicDocumentUseCase {
    * `findDetailForUser` (que resuelven una URL de Minio para CUALQUIER estatus vía
    * STATUS_BUCKET_MAP, apoyados en que ya hubo un chequeo de acceso previo), esta ruta no tiene
    * ningún control de acceso — cualquiera con el UUID puede llamarla — así que el gate por
-   * `status === SIGNED` ocurre ANTES de siquiera considerar Minio: si el documento no está
+   * "firmado por todos" (`isFullySignedDocumentStatus`) ocurre ANTES de siquiera considerar Minio: si el documento no está
    * firmado, ni se resuelve el bucket ni se llama a `minioService.getFile` (que es lo único que
    * genera la URL prefirmada), evitando exponer el archivo de un documento pendiente, rechazado,
    * cancelado o expirado.
@@ -85,7 +85,7 @@ export class GetPublicDocumentUseCase {
     // firma"). No es solo diseño: mientras la firma no se completa no hay evidencia que constatar,
     // y publicar el estatus individual convertiría esta URL —que no pide sesión— en un tablero de
     // quién ya firmó y quién no para cualquiera que tenga el id.
-    if (document.status !== DOCUMENT_STATUS_ENUM.SIGNED) {
+    if (!isFullySignedDocumentStatus(document.status)) {
       return {
         success: true,
         message: 'Documento obtenido correctamente',

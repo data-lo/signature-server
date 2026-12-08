@@ -15,7 +15,11 @@ import { EmailService } from 'src/common/email/email.service';
 
 import { CollaboratorEntity } from '../entities/collaborator.entity';
 import { DocumentEntity } from '../entities/document.entity';
-import { DOCUMENT_STATUS_ENUM } from '../enum/document-status.enum';
+import {
+  DOCUMENT_STATUS_ENUM,
+  FULLY_SIGNED_DOCUMENT_STATUSES,
+  isFullySignedDocumentStatus,
+} from '../enum/document-status.enum';
 import { COLABORATOR_TYPE_ENUM } from '../enum/colaborator-type.enum';
 import {
   collaboratorDisplayName,
@@ -59,9 +63,9 @@ export class SubmitDocumentForCancellationUseCase {
       );
     }
 
-    if (document.status !== DOCUMENT_STATUS_ENUM.SIGNED) {
+    if (!isFullySignedDocumentStatus(document.status)) {
       throw new BadRequestException(
-        `El documento no puede enviarse a cancelación. Solo se permiten documentos con estatus '${DOCUMENT_STATUS_ENUM.SIGNED}', el estatus actual es '${document.status}'`,
+        `El documento no puede enviarse a cancelación. Solo se permiten documentos firmados por todos (${FULLY_SIGNED_DOCUMENT_STATUSES.join(', ')}), el estatus actual es '${document.status}'`,
       );
     }
 

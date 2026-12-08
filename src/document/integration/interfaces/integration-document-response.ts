@@ -22,8 +22,17 @@ export class IntegrationDocumentData {
   @ApiProperty({
     enum: DOCUMENT_STATUS_ENUM,
     example: DOCUMENT_STATUS_ENUM.PENDING_SIGNATURE,
+    description:
+      'Estado general del documento. `CREATED`: creado. `PENDING_APPROVAL`: espera al aprobador. `PENDING_SIGNATURE`: falta al menos una firma. `CERTIFICATION_PENDING`: firmaron todos y la certificación NOM-151 está en proceso o espera un reintento automático. `CERTIFICATION_FAILED`: firmaron todos, pero la certificación se detuvo y requiere atención. `COMPLETED`: firmaron todos y la certificación terminó, o el documento no la requiere (estado final exitoso). `REJECTED`, `EXPIRED`, `CANCELLATION_PENDING`, `CANCELLED`. `SIGNED` ya no se devuelve: usa `allSigned` o los tres estados con todas las firmas.',
   })
   status: DOCUMENT_STATUS_ENUM;
+
+  @ApiProperty({
+    example: false,
+    description:
+      '`true` cuando ya firmaron todos: `CERTIFICATION_PENDING`, `CERTIFICATION_FAILED` o `COMPLETED`. Reemplaza a la comprobación `status === "SIGNED"` y no cambia cuando avanza la certificación.',
+  })
+  allSigned: boolean;
 
   @ApiProperty({
     enum: SIGNATURE_TYPE_ENUM,
@@ -133,8 +142,17 @@ export class IntegrationCreatedDocumentData {
   @ApiProperty({
     enum: DOCUMENT_STATUS_ENUM,
     example: DOCUMENT_STATUS_ENUM.PENDING_SIGNATURE,
+    description:
+      'Estado general del documento. `CREATED`: creado. `PENDING_APPROVAL`: espera al aprobador. `PENDING_SIGNATURE`: falta al menos una firma. `CERTIFICATION_PENDING`: firmaron todos y la certificación NOM-151 está en proceso o espera un reintento automático. `CERTIFICATION_FAILED`: firmaron todos, pero la certificación se detuvo y requiere atención. `COMPLETED`: firmaron todos y la certificación terminó, o el documento no la requiere (estado final exitoso). `REJECTED`, `EXPIRED`, `CANCELLATION_PENDING`, `CANCELLED`. `SIGNED` ya no se devuelve: usa `allSigned` o los tres estados con todas las firmas.',
   })
   status: DOCUMENT_STATUS_ENUM;
+
+  @ApiProperty({
+    example: false,
+    description:
+      '`true` cuando ya firmaron todos: `CERTIFICATION_PENDING`, `CERTIFICATION_FAILED` o `COMPLETED`. Reemplaza a la comprobación `status === "SIGNED"` y no cambia cuando avanza la certificación.',
+  })
+  allSigned: boolean;
 
   @ApiProperty({
     enum: SIGNATURE_TYPE_ENUM,

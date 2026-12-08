@@ -7,6 +7,7 @@ import { DocumentSealingJobEntity } from '../entities/document-sealing-job.entit
 import { SEALING_JOB_STATUS_ENUM } from '../enums/sealing-job-status.enum';
 import { SealingFailure } from '../interfaces/sealing-failure.interface';
 import { SealingRetryDecision } from '../policies/sealing-retry.policy';
+import { syncDocumentStatusWithSealingJob } from '../utils/document-status-for-sealing-job.util';
 
 /** Heartbeat de un trabajo en curso. */
 export interface SealingJobHeartbeat {
@@ -129,7 +130,8 @@ export class SealingJobLeaseService {
    * Registra un intento fallido y libera el reclamo, si el trabajo sigue siendo de este worker.
    *
    * Conserva la fase, el payload y la evidencia ya obtenida; sólo cambian el estado, cuándo vuelve a
-   * ser elegible y el último error.
+   * ser elegible y el último error. En la misma transacción alinea el estado del documento (ver
+   * `syncDocumentStatusWithSealingJob`).
    *
    * @param jobId - Trabajo.
    * @param leaseToken - Token del reclamo.
@@ -148,29 +150,44 @@ export class SealingJobLeaseService {
     decision: SealingRetryDecision,
     failure: SealingFailure,
   ): Promise<boolean> {
-    const result = await this.jobRepository
-      .createQueryBuilder()
-      .update(DocumentSealingJobEntity)
-      .set({
-        status: decision.status,
-        ...(decision.nextAttemptAt && {
-          nextAttemptAt: decision.nextAttemptAt,
-        }),
-        leaseToken: null,
-        leaseExpiresAt: null,
-        lastErrorCode: failure.code,
-        lastErrorMessage: decision.exhausted
-          ? `${failure.message} Se agotaron las ejecuciones permitidas.`
-          : failure.message,
-        lastUpstreamStatus: failure.upstreamStatus,
-      })
-      .where('id = :jobId', { jobId })
-      .andWhere('status = :status', {
-        status: SEALING_JOB_STATUS_ENUM.PROCESSING,
-      })
-      .andWhere('lease_token = :leaseToken', { leaseToken })
-      .execute();
+    return this.jobRepository.manager.transaction(async (manager) => {
+      const result = await manager
+        .createQueryBuilder()
+        .update(DocumentSealingJobEntity)
+        .set({
+          status: decision.status,
+          ...(decision.nextAttemptAt && {
+            nextAttemptAt: decision.nextAttemptAt,
+          }),
+          leaseToken: null,
+          leaseExpiresAt: null,
+          lastErrorCode: failure.code,
+          lastErrorMessage: decision.exhausted
+            ? `${failure.message} Se agotaron las ejecuciones permitidas.`
+            : failure.message,
+          lastUpstreamStatus: failure.upstreamStatus,
+        })
+        .where('id = :jobId', { jobId })
+        .andWhere('status = :status', {
+          status: SEALING_JOB_STATUS_ENUM.PROCESSING,
+        })
+        .andWhere('lease_token = :leaseToken', { leaseToken })
+        .returning('document_id')
+        .execute();
 
-    return Boolean(result.affected);
+      if (!result.affected) {
+        return false;
+      }
+
+      // Un reintento automático deja el documento en `CERTIFICATION_PENDING`; un trabajo detenido
+      // (`DEAD`, `RECONCILIATION_REQUIRED`), en `CERTIFICATION_FAILED`.
+      const rows = (result.raw ?? []) as { document_id: string }[];
+      await syncDocumentStatusWithSealingJob(
+        manager,
+        rows.map((row) => row.document_id),
+        decision.status,
+      );
+      return true;
+    });
   }
 }

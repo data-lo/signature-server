@@ -1,3 +1,4 @@
+import { In } from 'typeorm';
 import {
   CertificadoRevocadoException,
   OCSPNotAvailableException,
@@ -181,7 +182,7 @@ describe('ProcessDocumentSealingJobUseCase', () => {
     documentRepository = {
       findOne: jest.fn().mockResolvedValue({
         id: 'doc-1',
-        status: DOCUMENT_STATUS_ENUM.SIGNED,
+        status: DOCUMENT_STATUS_ENUM.CERTIFICATION_PENDING,
         signedHash: 'hash-firmado',
       }),
     };
@@ -255,7 +256,52 @@ describe('ProcessDocumentSealingJobUseCase', () => {
       );
       expect(documentUpdates).toEqual([
         { where: { id: 'doc-1' }, set: { sealingPendingAt: null } },
+        // Certificación terminada: el documento pasa a COMPLETED en la misma transacción, y
+        // sólo si seguía en certificación.
+        {
+          where: {
+            id: In(['doc-1']),
+            status: In([
+              DOCUMENT_STATUS_ENUM.CERTIFICATION_PENDING,
+              DOCUMENT_STATUS_ENUM.CERTIFICATION_FAILED,
+            ]),
+          },
+          set: { status: DOCUMENT_STATUS_ENUM.COMPLETED },
+        },
       ]);
+    });
+  });
+
+  describe('estado del documento', () => {
+    it.each([
+      DOCUMENT_STATUS_ENUM.CANCELLATION_PENDING,
+      DOCUMENT_STATUS_ENUM.CANCELLED,
+      DOCUMENT_STATUS_ENUM.COMPLETED,
+    ])('un documento en %s no se sella: va a conciliación', async (status) => {
+      documentRepository.findOne.mockResolvedValue({
+        id: 'doc-1',
+        status,
+        signedHash: 'hash-firmado',
+      });
+      build(claimedJob());
+
+      const failure = await failureOf(processor.execute('job-1', LEASE));
+
+      expect(failure.code).toBe(SEALING_FAILURE_CODE_ENUM.DOCUMENT_NOT_SIGNED);
+      expect(sealDocument.create).not.toHaveBeenCalled();
+    });
+
+    it('un documento con la certificación detenida que se reanuda sí se sella', async () => {
+      documentRepository.findOne.mockResolvedValue({
+        id: 'doc-1',
+        status: DOCUMENT_STATUS_ENUM.CERTIFICATION_FAILED,
+        signedHash: 'hash-firmado',
+      });
+      build(claimedJob());
+
+      await processor.execute('job-1', LEASE);
+
+      expect(table.row.status).toBe(SEALING_JOB_STATUS_ENUM.COMPLETED);
     });
   });
 

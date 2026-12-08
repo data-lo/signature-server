@@ -10,7 +10,10 @@ import { AuthorizationContext } from 'src/authorization/interfaces/authorization
 import { BaseResponse } from 'src/interfaces/api-response.dto';
 
 import { DocumentEntity } from '../entities/document.entity';
-import { DOCUMENT_STATUS_ENUM } from '../enum/document-status.enum';
+import {
+  FULLY_SIGNED_DOCUMENT_STATUSES,
+  isFullySignedDocumentStatus,
+} from '../enum/document-status.enum';
 import { DocumentUserPreferenceEntity } from '../preferences/document-user-preference.entity';
 import { DocumentService } from '../document.service';
 import { DocumentReadAccessService } from '../services/document-read-access.service';
@@ -45,8 +48,9 @@ export interface ArchivedDocumentData {
  * ofrecían "Archivar" y recibía 403. Como archivar sólo esconde el documento de la bandeja de
  * quien lo pide, no hace falta un permiso más fuerte que el que ya le deja verlo ahí.
  *
- * **Sólo se archiva lo que ya terminó.** El estado final del dominio es `SIGNED` —firmado por
- * todos— y es el único desde el que tiene sentido: esconder un documento que todavía espera una
+ * **Sólo se archiva lo que ya firmaron todos** (`CERTIFICATION_PENDING`, `CERTIFICATION_FAILED`
+ * o `COMPLETED`). La certificación corre en segundo plano y no le pide nada a nadie, así que no
+ * hace falta esperarla para archivar: esconder un documento que todavía espera una
  * firma dejaría a su firmante sin la lista donde iba a encontrarlo, y el flujo no tiene otra
  * manera de recordárselo. Los estados terminales por la vía negativa (rechazado, cancelado,
  * expirado) quedan fuera de esta historia a propósito.
@@ -82,7 +86,8 @@ export class ArchiveCompletedDocumentUseCase {
    * @throws {NotFoundException} (404) Si el documento no existe.
    * @throws {ForbiddenException} (403) Si ningún alcance de lectura concedido cubre a este
    *   documento — ni en la organización activa ni en la del documento.
-   * @throws {BadRequestException} (400) Si el documento no está en estatus `SIGNED`.
+   * @throws {BadRequestException} (400) Si al documento le falta alguna firma (no está en
+   *   `FULLY_SIGNED_DOCUMENT_STATUSES`).
    *
    * @example
    * ```ts
@@ -122,9 +127,9 @@ export class ArchiveCompletedDocumentUseCase {
       participant: participant ?? null,
     });
 
-    if (document.status !== DOCUMENT_STATUS_ENUM.SIGNED) {
+    if (!isFullySignedDocumentStatus(document.status)) {
       throw new BadRequestException(
-        `El documento no puede archivarse. Solo se permiten documentos con estatus '${DOCUMENT_STATUS_ENUM.SIGNED}', el estatus actual es '${document.status}'`,
+        `El documento no puede archivarse. Solo se permiten documentos firmados por todos (${FULLY_SIGNED_DOCUMENT_STATUSES.join(', ')}), el estatus actual es '${document.status}'`,
       );
     }
 
