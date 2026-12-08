@@ -111,7 +111,7 @@ export function assertValidDocumentDateRanges(
  *
  * @example
  * ```ts
- * applyDocumentStatusAndDateFilters(qb, { statuses: [DOCUMENT_STATUS_ENUM.SIGNED] });
+ * applyDocumentStatusAndDateFilters(qb, { statuses: [DOCUMENT_STATUS_ENUM.COMPLETED] });
  * ```
  */
 export function applyDocumentStatusAndDateFilters(

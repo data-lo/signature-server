@@ -196,7 +196,7 @@ describe('GetDocumentsUseCase — filtro "Archivados"', () => {
     const { qb, response } = list({
       archived: true,
       view: DOCUMENT_VIEW_ENUM.CREATED_BY_ME,
-      statuses: [DOCUMENT_STATUS_ENUM.SIGNED],
+      statuses: [DOCUMENT_STATUS_ENUM.COMPLETED],
       page: 3,
       limit: 10,
     });

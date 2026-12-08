@@ -38,7 +38,7 @@ export interface RegisterDocumentSealingJobResult {
 /**
  * Registra el trabajo de sellado de un documento DENTRO de la transacción que lo cierra.
  *
- * Recibe el `EntityManager` de esa transacción a propósito: el trabajo, el documento en `SIGNED`,
+ * Recibe el `EntityManager` de esa transacción a propósito: el trabajo, el documento en certificación,
  * la evidencia del último firmante y el consumo de reservas se confirman o se revierten juntos. Un
  * rollback no deja un trabajo ejecutable de un cierre que no ocurrió, y un cierre confirmado
  * siempre tiene su trabajo.

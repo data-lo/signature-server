@@ -76,7 +76,7 @@ function buildDocument(
 ): DocumentEntity {
   return Object.assign(new DocumentEntity(), {
     id: DOCUMENT_ID,
-    status: DOCUMENT_STATUS_ENUM.SIGNED,
+    status: DOCUMENT_STATUS_ENUM.COMPLETED,
     createdBy: CREATOR_ID,
     organizationId: ORGANIZATION_ID,
     collaborators: [signer(SIGNER_ID)],
@@ -213,9 +213,9 @@ describe('ArchiveCompletedDocumentUseCase', () => {
         authorization: authorizationFor(SIGNER_ID, OWN_ONLY),
       });
 
-      expect(preferenceRepository.rows.has(`${DOCUMENT_ID}:account-${SIGNER_ID}`)).toBe(
-        true,
-      );
+      expect(
+        preferenceRepository.rows.has(`${DOCUMENT_ID}:account-${SIGNER_ID}`),
+      ).toBe(true);
     });
 
     /**
@@ -238,9 +238,9 @@ describe('ArchiveCompletedDocumentUseCase', () => {
         authorization: authorizationFor(MEMBER_ID, OWN_ONLY),
       });
 
-      expect(preferenceRepository.rows.has(`${DOCUMENT_ID}:account-${MEMBER_ID}`)).toBe(
-        true,
-      );
+      expect(
+        preferenceRepository.rows.has(`${DOCUMENT_ID}:account-${MEMBER_ID}`),
+      ).toBe(true);
     });
 
     /**

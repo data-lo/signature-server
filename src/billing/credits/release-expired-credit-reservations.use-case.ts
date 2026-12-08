@@ -38,7 +38,7 @@ const CLOSURE_REASON_BY_STATUS: Record<string, DOCUMENT_CLOSURE_REASON_ENUM> = {
  *    no las toca aunque tengan un `expires_at` de antes.
  * 2. **Documentales de documentos cerrados** (`REJECTED`, `CANCELLED` o `EXPIRED`): se liberan y
  *    quedan en `RELEASED`.
- * 3. **Biométricas de documentos cerrados** (los mismos más `SIGNED`): se CONSUMEN con el motivo
+ * 3. **Biométricas de documentos cerrados** (los mismos más los firmados por todos: `CERTIFICATION_PENDING`, `CERTIFICATION_FAILED` y `COMPLETED`): se CONSUMEN con el motivo
  *    del estado del documento. Cubre un cierre que no alcanzó a resolverlas, p. ej. un documento
  *    que se marcó vencido fuera de la aplicación.
  *
@@ -125,7 +125,7 @@ export class ReleaseExpiredCreditReservationsUseCase {
          JOIN "documents" d ON d."id" = r."document_id"
         WHERE r."status" = 'ACTIVE'
           AND r."credit_type" = 'BIOMETRIC'
-          AND d."status" IN ('SIGNED', 'REJECTED', 'CANCELLED', 'EXPIRED')
+          AND d."status" IN ('CERTIFICATION_PENDING', 'CERTIFICATION_FAILED', 'COMPLETED', 'REJECTED', 'CANCELLED', 'EXPIRED')
         LIMIT $1`,
       [batchSize],
     );

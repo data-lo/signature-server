@@ -28,7 +28,7 @@ export interface RestoredDocumentData {
  * - **Se autoriza igual que el detalle y que archivar:** `DOCUMENT + READ` confrontado con ESTE
  *   documento por `DocumentReadAccessService`. Quien ya no puede ver el documento tampoco lo ve
  *   entre sus archivados (el listado aplica la misma Policy), así que no tiene nada que recuperar.
- * - **No mira el estatus.** Archivar exige `SIGNED` para no esconder algo pendiente; recuperar no
+ * - **No mira el estatus.** Archivar exige todas las firmas para no esconder algo pendiente; recuperar no
  *   esconde nada, así que no hay estatus desde el que no tenga sentido.
  *
  * **Idempotente.** Recuperar un documento que no estaba archivado —o que nunca tuvo preferencia—

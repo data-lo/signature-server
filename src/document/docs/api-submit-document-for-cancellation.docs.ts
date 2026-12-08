@@ -17,7 +17,8 @@ export function ApiSubmitDocumentForCancellation() {
     }),
     ApiResponse({
       status: 400,
-      description: 'El documento no se encuentra en estatus SIGNED',
+      description:
+        'Al documento le falta alguna firma (no está en CERTIFICATION_PENDING, CERTIFICATION_FAILED ni COMPLETED)',
       type: BadRequestResponse,
     }),
     ApiResponse({

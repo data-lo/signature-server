@@ -131,7 +131,7 @@ describe('Trabajos de sellado de documentos (e2e)', () => {
       advancedSignature: ADVANCED_SIGNATURE as never,
     });
     await manager.query(
-      `UPDATE documents SET status = 'SIGNED', sealing_pending_at = now() WHERE id = $1`,
+      `UPDATE documents SET status = 'CERTIFICATION_PENDING', sealing_pending_at = now() WHERE id = $1`,
       [documentId],
     );
     return registerSealingJob.execute(
@@ -1076,7 +1076,7 @@ describe('Trabajos de sellado de documentos (e2e)', () => {
     }): Promise<string> {
       const documentId = await insertReturningId(
         `INSERT INTO documents (object_key, file_name, file_type, total_pages, ip_address, original_hash, signed_hash, created_by, account_id, total_signers, status, sealing_pending_at)
-         VALUES ($1, 'historico.pdf', 'application/pdf', 1, '127.0.0.1', 'hash', 'hash-firmado', $2, $3, 1, 'SIGNED', $4)`,
+         VALUES ($1, 'historico.pdf', 'application/pdf', 1, '127.0.0.1', 'hash', 'hash-firmado', $2, $3, 1, 'CERTIFICATION_PENDING', $4)`,
         [
           `${randomUUID()}.pdf`,
           ids.user,

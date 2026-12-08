@@ -492,7 +492,7 @@ describe('Integración: cierre y sellado de la firma avanzada (FIEL)', () => {
       );
       expect(mockedAxios.post).not.toHaveBeenCalled();
       expect(sealRepository.save).not.toHaveBeenCalled();
-      expect(document.status).toBe(DOCUMENT_STATUS_ENUM.SIGNED);
+      expect(document.status).toBe(DOCUMENT_STATUS_ENUM.CERTIFICATION_PENDING);
       expect(document.sealingPendingAt).toEqual(expect.any(Date));
     });
 
@@ -619,7 +619,7 @@ describe('Integración: cierre y sellado de la firma avanzada (FIEL)', () => {
       );
 
       expect(result.success).toBe(true);
-      expect(document.status).toBe(DOCUMENT_STATUS_ENUM.SIGNED);
+      expect(document.status).toBe(DOCUMENT_STATUS_ENUM.CERTIFICATION_PENDING);
       expect(registerSealingJob.execute).toHaveBeenCalled();
     });
   });

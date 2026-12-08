@@ -78,7 +78,7 @@ export class RefreshSealedDocumentEvidenceService
    * Si cualquiera falla, lanza y el trabajo no se completa: el documento sigue con
    * `sealing_pending_at` y nunca queda como sellado con evidencia incompleta.
    *
-   * @param documentId - Documento en `SIGNED`.
+   * @param documentId - Documento firmado por todos, en certificación.
    * @param seal - Constancia persistida.
    * @returns Nada, cuando el PDF final está publicado y sus dos huellas guardadas.
    *

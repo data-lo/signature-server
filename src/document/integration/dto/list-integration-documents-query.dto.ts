@@ -38,7 +38,7 @@ const INTEGRATION_QUERY_DESCRIPTIONS: Partial<
   Record<keyof ListIntegrationDocumentsQueryDto, string>
 > = {
   statuses:
-    'Sólo documentos en estos estados. Repite el parámetro (`?statuses=PENDING_SIGNATURE&statuses=SIGNED`) o sepáralos con comas.',
+    'Sólo documentos en estos estados. Repite el parámetro (`?statuses=PENDING_SIGNATURE&statuses=COMPLETED`) o sepáralos con comas. `SIGNED` (obsoleto) equivale a `CERTIFICATION_PENDING`, `CERTIFICATION_FAILED` y `COMPLETED`.',
   createdFrom:
     'Creados a partir de esta fecha (ISO 8601, por ejemplo `2026-01-01`).',
   createdTo: 'Creados hasta esta fecha (ISO 8601).',

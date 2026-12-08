@@ -158,7 +158,7 @@ describe('GetSigningInvitationUseCase', () => {
     ],
     [
       SIGNING_INVITATION_STATUS_ENUM.ALREADY_SIGNED,
-      () => (invitation!.document.status = DOCUMENT_STATUS_ENUM.SIGNED),
+      () => (invitation!.document.status = DOCUMENT_STATUS_ENUM.COMPLETED),
     ],
     [
       SIGNING_INVITATION_STATUS_ENUM.DOCUMENT_CANCELLED,

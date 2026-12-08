@@ -374,7 +374,7 @@ describe('DocumentService', () => {
     it.each([
       // Firmado y con cancelación en curso sirven la versión definitiva (documento + hoja de
       // firmas) desde `finalized_documents` — ver historia "Anexar hoja existente...".
-      [DOCUMENT_STATUS_ENUM.SIGNED, BUCKET_TYPES_ENUM.FINALIZED_DOCUMENTS],
+      [DOCUMENT_STATUS_ENUM.COMPLETED, BUCKET_TYPES_ENUM.FINALIZED_DOCUMENTS],
       [
         DOCUMENT_STATUS_ENUM.CANCELLATION_PENDING,
         BUCKET_TYPES_ENUM.FINALIZED_DOCUMENTS,
@@ -407,7 +407,7 @@ describe('DocumentService', () => {
       documentRepository.findOne.mockResolvedValue({
         id: 'doc-1',
         fileName: 'contrato.pdf',
-        status: DOCUMENT_STATUS_ENUM.SIGNED,
+        status: DOCUMENT_STATUS_ENUM.COMPLETED,
         objectKey: 'object-key-1',
       });
 
@@ -461,7 +461,7 @@ describe('DocumentService', () => {
         documentRepository.findOne.mockResolvedValue({
           id: 'doc-1',
           fileName: 'Contrato de servicios.pdf',
-          status: DOCUMENT_STATUS_ENUM.SIGNED,
+          status: DOCUMENT_STATUS_ENUM.COMPLETED,
           objectKey: 'object-key-1',
         });
       });
@@ -503,7 +503,7 @@ describe('DocumentService', () => {
     // La vista previa solo aplica mientras se está firmando: un documento ya firmado, rechazado o
     // cancelado tiene su propia versión definitiva y no debe caer nunca en el bucket de avance.
     it.each([
-      DOCUMENT_STATUS_ENUM.SIGNED,
+      DOCUMENT_STATUS_ENUM.COMPLETED,
       DOCUMENT_STATUS_ENUM.REJECTED,
       DOCUMENT_STATUS_ENUM.CANCELLED,
     ])('status=%s nunca sirve la vista previa del avance', async (status) => {
@@ -646,7 +646,7 @@ describe('DocumentService', () => {
       ['firma avanzada', SIGNATURE_TYPE_ENUM.FIEL],
       ['firma simple', SIGNATURE_TYPE_ENUM.SIMPLE],
     ])(
-      '%s: el cierre guarda el digest del PDF final junto con SIGNED, en la misma transacción',
+      '%s: el cierre guarda el digest del PDF final junto con CERTIFICATION_PENDING, en la misma transacción',
       async (_, signatureType) => {
         const saved = mockCloseTransaction();
         const document = signedDocumentEntity();
@@ -659,7 +659,7 @@ describe('DocumentService', () => {
         )?.value;
         expect(savedDocument).toEqual(
           expect.objectContaining({
-            status: DOCUMENT_STATUS_ENUM.SIGNED,
+            status: DOCUMENT_STATUS_ENUM.CERTIFICATION_PENDING,
             finalDocumentDigest: FINAL_DIGEST,
           }),
         );
@@ -677,6 +677,60 @@ describe('DocumentService', () => {
         ]);
       },
     );
+
+    /**
+     * Estado al recibir la última firma: depende de si el documento requiere certificación y de
+     * cómo nació su trabajo de sellado.
+     */
+    describe('estado al cerrar', () => {
+      it('sin contrato de sellado (biométrico) termina en COMPLETED y no registra trabajo', async () => {
+        const saved = mockCloseTransaction();
+        const last = signer(SIGNATURE_TYPE_ENUM.BIOMETRIC);
+
+        await service.finalizeSignedDocument(
+          signedDocumentEntity(),
+          [last],
+          last,
+        );
+
+        expect(
+          (service as any).registerSealingJob.execute,
+        ).not.toHaveBeenCalled();
+        expect(
+          saved.find(({ entity }) => entity === DocumentEntity)?.value,
+        ).toEqual(
+          expect.objectContaining({
+            status: DOCUMENT_STATUS_ENUM.COMPLETED,
+            sealingPendingAt: null,
+          }),
+        );
+      });
+
+      it.each([
+        ['RECONCILIATION_REQUIRED', DOCUMENT_STATUS_ENUM.CERTIFICATION_FAILED],
+        ['COMPLETED', DOCUMENT_STATUS_ENUM.COMPLETED],
+        ['RETRY_SCHEDULED', DOCUMENT_STATUS_ENUM.CERTIFICATION_PENDING],
+      ])(
+        'con un trabajo en %s, el documento queda en %s',
+        async (jobStatus, expected) => {
+          (service as any).registerSealingJob.execute.mockResolvedValue({
+            job: { status: jobStatus, requestObjectKey: null },
+          });
+          const saved = mockCloseTransaction();
+          const last = signer(SIGNATURE_TYPE_ENUM.FIEL);
+
+          await service.finalizeSignedDocument(
+            signedDocumentEntity(),
+            [last],
+            last,
+          );
+
+          expect(
+            saved.find(({ entity }) => entity === DocumentEntity)?.value.status,
+          ).toBe(expected);
+        },
+      );
+    });
 
     it('si la hoja o su digest no se generan, el documento no se cierra', async () => {
       const saved = mockCloseTransaction();

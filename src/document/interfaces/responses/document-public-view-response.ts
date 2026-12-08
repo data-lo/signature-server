@@ -237,7 +237,7 @@ export class DocumentPublicViewData {
   fileName: string;
 
   @ApiProperty({
-    example: DOCUMENT_STATUS_ENUM.SIGNED,
+    example: DOCUMENT_STATUS_ENUM.COMPLETED,
     description: 'Estatus actual del documento',
     enum: DOCUMENT_STATUS_ENUM,
   })

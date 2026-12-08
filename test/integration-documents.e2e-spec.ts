@@ -660,7 +660,7 @@ describe('API de integración de documentos (e2e)', () => {
     await seedDocument('ana-1', 'ana', 'org1', {
       createdAt: '2026-03-01T00:00:00.000Z',
     });
-    await seedDocument('ana-2', 'ana', 'org1', { status: 'SIGNED' });
+    await seedDocument('ana-2', 'ana', 'org1', { status: 'COMPLETED' });
     await seedDocument('beto-1', 'beto', 'org1');
     await seedDocument('carla-1', 'carla', 'org2');
   }, 180_000);
@@ -2200,7 +2200,7 @@ describe('API de integración de documentos (e2e)', () => {
       signedAt: Date,
     ) {
       await seedDocument(key, `${organizationKey}-owner`, organizationKey, {
-        status: 'SIGNED',
+        status: 'COMPLETED',
       });
       await dataSource.query(
         `UPDATE documents SET signed_at = $1 WHERE id = $2`,

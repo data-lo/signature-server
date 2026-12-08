@@ -5,6 +5,7 @@ import { DataSource } from 'typeorm';
 import { SealingWorkerConfig } from '../config/sealing-worker.config';
 import { SEALING_JOB_STATUS_ENUM } from '../enums/sealing-job-status.enum';
 import { SEALING_PHASE_ENUM } from '../enums/sealing-phase.enum';
+import { syncDocumentStatusWithSealingJob } from '../utils/document-status-for-sealing-job.util';
 
 /** Código con el que se cierran los trabajos que agotaron sus ejecuciones sin poder registrarlo. */
 export const SEALING_ATTEMPTS_EXHAUSTED_CODE = 'MAX_ATTEMPTS_REACHED';
@@ -73,7 +74,7 @@ export class ClaimDueSealingJobsUseCase {
     const { maxAttempts, leaseSeconds } = this.config.settings;
 
     return this.dataSource.transaction(async (manager) => {
-      await manager.query(
+      const exhausted: unknown = await manager.query(
         `UPDATE document_sealing_jobs
             SET status = $1,
                 lease_token = NULL,
@@ -85,7 +86,8 @@ export class ClaimDueSealingJobsUseCase {
             AND (
                   (status = $4 AND lease_expires_at < now())
                OR status IN ($5, $6)
-            )`,
+            )
+          RETURNING document_id`,
         [
           SEALING_JOB_STATUS_ENUM.DEAD,
           SEALING_ATTEMPTS_EXHAUSTED_CODE,
@@ -127,10 +129,24 @@ export class ClaimDueSealingJobsUseCase {
           leaseSeconds,
         ],
       );
-      // En Postgres, TypeORM devuelve `[filas, conteo]` para un UPDATE con RETURNING.
-      const rows = (
-        Array.isArray(result) && Array.isArray(result[0]) ? result[0] : result
-      ) as ClaimedRow[];
+      // Sin intentos: el documento deja de esperar y requiere atención.
+      await syncDocumentStatusWithSealingJob(
+        manager,
+        returnedRows<{ document_id: string }>(exhausted).map(
+          (row) => row.document_id,
+        ),
+        SEALING_JOB_STATUS_ENUM.DEAD,
+      );
+
+      const rows = returnedRows<ClaimedRow>(result);
+
+      // Un trabajo reclamado se está procesando. Si alguien reactivó uno detenido, su documento
+      // vuelve de `CERTIFICATION_FAILED` a `CERTIFICATION_PENDING` hasta conocer el resultado.
+      await syncDocumentStatusWithSealingJob(
+        manager,
+        rows.map((row) => row.document_id),
+        SEALING_JOB_STATUS_ENUM.PROCESSING,
+      );
 
       return rows.map((row) => ({
         id: row.id,
@@ -142,4 +158,24 @@ export class ClaimDueSealingJobsUseCase {
       }));
     });
   }
+}
+
+/**
+ * Filas de un `UPDATE ... RETURNING` hecho con `manager.query`.
+ *
+ * En Postgres, TypeORM devuelve `[filas, conteo]` para un UPDATE con RETURNING.
+ *
+ * @param result - Lo que devolvió `manager.query`.
+ * @returns Las filas.
+ * @throws Nunca lanza.
+ *
+ * @example
+ * ```ts
+ * const rows = returnedRows<ClaimedRow>(await manager.query(sql, params));
+ * ```
+ */
+function returnedRows<T>(result: unknown): T[] {
+  const rows =
+    Array.isArray(result) && Array.isArray(result[0]) ? result[0] : result;
+  return Array.isArray(rows) ? (rows as T[]) : [];
 }
