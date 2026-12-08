@@ -60,6 +60,25 @@ export class DocumentCreditOfferNotAvailableException extends NotFoundException 
 }
 
 /**
+ * El catálogo tiene más de una oferta vendible del mismo tipo de crédito para la cuenta.
+ *
+ * La regla es una oferta por tipo (`document`, `biometric`) para cada cuenta y plan. Si el catálogo
+ * la incumple —un precio dado de alta a mano, un cambio de alcance o de tipo posterior a la
+ * sincronización— **no se elige una al azar**: venderle a alguien un precio distinto del que verá
+ * otro usuario del mismo plan es peor que no ofrecer nada hasta corregir el catálogo.
+ *
+ * 500 y no 4xx: el cliente no puede hacer nada para resolverlo. El detalle (tipo y precios en
+ * conflicto) queda en el log; la respuesta no expone ids del catálogo.
+ */
+export class DuplicateCreditOfferException extends InternalServerErrorException {
+  constructor() {
+    super(
+      'El catálogo tiene más de una oferta de créditos del mismo tipo para esta cuenta; no se puede determinar cuál vender.',
+    );
+  }
+}
+
+/**
  * El propietario facturable ya tiene una suscripción vigente (`billing_profile.status = ACTIVE`)
  * y está pidiendo otra.
  *

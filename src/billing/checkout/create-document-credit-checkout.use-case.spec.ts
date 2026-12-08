@@ -220,7 +220,7 @@ describe('CreateDocumentCreditCheckoutUseCase', () => {
 
     /**
      * Sin `stripe_price_id` no hay nada que cobrarle a Stripe. Es una oferta que
-     * `GetAvailableDocumentCreditOffersUseCase` ni siquiera lista.
+     * `GetAvailableCreditOffersUseCase` ni siquiera lista.
      */
     it('rechaza un paquete que no está publicado en Stripe', async () => {
       billingCatalogService.findSellableDocumentCreditPrice.mockResolvedValue(
