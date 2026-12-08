@@ -25,7 +25,8 @@ export class WebhookPayloadDocument {
   @ApiProperty({
     enum: DOCUMENT_STATUS_ENUM,
     example: DOCUMENT_STATUS_ENUM.PENDING_SIGNATURE,
-    description: 'Estado del documento justo después del hecho.',
+    description:
+      'Estado del documento justo después del hecho. Con la última firma (`document.signed`, y el `document.collaborator_signed` de ese firmante) es `CERTIFICATION_PENDING` si el documento requiere certificación NOM-151 o `COMPLETED` si no la requiere. El avance posterior de la certificación (`COMPLETED` o `CERTIFICATION_FAILED`) no genera evento: consúltalo con `GET /api/v1/integration/documents`. `SIGNED` ya no se envía.',
   })
   status: DOCUMENT_STATUS_ENUM;
 }

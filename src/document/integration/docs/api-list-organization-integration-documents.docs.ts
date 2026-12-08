@@ -11,7 +11,10 @@ import {
   integrationErrorExample,
 } from './api-integration-examples.docs';
 
-/** Ejemplo de una página de documentos, compartido por los dos listados. */
+/**
+ * Ejemplo de una página de documentos, compartido por los dos listados: uno que espera firmas, uno
+ * firmado por todos con la certificación en proceso y uno completado.
+ */
 export const DOCUMENTS_PAGE_EXAMPLE = {
   success: true,
   message: 'Documentos obtenidos correctamente',
@@ -21,12 +24,31 @@ export const DOCUMENTS_PAGE_EXAMPLE = {
         id: '7d1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b',
         fileName: 'contrato.pdf',
         status: 'PENDING_SIGNATURE',
+        allSigned: false,
         signatureType: 'SIMPLE',
         createdAt: '2026-10-26T12:00:00.000Z',
         signedAt: null,
       },
+      {
+        id: '3e8c1a2b-5d6f-4a7b-9c8d-1e2f3a4b5c6d',
+        fileName: 'convenio.pdf',
+        status: 'CERTIFICATION_PENDING',
+        allSigned: true,
+        signatureType: 'FIEL',
+        createdAt: '2026-10-25T09:00:00.000Z',
+        signedAt: '2026-10-26T15:40:00.000Z',
+      },
+      {
+        id: '9a0b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d',
+        fileName: 'anexo.pdf',
+        status: 'COMPLETED',
+        allSigned: true,
+        signatureType: 'SIMPLE',
+        createdAt: '2026-10-20T10:00:00.000Z',
+        signedAt: '2026-10-21T11:15:00.000Z',
+      },
     ],
-    pagination: { page: 1, limit: 25, total: 1, totalPages: 1 },
+    pagination: { page: 1, limit: 25, total: 3, totalPages: 1 },
   },
 };
 
@@ -68,7 +90,9 @@ export function ApiListOrganizationIntegrationDocuments() {
       summary: 'Listar los documentos de la organización',
       description: [
         'Devuelve una página con el estado de los documentos de tu organización; por omisión, los más recientes primero. Filtra por `statuses` y por fechas de creación o de firma; con `creatorEmail`, sólo los que creó ese miembro.',
-        'Cada documento trae su `id`, nombre de archivo, estado, tipo de firma y fechas; no incluye el PDF ni los participantes.',
+        'Cada documento trae su `id`, nombre de archivo, estado, `allSigned`, tipo de firma y fechas; no incluye el PDF ni los participantes.',
+        '**Estados con todas las firmas.** Al firmar el último firmante, el documento pasa a `CERTIFICATION_PENDING` si requiere certificación NOM-151 (firma simple o avanzada) o a `COMPLETED` si no la requiere (biométrica). La certificación lo lleva después a `COMPLETED`, o a `CERTIFICATION_FAILED` si se detiene y requiere atención; los reintentos automáticos lo mantienen en `CERTIFICATION_PENDING`. `allSigned` vale `true` en los tres.',
+        '**Compatibilidad con `SIGNED`.** `SIGNED` ya no se devuelve. Como filtro se sigue aceptando (`?statuses=SIGNED`) y equivale a `CERTIFICATION_PENDING`, `CERTIFICATION_FAILED` y `COMPLETED`; está obsoleto.',
         '**Permiso:** `DOCUMENT.READ` con alcance `ORGANIZATION`. Con alcance `OWN` sólo puedes pedir tus propios documentos, enviando tu correo en `creatorEmail`.',
       ].join('\n\n'),
     }),

@@ -46,6 +46,7 @@ const CREATED_DOCUMENT_EXAMPLE = {
   data: {
     id: '2be3b9d7-4c5d-4e6f-8a9b-0c1d2e3f4a5b',
     status: 'PENDING_SIGNATURE',
+    allSigned: false,
     signatureType: 'SIMPLE',
     fileName: 'contrato.pdf',
     createdAt: '2026-10-26T12:00:00.000Z',

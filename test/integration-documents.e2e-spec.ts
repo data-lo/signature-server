@@ -56,6 +56,11 @@ import { RolesModule } from './../src/roles/roles.module';
 import { UserEntity } from './../src/user/entities/user.entity';
 import { DocumentReadService } from './../src/document/services/document-read.service';
 import { MetricsModule } from './../src/metrics/metrics.module';
+import { SEALING_JOB_STATUS_ENUM } from './../src/document/seal/enums/sealing-job-status.enum';
+import {
+  documentStatusForSealingJob,
+  syncDocumentStatusWithSealingJob,
+} from './../src/document/seal/utils/document-status-for-sealing-job.util';
 
 config({ path: join(__dirname, '..', '.env') });
 
@@ -799,6 +804,7 @@ describe('API de integración de documentos (e2e)', () => {
       );
       expect(Object.keys(items[0]).sort()).toEqual(
         [
+          'allSigned',
           'createdAt',
           'fileName',
           'id',
@@ -838,6 +844,8 @@ describe('API de integración de documentos (e2e)', () => {
         totalPages: 2,
       });
 
+      // `SIGNED` (obsoleto) sigue aceptándose como filtro: equivale a los estados con todas las
+      // firmas.
       const signed = await request(app.getHttpServer())
         .get('/api/v1/integration/documents?statuses=SIGNED')
         .set(api('org1-full'))
@@ -1283,6 +1291,7 @@ describe('API de integración de documentos (e2e)', () => {
           data: {
             id: expect.any(String),
             status: 'PENDING_SIGNATURE',
+            allSigned: false,
             signatureType: 'SIMPLE',
             fileName: 'contrato-erp.pdf',
             createdAt: expect.any(String),
@@ -2198,9 +2207,10 @@ describe('API de integración de documentos (e2e)', () => {
       key: string,
       organizationKey: string,
       signedAt: Date,
+      status = 'COMPLETED',
     ) {
       await seedDocument(key, `${organizationKey}-owner`, organizationKey, {
-        status: 'COMPLETED',
+        status,
       });
       await dataSource.query(
         `UPDATE documents SET signed_at = $1 WHERE id = $2`,
@@ -2228,8 +2238,20 @@ describe('API de integración de documentos (e2e)', () => {
         new Date(periodStart.getTime() - 60 * DAY),
         new Date(periodStart.getTime() - 30 * DAY),
       ]);
-      await seedSigned('ctx-q-1', 'ctx-quota', new Date(Date.now() - DAY));
-      await seedSigned('ctx-q-2', 'ctx-quota', new Date(Date.now() - 2 * DAY));
+      // Los tres estados con todas las firmas cuentan como documentos firmados, termine o no la
+      // certificación.
+      await seedSigned(
+        'ctx-q-1',
+        'ctx-quota',
+        new Date(Date.now() - DAY),
+        'CERTIFICATION_PENDING',
+      );
+      await seedSigned(
+        'ctx-q-2',
+        'ctx-quota',
+        new Date(Date.now() - 2 * DAY),
+        'CERTIFICATION_FAILED',
+      );
       await seedSigned(
         'ctx-q-old',
         'ctx-quota',
@@ -2459,6 +2481,201 @@ describe('API de integración de documentos (e2e)', () => {
       expect(Object.keys(operation.requestBody.content)).toEqual([
         'multipart/form-data',
       ]);
+    });
+  });
+
+  /**
+   * Historia "Validar la compatibilidad de la API de integración con los nuevos estados del
+   * documento". Una organización propia, para no alterar los conteos de las demás pruebas.
+   */
+  describe('estados estandarizados del documento', () => {
+    const STATES_KEY = 'states-full';
+
+    beforeAll(async () => {
+      await seedOrganization('org-states');
+      await seedMember('ema', 'org-states');
+      await seedApiKey(STATES_KEY, {
+        organizationKey: 'org-states',
+        actorKey: 'ema',
+        permissions: ['read-org', 'create'],
+      });
+      for (const status of [
+        'PENDING_APPROVAL',
+        'PENDING_SIGNATURE',
+        'CERTIFICATION_PENDING',
+        'CERTIFICATION_FAILED',
+        'COMPLETED',
+        'CANCELLED',
+      ]) {
+        await seedDocument(`states-${status}`, 'ema', 'org-states', {
+          status,
+        });
+      }
+    });
+
+    async function list(query = '') {
+      const response = await request(app.getHttpServer())
+        .get(`/api/v1/integration/documents${query}`)
+        .set(api(STATES_KEY))
+        .expect(200);
+      return response.body.data.items as {
+        id: string;
+        status: string;
+        allSigned: boolean;
+      }[];
+    }
+
+    async function stateOf(documentId: string) {
+      const item = (await list()).find(({ id }) => id === documentId);
+      return item && { status: item.status, allSigned: item.allSigned };
+    }
+
+    it('devuelve el estado de cada documento y allSigned sólo con todas las firmas', async () => {
+      const items = await list('?limit=100');
+      const byId = Object.fromEntries(
+        items.map((item) => [item.id, item.allSigned]),
+      );
+
+      expect(
+        Object.fromEntries(
+          [
+            'PENDING_APPROVAL',
+            'PENDING_SIGNATURE',
+            'CERTIFICATION_PENDING',
+            'CERTIFICATION_FAILED',
+            'COMPLETED',
+            'CANCELLED',
+          ].map((status) => [status, byId[ids[`doc:states-${status}`]]]),
+        ),
+      ).toEqual({
+        PENDING_APPROVAL: false,
+        PENDING_SIGNATURE: false,
+        CERTIFICATION_PENDING: true,
+        CERTIFICATION_FAILED: true,
+        COMPLETED: true,
+        CANCELLED: false,
+      });
+      expect(items.some((item) => item.status === 'SIGNED')).toBe(false);
+    });
+
+    it.each([
+      [
+        'SIGNED',
+        ['CERTIFICATION_PENDING', 'CERTIFICATION_FAILED', 'COMPLETED'],
+      ],
+      ['CERTIFICATION_FAILED', ['CERTIFICATION_FAILED']],
+      ['COMPLETED', ['COMPLETED']],
+      [
+        'SIGNED,PENDING_SIGNATURE',
+        [
+          'PENDING_SIGNATURE',
+          'CERTIFICATION_PENDING',
+          'CERTIFICATION_FAILED',
+          'COMPLETED',
+        ],
+      ],
+    ])('?statuses=%s devuelve %j', async (statuses, expected) => {
+      const items = await list(`?statuses=${statuses}`);
+
+      expect(items.map((item) => item.status).sort()).toEqual(
+        [...expected].sort(),
+      );
+    });
+
+    it('rechaza un estado desconocido con 422', async () => {
+      const response = await request(app.getHttpServer())
+        .get('/api/v1/integration/documents?statuses=FIRMADO')
+        .set(api(STATES_KEY))
+        .expect(422);
+      expect(response.body.error.code).toBe('INVALID_REQUEST');
+    });
+
+    /**
+     * Un documento creado por la integración nace en firma (la integración no admite aprobación
+     * previa) y, al cerrarse, sigue a su trabajo de sellado. Las transiciones de cierre las aplica
+     * el mismo código que usa el worker (`documentStatusForSealingJob` y
+     * `syncDocumentStatusWithSealingJob`).
+     */
+    it('un documento creado por la API recorre firma, certificación en proceso, fallo, reintento y completado', async () => {
+      const created = await postDocument(STATES_KEY, `states-${randomUUID()}`, {
+        body: payload((value) => {
+          value.creator = {
+            email: 'ema@integration-e2e.test',
+            firstName: 'Ema',
+            lastName: 'E2E',
+          };
+        }),
+      }).expect(201);
+      const documentId = created.body.data.id as string;
+      expect(created.body.data).toMatchObject({
+        status: 'PENDING_SIGNATURE',
+        allSigned: false,
+      });
+      expect(await stateOf(documentId)).toEqual({
+        status: 'PENDING_SIGNATURE',
+        allSigned: false,
+      });
+
+      // Última firma de un documento que requiere certificación.
+      await dataSource.query(
+        `UPDATE documents SET status = $1, signed_at = now() WHERE id = $2`,
+        [
+          documentStatusForSealingJob(SEALING_JOB_STATUS_ENUM.PENDING),
+          documentId,
+        ],
+      );
+      expect(await stateOf(documentId)).toEqual({
+        status: 'CERTIFICATION_PENDING',
+        allSigned: true,
+      });
+
+      const step = (jobStatus: SEALING_JOB_STATUS_ENUM) =>
+        dataSource.transaction((manager) =>
+          syncDocumentStatusWithSealingJob(manager, [documentId], jobStatus),
+        );
+
+      await step(SEALING_JOB_STATUS_ENUM.RETRY_SCHEDULED);
+      expect((await stateOf(documentId))?.status).toBe('CERTIFICATION_PENDING');
+
+      await step(SEALING_JOB_STATUS_ENUM.DEAD);
+      expect(await stateOf(documentId)).toEqual({
+        status: 'CERTIFICATION_FAILED',
+        allSigned: true,
+      });
+
+      // Alguien reactiva el trabajo y el worker lo reclama.
+      await step(SEALING_JOB_STATUS_ENUM.PROCESSING);
+      expect((await stateOf(documentId))?.status).toBe('CERTIFICATION_PENDING');
+
+      await step(SEALING_JOB_STATUS_ENUM.COMPLETED);
+      expect(await stateOf(documentId)).toEqual({
+        status: 'COMPLETED',
+        allSigned: true,
+      });
+
+      // Un documento completado no retrocede aunque llegue un fallo tardío.
+      await step(SEALING_JOB_STATUS_ENUM.DEAD);
+      expect((await stateOf(documentId))?.status).toBe('COMPLETED');
+    });
+
+    it('el contrato publicado documenta los estados nuevos y allSigned', () => {
+      const schemas = swagger.components?.schemas as Record<string, any>;
+      const data = schemas.IntegrationDocumentData;
+
+      expect(data.properties.status.enum).toEqual([
+        'CREATED',
+        'PENDING_APPROVAL',
+        'PENDING_SIGNATURE',
+        'CERTIFICATION_PENDING',
+        'CERTIFICATION_FAILED',
+        'COMPLETED',
+        'REJECTED',
+        'EXPIRED',
+        'CANCELLATION_PENDING',
+        'CANCELLED',
+      ]);
+      expect(data.properties.allSigned.type).toBe('boolean');
+      expect(data.required).toContain('allSigned');
     });
   });
 });
