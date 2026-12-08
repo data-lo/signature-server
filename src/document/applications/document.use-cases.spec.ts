@@ -1228,11 +1228,9 @@ describe('casos de uso de documentos', () => {
           ([sql]: [unknown]) =>
             typeof sql === 'string' && sql.includes('c.colaborator_type IN'),
         );
-        // Un testigo no firma ni revisa: nada le "requiere su firma".
-        expect(params.actingTypes).toEqual([
-          COLABORATOR_TYPE_ENUM.SIGNER,
-          COLABORATOR_TYPE_ENUM.REVIEWER,
-        ]);
+        // "Pendientes de mi firma" es sólo para firmantes: ni el revisor ni el testigo tienen
+        // una firma pendiente.
+        expect(params.actingTypes).toEqual([COLABORATOR_TYPE_ENUM.SIGNER]);
         expect(params.pendingSigneeStatus).toBe(
           COLLABORATOR_STATUS_ENUM.PENDING,
         );

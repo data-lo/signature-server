@@ -13,11 +13,12 @@
  */
 export enum DOCUMENT_VIEW_ENUM {
   /**
-   * Lo que espera algo de mí: soy participante, mi respuesta sigue pendiente y el documento
-   * sigue abierto. Es la vista por defecto porque es la única que implica una tarea.
+   * "Pendientes de mi firma": participo como FIRMANTE, mi firma sigue pendiente y el documento
+   * está abierto a firma (`PENDING_SIGNATURE`). En cuanto firmo, sale de aquí aunque el documento
+   * siga esperando a otros (pasa a verse sólo en `PENDING`).
    *
-   * NO exige que sea mi turno en el orden de firma. Cubre "firma o revisión" —el rol no se
-   * distingue acá— y equivale a la sección "Por firmar" tal como se comportaba por defecto.
+   * NO exige que sea mi turno en el orden de firma. Revisores y testigos no entran: no se les pide
+   * una firma.
    */
   REQUIRES_MY_SIGNATURE = 'requires_my_signature',
 
@@ -29,6 +30,15 @@ export enum DOCUMENT_VIEW_ENUM {
    * sólo firmaba. Acá significa lo que dice: creados por mí.
    */
   CREATED_BY_ME = 'created_by_me',
+
+  /**
+   * "Pendientes": documentos pendientes (esperan aprobación, firmas o la resolución de una
+   * cancelación) en los que participo —como firmante, revisor, testigo o porque los creé—.
+   * Incluye los que esperan mi firma y los que ya firmé pero siguen esperando a otros. Deja fuera
+   * los borradores (`CREATED`), los estados finales y los documentos de la organización en los que
+   * no participo (ésos sólo se ven en `ALL`).
+   */
+  PENDING = 'pending',
 
   /** Los que ya terminaron su flujo de firma, participe yo o los haya creado. */
   COMPLETED = 'completed',

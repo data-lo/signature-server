@@ -118,6 +118,25 @@ export class GetDocumentsQueryDto {
   @Transform(({ value }) => value === 'true' || value === true)
   archived?: boolean = false;
 
+  /**
+   * Filtro "Creados por mí": deja sólo lo que el usuario autenticado mandó a firmar
+   * (`documents.created_by`).
+   *
+   * Es la misma condición que `view=created_by_me`, pero como filtro aparte y no como vista: la
+   * bandeja usa `view` para sus pestañas (Todos, Pendientes de mi firma, En proceso, Completados)
+   * y, siendo excluyente, ocuparla con "creados por mí" impediría pedir "en proceso que creé yo".
+   * `view=created_by_me` sigue aceptándose para no romper enlaces ni clientes existentes.
+   */
+  @ApiPropertyOptional({
+    description:
+      'Con `true`, sólo los documentos que creó el usuario autenticado. Se combina con `view` y con el resto de los filtros.',
+    default: false,
+  })
+  @IsOptional()
+  @IsBoolean()
+  @Transform(({ value }) => value === 'true' || value === true)
+  createdByMe?: boolean = false;
+
   @ApiPropertyOptional({
     description:
       'Nombre o correo de un participante (firmante, revisor u testigo) del documento.',

@@ -1,4 +1,5 @@
 import { Column, Entity, PrimaryGeneratedColumn } from 'typeorm';
+import { IDENTITY_DOCUMENT_TYPE_ENUM } from '../enums/identity-document-type.enum';
 
 @Entity('personal_information')
 export class PersonalInformationEntity {
@@ -42,7 +43,26 @@ export class PersonalInformationEntity {
   @Column({ name: 'front_image_key', nullable: true, select: false })
   frontImageKey: string | null;
 
-  /** Igual que `frontImageKey`, para la imagen TRASERA de la INE. */
+  /**
+   * Igual que `frontImageKey`, para la imagen TRASERA de la INE. `null` también cuando el
+   * documento verificado es un pasaporte, que sólo tiene página de datos.
+   */
   @Column({ name: 'back_image_key', nullable: true, select: false })
   backImageKey: string | null;
+
+  /**
+   * Tipo del documento cuyas imágenes guardan `frontImageKey` y `backImageKey`. Lo fija el guardado
+   * de las imágenes tras el webhook de Didit; el sellado de firma simple decide con él qué imágenes
+   * exige. `select: false` por el mismo motivo que las llaves: sólo lo leen quienes las leen.
+   *
+   * `null` sin verificación con imágenes o si Didit reportó un tipo que no reconocemos.
+   */
+  @Column({
+    name: 'identity_document_type',
+    type: 'varchar',
+    length: 20,
+    nullable: true,
+    select: false,
+  })
+  identityDocumentType: IDENTITY_DOCUMENT_TYPE_ENUM | null;
 }

@@ -16,6 +16,7 @@ import {
   SealOperationInProgressException,
   SealReconciliationRequiredException,
 } from '../exceptions/seal.exceptions';
+import { IDENTITY_DOCUMENT_TYPE_ENUM } from 'src/user/enums/identity-document-type.enum';
 
 jest.mock('axios');
 const mockedAxios = axios as jest.Mocked<typeof axios>;
@@ -82,6 +83,7 @@ const SIMPLE_DTO: SimpleSignatureDTO = {
   signatures: [
     {
       curp: 'RAMJ850101MDFXXX01',
+      identityDocumentType: IDENTITY_DOCUMENT_TYPE_ENUM.NATIONAL_ID,
       email: 'firmante@example.com',
       name: 'Juana',
       lastName: 'Ramírez Soto',

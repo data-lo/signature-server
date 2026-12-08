@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { IsNull, MoreThan, Not, Repository } from 'typeorm';
 import Stripe = require('stripe');
 import { BILLING_INTERVAL_ENUM } from '../enums/billing-interval.enum';
 import { CATALOG_ITEM_TYPE_ENUM } from '../enums/catalog-item-type.enum';
@@ -9,6 +9,7 @@ import { CATALOG_SOURCE_ENUM } from '../enums/catalog-source.enum';
 import { CATALOG_TYPE_ENUM } from '../enums/catalog-type.enum';
 import { PLAN_CREATION_SOURCE_ENUM } from '../enums/plan-creation-source.enum';
 import {
+  ConflictingCreditOfferException,
   MissingDocumentPackMetadataException,
   MissingPlanTypeMetadataException,
   UnknownEligiblePlanMetadataException,
@@ -18,6 +19,7 @@ import { CatalogPriceEntity } from './catalog-price.entity';
 import { CreditPackEntity } from './credit-pack.entity';
 import { CREDIT_TYPE_ENUM, parseCreditType } from '../enums/credit-type.enum';
 import { PlanEntity } from './plan.entity';
+import { catalogScopesOverlap } from './catalog-scope.util';
 
 const DEFAULT_NEW_PLAN_MONTHLY_DOCUMENT_LIMIT = 1;
 
@@ -339,15 +341,99 @@ export class CatalogSyncService {
       );
     }
     const eligiblePlanType = await this.resolveEligiblePlanType(price, product);
+    if (price.active && eligiblePlanType) {
+      await this.assertNoConflictingCreditOffer(
+        price,
+        item,
+        pack,
+        eligiblePlanType,
+      );
+    }
     await this.upsertCatalogPrice({
       price,
       catalogItemId: item.id,
       eligiblePlanType,
       billingMode: CATALOG_PRICE_BILLING_MODE_ENUM.ONE_TIME,
       interval: null,
-      // Dos precios de créditos activos pueden ser ofertas diferentes; no se relevan entre sí.
+      // Cada precio de créditos se versiona por su propio stripe_price_id; la regla de una oferta
+      // por tipo la aplica `assertNoConflictingCreditOffer` antes de llegar aquí.
       versionPreviousPrice: false,
     });
+  }
+
+  /**
+   * Impide que un precio de paquete se convierta en una segunda oferta del mismo tipo de crédito
+   * para alguna cuenta del plan.
+   *
+   * Hay conflicto con otro `catalog_price` si es de pago único, está activo y sigue vigente
+   * (`effective_to` nulo o futuro), pertenece a un ítem `DOCUMENT_CREDIT` activo con paquete del
+   * mismo `credit_type`, tiene el mismo `eligible_plan_type`, es de otro `stripe_price_id` (el
+   * mismo precio se versiona, no compite consigo mismo) y los alcances de los dos ítems se cruzan
+   * (`catalogScopesOverlap`). La moneda no separa ofertas: la cuenta vería las dos.
+   *
+   * No hay restricción de base de datos equivalente: plan, tipo, alcance y vigencia viven en
+   * tablas distintas. Lo que se cuele por otro camino lo detiene `findAvailableCreditOffers`.
+   *
+   * @param price - Precio de Stripe activo que se está sincronizando.
+   * @param item - Ítem de catálogo del paquete.
+   * @param pack - Paquete del ítem, con su tipo de crédito.
+   * @param eligiblePlanType - Plan al que se restringe el precio.
+   * @returns Nada si no hay conflicto.
+   *
+   * @throws {ConflictingCreditOfferException} Si el precio chocaría con otra oferta vigente.
+   *
+   * @example
+   * ```ts
+   * await this.assertNoConflictingCreditOffer(price, item, pack, 'premium');
+   * ```
+   */
+  private async assertNoConflictingCreditOffer(
+    price: Stripe.Price,
+    item: CatalogItemEntity,
+    pack: CreditPackEntity,
+    eligiblePlanType: string,
+  ): Promise<void> {
+    const now = new Date();
+    const vigente = {
+      isActive: true,
+      billingMode: CATALOG_PRICE_BILLING_MODE_ENUM.ONE_TIME,
+      eligiblePlanType,
+      stripePriceId: Not(price.id),
+      catalogItem: {
+        isActive: true,
+        itemType: CATALOG_ITEM_TYPE_ENUM.DOCUMENT_CREDIT,
+        creditPack: { creditType: pack.creditType },
+      },
+    };
+    const candidates = await this.catalogPriceRepository.find({
+      // El arreglo es un OR: `NULL > now` es nulo, no falso, y dejaría fuera los que no caducan.
+      where: [
+        { ...vigente, effectiveTo: IsNull() },
+        { ...vigente, effectiveTo: MoreThan(now) },
+      ],
+      relations: { catalogItem: { scopes: true } },
+    });
+    if (!candidates.length) {
+      return;
+    }
+
+    const itemScopes = (
+      await this.catalogItemRepository.findOne({
+        where: { id: item.id },
+        relations: { scopes: true },
+      })
+    )?.scopes;
+    const conflicting = candidates.filter((candidate) =>
+      catalogScopesOverlap(itemScopes, candidate.catalogItem.scopes),
+    );
+    if (conflicting.length) {
+      throw new ConflictingCreditOfferException(
+        price.id,
+        pack.creditType,
+        eligiblePlanType,
+        conflicting.map((candidate) => candidate.id),
+      );
+    }
   }
 
   /**

@@ -27,6 +27,7 @@ import {
   SimpleSealingRequestSnapshot,
 } from '../interfaces/sealing-request-snapshot.interface';
 import { toSealSignature } from '../mappers/advanced-signature-seal.mapper';
+import { resolveSignerIdentityDocumentKeys } from '../utils/identity-document-images.util';
 
 /**
  * Único canal por el que hoy se entrega un código de verificación de firma. Mismo valor que
@@ -295,6 +296,7 @@ export class SealingRequestSnapshotService {
       .addSelect([
         'personalInformation.frontImageKey',
         'personalInformation.backImageKey',
+        'personalInformation.identityDocumentType',
       ])
       .leftJoinAndSelect('user.signature', 'signature')
       .where('collaborator.document_id = :documentId', { documentId })
@@ -314,7 +316,9 @@ export class SealingRequestSnapshotService {
    * @param signer - Firmante con cuenta, usuario e información personal cargados.
    * @returns Su evidencia congelada.
    *
-   * @throws {IncompleteSimpleSignatureDataException} Si falta algún dato obligatorio.
+   * @throws {IncompleteSimpleSignatureDataException} Si falta algún dato obligatorio o una imagen
+   *   que exige su tipo de documento.
+   * @throws {UnsupportedIdentityDocumentTypeException} Si su documento no tiene un tipo admitido.
    *
    * @example
    * ```ts
@@ -373,18 +377,13 @@ export class SealingRequestSnapshotService {
       );
     }
 
-    if (!personalInformation?.frontImageKey) {
-      throw new IncompleteSimpleSignatureDataException(
-        'la imagen frontal de la INE verificada',
-        signer.id,
-      );
-    }
-    if (!personalInformation.backImageKey) {
-      throw new IncompleteSimpleSignatureDataException(
-        'la imagen trasera de la INE verificada',
-        signer.id,
-      );
-    }
+    // Las imágenes que se exigen dependen del documento verificado: INE (dos caras) o pasaporte.
+    const identityDocument = resolveSignerIdentityDocumentKeys(
+      personalInformation?.identityDocumentType,
+      personalInformation?.frontImageKey,
+      personalInformation?.backImageKey,
+      signer.id,
+    );
 
     return {
       collaboratorId: signer.id,
@@ -395,8 +394,9 @@ export class SealingRequestSnapshotService {
       signedAt: new Date(signer.resolvedAt).toISOString(),
       verificationData: await this.freezeVerificationData(documentId, signer),
       signatureImageObjectKey,
-      identityDocumentFrontImageKey: personalInformation.frontImageKey,
-      identityDocumentBackImageKey: personalInformation.backImageKey,
+      identityDocumentType: identityDocument.documentType,
+      identityDocumentFrontImageKey: identityDocument.frontImageKey,
+      identityDocumentBackImageKey: identityDocument.backImageKey,
     };
   }
 

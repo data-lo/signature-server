@@ -55,15 +55,25 @@ export interface GetDocumentsParams {
 }
 
 /**
- * Los roles que tienen algo que HACER con un documento.
+ * Único rol al que "Pendientes de mi firma" le pide algo: el firmante.
  *
- * `WITNESS` queda fuera: un testigo recibe copia y puede consultarlo, pero no se le pide
- * nada, así que un documento nunca "requiere su firma o revisión" y meterlo en esa vista sería
- * darle una tarea que no existe.
+ * El revisor aprueba antes de que se abra la firma (y queda `APPROVED`), y el testigo sólo recibe
+ * copia: ninguno tiene una firma pendiente. Lo usan la vista y la columna de participación, para
+ * que "Requiere tu firma" en una fila signifique lo mismo que la pestaña.
  */
-const ACTING_COLLABORATOR_TYPES = [
-  COLABORATOR_TYPE_ENUM.SIGNER,
-  COLABORATOR_TYPE_ENUM.REVIEWER,
+const SIGNING_COLLABORATOR_TYPES = [COLABORATOR_TYPE_ENUM.SIGNER];
+
+/**
+ * Estados de la vista "Pendientes": el documento ya se envió y todavía no termina.
+ *
+ * `CREATED` queda fuera porque es un borrador que todavía no circula (se puede editar y borrar);
+ * `SIGNED`, `REJECTED`, `EXPIRED` y `CANCELLED` son finales. `CANCELLATION_PENDING` sí entra: la
+ * cancelación está pedida pero no resuelta, así que el documento sigue pendiente.
+ */
+export const PENDING_DOCUMENT_STATUSES: readonly DOCUMENT_STATUS_ENUM[] = [
+  DOCUMENT_STATUS_ENUM.PENDING_APPROVAL,
+  DOCUMENT_STATUS_ENUM.PENDING_SIGNATURE,
+  DOCUMENT_STATUS_ENUM.CANCELLATION_PENDING,
 ];
 
 /**
@@ -138,6 +148,7 @@ export class GetDocumentsUseCase {
       id,
       withUrl,
       archived = false,
+      createdByMe = false,
     } = filters;
 
     assertValidDocumentDateRanges({
@@ -186,6 +197,13 @@ export class GetDocumentsUseCase {
     });
     this.applyView(qb, view, userId, callerEmail);
     this.applyArchiveFilter(qb, accountId, archived);
+
+    if (createdByMe) {
+      // Parámetro propio (`creatorUserId`): no depende de que otra condición ligue `:userId`.
+      qb.andWhere('document.createdBy = :creatorUserId', {
+        creatorUserId: userId,
+      });
+    }
 
     if (id) {
       qb.andWhere('document.id = :id', { id });
@@ -263,6 +281,13 @@ export class GetDocumentsUseCase {
            * mientras eso no ocurra: el listado lo muestra como "No disponible".
            */
           signedAt: doc.signedAt ?? null,
+          /**
+           * Columna "Última actividad": el último cambio registrado sobre el documento
+           * (`updated_at`). Se mueve con el alta, la edición del borrador, cada firma —que
+           * incrementa `completed_signers_count`—, la aprobación, el rechazo y cualquier cambio
+           * de estado. Es el mismo campo por el que ordena `sortBy=lastActivityAt`.
+           */
+          lastActivityAt: doc.updatedAt ?? null,
         };
 
         if (!withUrl) {
@@ -388,8 +413,8 @@ export class GetDocumentsUseCase {
     switch (view) {
       case DOCUMENT_VIEW_ENUM.REQUIRES_MY_SIGNATURE:
         /**
-         * Dos condiciones, y las dos hacen falta: el documento sigue abierto Y mi respuesta sigue
-         * pendiente. Sin la primera, un documento cancelado con mi firma sin dar seguiría
+         * Dos condiciones, y las dos hacen falta: el documento está abierto a firma Y mi firma de
+         * FIRMANTE sigue pendiente. Sin la primera, un documento cancelado con mi firma sin dar seguiría
          * pidiéndome algo que ya no se puede hacer; sin la segunda, los que ya firmé volverían a
          * aparecer como tarea.
          */
@@ -414,7 +439,7 @@ export class GetDocumentsUseCase {
           {
             userId,
             callerEmail,
-            actingTypes: ACTING_COLLABORATOR_TYPES,
+            actingTypes: SIGNING_COLLABORATOR_TYPES,
             pendingSigneeStatus: COLLABORATOR_STATUS_ENUM.PENDING,
           },
         );
@@ -422,6 +447,40 @@ export class GetDocumentsUseCase {
 
       case DOCUMENT_VIEW_ENUM.CREATED_BY_ME:
         qb.andWhere('document.createdBy = :userId', { userId });
+        return;
+
+      case DOCUMENT_VIEW_ENUM.PENDING:
+        /**
+         * Pendiente Y participo. La participación es la de la columna "Participación": creé el
+         * documento o soy uno de sus colaboradores (firmante, revisor o testigo), por cuenta
+         * vinculada o por correo. Sin ella, un administrador vería aquí todo lo pendiente de la
+         * organización, que es lo que ya ofrece "Todos".
+         *
+         * No mira el estado de mi colaborador: lo que ya firmé y sigue esperando a otros se queda
+         * aquí, aunque haya salido de "Pendientes de mi firma".
+         */
+        qb.andWhere('document.status IN (:...pendingStatuses)', {
+          pendingStatuses: PENDING_DOCUMENT_STATUSES,
+        }).andWhere(
+          new Brackets((where) => {
+            where
+              .where('document.createdBy = :pendingCreatorId', {
+                pendingCreatorId: userId,
+              })
+              .orWhere(
+                `document.id IN (
+                  SELECT c.document_id FROM collaborators c
+                  LEFT JOIN accounts a ON a.id = c.account_id
+                  LEFT JOIN users u ON u.id = a.user_id
+                  WHERE u.id = :pendingParticipantId OR LOWER(c.email) = :pendingParticipantEmail
+                )`,
+                {
+                  pendingParticipantId: userId,
+                  pendingParticipantEmail: callerEmail,
+                },
+              );
+          }),
+        );
         return;
 
       case DOCUMENT_VIEW_ENUM.COMPLETED:
@@ -569,7 +628,7 @@ export class GetDocumentsUseCase {
 
     const owesAnswer = mine.some(
       (c) =>
-        ACTING_COLLABORATOR_TYPES.includes(c.colaboratorType) &&
+        SIGNING_COLLABORATOR_TYPES.includes(c.colaboratorType) &&
         c.status === COLLABORATOR_STATUS_ENUM.PENDING &&
         document.status === DOCUMENT_STATUS_ENUM.PENDING_SIGNATURE,
     );

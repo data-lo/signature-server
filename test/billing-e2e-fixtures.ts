@@ -53,12 +53,36 @@ function matchesOperator(value: unknown, operator: FindOperator<unknown>) {
   }
 }
 
-function matches(row: Record<string, unknown>, where: Record<string, unknown>) {
-  return Object.entries(where).every(([key, value]) =>
-    value instanceof FindOperator
-      ? matchesOperator(row[key], value)
-      : row[key] === value,
+/** Objeto literal (condición sobre una relación), no una fecha ni un operador. */
+function isNestedCondition(value: unknown): value is Record<string, unknown> {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    !(value instanceof FindOperator) &&
+    !(value instanceof Date) &&
+    !Array.isArray(value)
   );
+}
+
+/**
+ * Evalúa una condición de `where`. Una condición anidada (`{ catalogItem: { isActive: true } }`)
+ * se evalúa contra la relación ya cargada en la fila, como lo haría el JOIN de TypeORM.
+ */
+function matches(row: Record<string, unknown>, where: Record<string, unknown>) {
+  return Object.entries(where).every(([key, value]) => {
+    if (value instanceof FindOperator) {
+      return matchesOperator(row[key], value);
+    }
+    if (isNestedCondition(value)) {
+      const related = row[key];
+      return (
+        typeof related === 'object' &&
+        related !== null &&
+        matches(related as Record<string, unknown>, value)
+      );
+    }
+    return row[key] === value;
+  });
 }
 
 /** `where` puede venir como arreglo, que en TypeORM significa OR entre sus condiciones. */
