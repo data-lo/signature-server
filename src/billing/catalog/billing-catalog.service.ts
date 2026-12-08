@@ -4,8 +4,10 @@ import { Repository } from 'typeorm';
 import { CatalogPriceEntity } from './catalog-price.entity';
 import {
   DocumentCreditOfferNotAvailableException,
+  DuplicateCreditOfferException,
   SubscriptionPriceNotAvailableException,
 } from '../exceptions/billing.exceptions';
+import { CREDIT_TYPE_ENUM } from '../enums/credit-type.enum';
 import { CATALOG_ITEM_TYPE_ENUM } from '../enums/catalog-item-type.enum';
 import { CATALOG_PRICE_BILLING_MODE_ENUM } from '../enums/catalog-price-billing-mode.enum';
 import { CATALOG_SCOPE_SUBJECT_TYPE_ENUM } from '../enums/catalog-scope-subject-type.enum';
@@ -88,7 +90,9 @@ export class BillingCatalogService {
   }
 
   /**
-   * Paquetes de documentos que se le pueden vender HOY a una cuenta con este plan.
+   * Paquetes de créditos (de documentos y biométricos) que se le pueden vender HOY a una cuenta con
+   * este plan. Puede devolver más de uno por tipo; quien necesite LA oferta de cada tipo usa
+   * `findAvailableCreditOffers`, que aplica la regla de unicidad.
    *
    * **El plan no es un filtro cosmético: es el precio.** La misma oferta —"1 documento
    * adicional"— vale distinto según el plan contratado, y eso se modela como filas distintas de
@@ -105,10 +109,10 @@ export class BillingCatalogService {
    * @returns Los precios vendibles con su ítem y su paquete cargados, del más barato al más caro.
    *
    * @example
-   * const ofertas = await catalog.findAvailableDocumentCreditPrices('free', owner);
+   * const ofertas = await catalog.findAvailableCreditPrices('free', owner);
    * ofertas[0].catalogItem.creditPack.quantity; // 1
    */
-  async findAvailableDocumentCreditPrices(
+  async findAvailableCreditPrices(
     planType: string,
     owner: BillingOwner,
   ): Promise<CatalogPriceEntity[]> {
@@ -143,11 +147,65 @@ export class BillingCatalogService {
   }
 
   /**
+   * La oferta vendible de cada tipo de crédito para una cuenta con este plan.
+   *
+   * Parte de `findAvailableCreditPrices` (plan, vigencia, alcance, ítem activo y con paquete) y
+   * descarta los precios sin `stripe_price_id`, que no se pueden llevar a Checkout.
+   *
+   * **Regla: como máximo una oferta por tipo y cuenta.** Si quedan dos o más del mismo tipo no se
+   * elige ninguna: se registra el conflicto y se lanza `DuplicateCreditOfferException`. La
+   * sincronización con Stripe ya rechaza crear el segundo precio (`ConflictingCreditOfferException`);
+   * esto atrapa lo que llegue por otros caminos (alta manual, cambio de alcance o de tipo).
+   *
+   * @param planType - Plan vigente de la cuenta (`billing_profiles.current_plan_type`).
+   * @param owner - Propietario facturable, para respetar los scopes del ítem de catálogo.
+   * @returns El precio de cada tipo, con ítem y paquete cargados, o `null` si no hay oferta.
+   *
+   * @throws {DuplicateCreditOfferException} Si hay más de una oferta vendible del mismo tipo.
+   *
+   * @example
+   * const offers = await catalog.findAvailableCreditOffers('free', owner);
+   * offers[CREDIT_TYPE_ENUM.BIOMETRIC]; // null si el plan no vende créditos biométricos
+   */
+  async findAvailableCreditOffers(
+    planType: string,
+    owner: BillingOwner,
+  ): Promise<Record<CREDIT_TYPE_ENUM, CatalogPriceEntity | null>> {
+    const prices = await this.findAvailableCreditPrices(planType, owner);
+
+    // En el catálogo la ausencia es legítima; lo que no lo es es ofrecer la oferta en venta.
+    const sellable = prices.filter((price) => Boolean(price.stripePriceId));
+    if (sellable.length !== prices.length) {
+      this.logger.warn(
+        `${prices.length - sellable.length} paquete(s) del plan ${planType} ` +
+          'quedaron fuera por no tener stripe_price_id publicado.',
+      );
+    }
+
+    const offers = {} as Record<CREDIT_TYPE_ENUM, CatalogPriceEntity | null>;
+    for (const creditType of Object.values(CREDIT_TYPE_ENUM)) {
+      const ofType = sellable.filter(
+        (price) => price.catalogItem.creditPack!.creditType === creditType,
+      );
+      if (ofType.length > 1) {
+        this.logger.error(
+          `El plan ${planType} tiene ${ofType.length} ofertas ${creditType} vendibles para ` +
+            `${JSON.stringify(owner)}: catalog_prices ${ofType.map((price) => price.id).join(', ')}. ` +
+            'Desactive las sobrantes; no se ofrece ninguna mientras tanto.',
+        );
+        throw new DuplicateCreditOfferException();
+      }
+      offers[creditType] = ofType[0] ?? null;
+    }
+    return offers;
+  }
+
+  /**
    * Resuelve UN paquete de documentos comprobando que se le pueda vender a esta cuenta.
    *
    * **Es la validación que impide comprar un paquete de otro plan manipulando el
    * `catalogPriceId`.** No se confía en que el frontend haya pedido antes la lista: cada
-   * comprobación de `findAvailableDocumentCreditPrices` se repite aquí sobre la fila concreta,
+   * comprobación de `findAvailableCreditPrices` se repite aquí sobre la fila concreta,
    * porque entre listar y comprar puede cambiar el catálogo — y porque el `catalogPriceId` que
    * llega es, literalmente, un dato del cliente.
    *

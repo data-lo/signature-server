@@ -6,8 +6,10 @@ import { BILLING_INTERVAL_ENUM } from '../enums/billing-interval.enum';
 import { CATALOG_PRICE_BILLING_MODE_ENUM } from '../enums/catalog-price-billing-mode.enum';
 import {
   DocumentCreditOfferNotAvailableException,
+  DuplicateCreditOfferException,
   SubscriptionPriceNotAvailableException,
 } from '../exceptions/billing.exceptions';
+import { CREDIT_TYPE_ENUM } from '../enums/credit-type.enum';
 import { CATALOG_ITEM_TYPE_ENUM } from '../enums/catalog-item-type.enum';
 import { CATALOG_SCOPE_SUBJECT_TYPE_ENUM } from '../enums/catalog-scope-subject-type.enum';
 
@@ -51,7 +53,7 @@ function buildCreditPrice(overrides: Record<string, unknown> = {}) {
       name: 'Documento adicional',
       isActive: true,
       itemType: CATALOG_ITEM_TYPE_ENUM.DOCUMENT_CREDIT,
-      creditPack: { quantity: 1 },
+      creditPack: { quantity: 1, creditType: CREDIT_TYPE_ENUM.DOCUMENT },
       scopes: [],
     },
     ...overrides,
@@ -173,7 +175,7 @@ describe('BillingCatalogService', () => {
     it('consulta sólo paquetes activos, de pago único y del plan indicado', async () => {
       catalogPriceRepository.find.mockResolvedValue([buildCreditPrice()]);
 
-      await service.findAvailableDocumentCreditPrices('free', personalOwner);
+      await service.findAvailableCreditPrices('free', personalOwner);
 
       expect(catalogPriceRepository.find).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -195,7 +197,7 @@ describe('BillingCatalogService', () => {
       catalogPriceRepository.find.mockResolvedValue([price]);
 
       await expect(
-        service.findAvailableDocumentCreditPrices('free', personalOwner),
+        service.findAvailableCreditPrices('free', personalOwner),
       ).resolves.toEqual([price]);
     });
 
@@ -214,7 +216,7 @@ describe('BillingCatalogService', () => {
       ]);
 
       await expect(
-        service.findAvailableDocumentCreditPrices('free', personalOwner),
+        service.findAvailableCreditPrices('free', personalOwner),
       ).resolves.toEqual([]);
     });
 
@@ -224,7 +226,7 @@ describe('BillingCatalogService', () => {
       ]);
 
       await expect(
-        service.findAvailableDocumentCreditPrices('free', personalOwner),
+        service.findAvailableCreditPrices('free', personalOwner),
       ).resolves.toEqual([]);
     });
 
@@ -244,7 +246,7 @@ describe('BillingCatalogService', () => {
       ]);
 
       await expect(
-        service.findAvailableDocumentCreditPrices('free', personalOwner),
+        service.findAvailableCreditPrices('free', personalOwner),
       ).resolves.toEqual([]);
     });
 
@@ -253,7 +255,7 @@ describe('BillingCatalogService', () => {
       catalogPriceRepository.find.mockResolvedValue([]);
 
       await expect(
-        service.findAvailableDocumentCreditPrices('premium', personalOwner),
+        service.findAvailableCreditPrices('premium', personalOwner),
       ).resolves.toEqual([]);
     });
   });
@@ -337,6 +339,124 @@ describe('BillingCatalogService', () => {
       await rechaza(
         buildCreditPrice({ effectiveFrom: new Date(Date.now() + 60_000) }),
       );
+    });
+  });
+
+  /** Regla de unicidad: como máximo una oferta vendible por tipo de crédito para la cuenta. */
+  describe('oferta por tipo de crédito', () => {
+    const biometricPrice = (overrides: Record<string, unknown> = {}) =>
+      buildCreditPrice({
+        id: 'catalog-price-bio-1',
+        stripePriceId: 'price_bio_5',
+        catalogItem: {
+          ...buildCreditPrice().catalogItem,
+          id: 'catalog-item-bio',
+          name: 'Paquete biométrico',
+          creditPack: { quantity: 5, creditType: CREDIT_TYPE_ENUM.BIOMETRIC },
+        },
+        ...overrides,
+      });
+
+    it('devuelve la oferta de cada tipo cuando hay de ambos', async () => {
+      const document = buildCreditPrice();
+      const biometric = biometricPrice();
+      catalogPriceRepository.find.mockResolvedValue([document, biometric]);
+
+      await expect(
+        service.findAvailableCreditOffers('free', personalOwner),
+      ).resolves.toEqual({
+        [CREDIT_TYPE_ENUM.DOCUMENT]: document,
+        [CREDIT_TYPE_ENUM.BIOMETRIC]: biometric,
+      });
+    });
+
+    it('deja en null el tipo sin oferta', async () => {
+      catalogPriceRepository.find.mockResolvedValue([biometricPrice()]);
+
+      const offers = await service.findAvailableCreditOffers(
+        'free',
+        personalOwner,
+      );
+
+      expect(offers[CREDIT_TYPE_ENUM.DOCUMENT]).toBeNull();
+      expect(offers[CREDIT_TYPE_ENUM.BIOMETRIC]).not.toBeNull();
+    });
+
+    it('sin precios devuelve null en ambos tipos', async () => {
+      catalogPriceRepository.find.mockResolvedValue([]);
+
+      await expect(
+        service.findAvailableCreditOffers('free', personalOwner),
+      ).resolves.toEqual({
+        [CREDIT_TYPE_ENUM.DOCUMENT]: null,
+        [CREDIT_TYPE_ENUM.BIOMETRIC]: null,
+      });
+    });
+
+    it('descarta el precio sin publicar en Stripe', async () => {
+      catalogPriceRepository.find.mockResolvedValue([
+        buildCreditPrice({ stripePriceId: null }),
+      ]);
+
+      const offers = await service.findAvailableCreditOffers(
+        'free',
+        personalOwner,
+      );
+
+      expect(offers[CREDIT_TYPE_ENUM.DOCUMENT]).toBeNull();
+    });
+
+    it('con dos ofertas vendibles del mismo tipo no elige ninguna y falla', async () => {
+      catalogPriceRepository.find.mockResolvedValue([
+        buildCreditPrice(),
+        buildCreditPrice({
+          id: 'catalog-price-credits-2',
+          stripePriceId: 'price_extra_doc_2',
+        }),
+        biometricPrice(),
+      ]);
+
+      await expect(
+        service.findAvailableCreditOffers('free', personalOwner),
+      ).rejects.toBeInstanceOf(DuplicateCreditOfferException);
+    });
+
+    it('no cuenta como duplicado una oferta que no aplica a la cuenta', async () => {
+      catalogPriceRepository.find.mockResolvedValue([
+        buildCreditPrice(),
+        // Sin publicar en Stripe: no es vendible.
+        buildCreditPrice({
+          id: 'catalog-price-credits-2',
+          stripePriceId: null,
+        }),
+        // De otra organización: fuera del alcance de la cuenta personal.
+        buildCreditPrice({
+          id: 'catalog-price-credits-3',
+          catalogItem: {
+            ...buildCreditPrice().catalogItem,
+            scopes: [
+              {
+                subjectType: CATALOG_SCOPE_SUBJECT_TYPE_ENUM.ORGANIZATION,
+                subjectId: 'otra-organizacion',
+              },
+            ],
+          },
+        }),
+        // Vencido.
+        buildCreditPrice({
+          id: 'catalog-price-credits-4',
+          effectiveTo: new Date(Date.now() - 60_000),
+        }),
+      ]);
+
+      const offers = await service.findAvailableCreditOffers(
+        'free',
+        personalOwner,
+      );
+
+      expect(offers[CREDIT_TYPE_ENUM.DOCUMENT]).toMatchObject({
+        id: 'catalog-price-credits-1',
+      });
     });
   });
 });

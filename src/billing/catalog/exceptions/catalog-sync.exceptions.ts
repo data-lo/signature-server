@@ -34,6 +34,29 @@ export class MissingDocumentPackMetadataException extends InternalServerErrorExc
 }
 
 /**
+ * Un precio de paquete de créditos se solaparía con otra oferta vigente del mismo tipo de crédito,
+ * del mismo plan y con alcances que coinciden: la cuenta tendría dos ofertas del mismo tipo.
+ *
+ * La regla es una oferta por tipo y cuenta. 500 para que Stripe reintente: el flujo para cambiar
+ * el precio de un paquete es archivar el anterior en Stripe; al llegar ese `price.updated` el
+ * reintento del precio nuevo pasa.
+ */
+export class ConflictingCreditOfferException extends InternalServerErrorException {
+  constructor(
+    stripePriceId: string,
+    creditType: string,
+    planType: string,
+    conflictingCatalogPriceIds: string[],
+  ) {
+    super(
+      `El precio de Stripe ${stripePriceId} sería una segunda oferta ${creditType} vigente para el plan '${planType}' ` +
+        `(en conflicto con catalog_prices ${conflictingCatalogPriceIds.join(', ')}). Archive el precio anterior en Stripe ` +
+        'o restrinja los alcances; el evento se reintentará.',
+    );
+  }
+}
+
+/**
  * La metadata restringe el paquete a un plan que no existe en `plans`. Guardarlo igual violaría
  * la llave foránea de `catalog_prices.eligible_plan_type`; dejarlo en null convertiría una
  * oferta restringida en una para todo el mundo, que es peor que no sincronizarla.

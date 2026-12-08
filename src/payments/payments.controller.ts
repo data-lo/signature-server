@@ -10,8 +10,12 @@ import { BaseResponse } from 'src/interfaces/api-response.dto';
 import { CreateSubscriptionCheckoutUseCase } from 'src/billing/checkout/create-subscription-checkout.use-case';
 import { CreateDocumentCreditCheckoutUseCase } from 'src/billing/checkout/create-document-credit-checkout.use-case';
 import type { DocumentCreditCheckoutResponse } from 'src/billing/checkout/create-document-credit-checkout.use-case';
-import { GetAvailableDocumentCreditOffersUseCase } from 'src/billing/credits/get-available-document-credit-offers.use-case';
-import type { DocumentCreditOfferResponse } from 'src/billing/credits/document-credit-offer.interface';
+import { GetAvailableCreditOffersUseCase } from 'src/billing/credits/get-available-credit-offers.use-case';
+import {
+  toLegacyDocumentCreditOffers,
+  type AvailableCreditOffersResponse,
+  type LegacyDocumentCreditOfferResponse,
+} from 'src/billing/credits/credit-offer.interface';
 import { CancelSubscriptionUseCase } from 'src/billing/subscriptions/cancel-subscription.use-case';
 import { ResumeSubscriptionUseCase } from 'src/billing/subscriptions/resume-subscription.use-case';
 import type { SubscriptionScheduleResponse } from 'src/billing/subscriptions/subscription-schedule.interface';
@@ -26,6 +30,7 @@ import { ApiCreateCheckoutSession } from './docs/api-create-checkout-session.doc
 import { ApiGetBillingState } from './docs/api-get-billing-state.docs';
 import { ApiCancelSubscription } from './docs/api-cancel-subscription.docs';
 import { ApiResumeSubscription } from './docs/api-resume-subscription.docs';
+import { ApiGetCreditOffers } from './docs/api-get-credit-offers.docs';
 import { ApiGetDocumentCreditOffers } from './docs/api-get-document-credit-offers.docs';
 import { ApiCreateDocumentCreditCheckout } from './docs/api-create-document-credit-checkout.docs';
 import { CreateDocumentCreditCheckoutDto } from './dto/create-document-credit-checkout.dto';
@@ -44,7 +49,7 @@ export class PaymentsController {
     private readonly getPublicStripePlans: GetPublicStripePlansUseCase,
     private readonly createSubscriptionCheckout: CreateSubscriptionCheckoutUseCase,
     private readonly getBillingAccess: GetBillingAccessUseCase,
-    private readonly getDocumentCreditOffers: GetAvailableDocumentCreditOffersUseCase,
+    private readonly getCreditOffers: GetAvailableCreditOffersUseCase,
     private readonly createDocumentCreditCheckout: CreateDocumentCreditCheckoutUseCase,
     private readonly cancelSubscription: CancelSubscriptionUseCase,
     private readonly resumeSubscription: ResumeSubscriptionUseCase,
@@ -99,7 +104,8 @@ export class PaymentsController {
   }
 
   /**
-   * Paquetes de documentos que la cuenta activa puede comprar, según su plan vigente.
+   * La oferta de cada tipo de crédito (`document`, `biometric`) que la cuenta activa puede comprar,
+   * según su plan vigente. Las dos llaves siempre llegan; `null` = sin oferta de ese tipo.
    *
    * Vive junto al resto del catálogo y la compra, y no bajo `billing/`, porque es exactamente eso:
    * el catálogo que se le puede vender a quien pregunta. La historia proponía `/billing/...`, pero
@@ -109,20 +115,44 @@ export class PaymentsController {
    * Lleva `X-Account-Id` porque el plan es de la CUENTA activa: el mismo usuario ve ofertas
    * distintas según esté trabajando en su cuenta personal o en una organización.
    */
+  @Get('credit-offers')
+  @ApiGetCreditOffers()
+  @RequirePermission(RESOURCE_KEY_ENUM.BILLING, ACTION_KEY_ENUM.READ)
+  async creditOffers(
+    @CurrentUser() user: JwtPayload,
+    @ActiveAccountId() accountId: string,
+  ): Promise<BaseResponse<AvailableCreditOffersResponse>> {
+    return {
+      success: true,
+      message: 'Ofertas de créditos obtenidas correctamente',
+      data: await this.getCreditOffers.execute({
+        userId: user.sub,
+        accountId,
+      }),
+    };
+  }
+
+  /**
+   * Las mismas ofertas que `credit-offers`, aplanadas en el arreglo del contrato anterior.
+   *
+   * @deprecated Sólo para la versión de la app que aún llama a esta ruta. Retirar cuando la app
+   *   desplegada use `GET /payments/credit-offers`.
+   */
   @Get('document-credit-offers')
   @ApiGetDocumentCreditOffers()
   @RequirePermission(RESOURCE_KEY_ENUM.BILLING, ACTION_KEY_ENUM.READ)
   async documentCreditOffers(
     @CurrentUser() user: JwtPayload,
     @ActiveAccountId() accountId: string,
-  ): Promise<BaseResponse<DocumentCreditOfferResponse[]>> {
+  ): Promise<BaseResponse<LegacyDocumentCreditOfferResponse[]>> {
+    const offers = await this.getCreditOffers.execute({
+      userId: user.sub,
+      accountId,
+    });
     return {
       success: true,
       message: 'Paquetes de documentos obtenidos correctamente',
-      data: await this.getDocumentCreditOffers.execute({
-        userId: user.sub,
-        accountId,
-      }),
+      data: toLegacyDocumentCreditOffers(offers),
     };
   }
 
