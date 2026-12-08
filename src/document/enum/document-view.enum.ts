@@ -30,6 +30,13 @@ export enum DOCUMENT_VIEW_ENUM {
    */
   CREATED_BY_ME = 'created_by_me',
 
+  /**
+   * Los que siguen circulando: ya se enviaron y su flujo no ha terminado (esperan aprobación,
+   * firmas o la resolución de una cancelación). Incluye los que esperan mi firma —también están en
+   * proceso— y deja fuera los borradores (`CREATED`, todavía no enviados) y los estados finales.
+   */
+  IN_PROGRESS = 'in_progress',
+
   /** Los que ya terminaron su flujo de firma, participe yo o los haya creado. */
   COMPLETED = 'completed',
 

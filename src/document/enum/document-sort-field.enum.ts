@@ -12,6 +12,12 @@ export enum DOCUMENT_SORT_FIELD_ENUM {
   SIGNED_AT = 'signedAt',
   FILE_NAME = 'fileName',
   STATUS = 'status',
+  /**
+   * Columna "Última actividad" de la bandeja: `documents.updated_at`. Se ordena aquí, sobre el
+   * conjunto completo filtrado, y no en el cliente: ordenar sólo la página visible dejaría fuera
+   * los documentos con actividad más reciente que estén en otra página.
+   */
+  LAST_ACTIVITY = 'lastActivityAt',
 }
 
 /** Dirección del ordenamiento; en mayúsculas porque es lo que espera TypeORM. */
