@@ -125,7 +125,7 @@ describe('ProcessDocumentSealingJobUseCase', () => {
     discard: jest.Mock;
   };
   let sealDocument: { create: jest.Mock; findByDocumentId: jest.Mock };
-  let sealSimple: { execute: jest.Mock };
+  let sealSimple: { execute: jest.Mock; executeBiometric: jest.Mock };
   let refresher: { refresh: jest.Mock };
   let sealApi: { getSealOperation: jest.Mock };
   let processor: ProcessDocumentSealingJobUseCase;
@@ -208,7 +208,10 @@ describe('ProcessDocumentSealingJobUseCase', () => {
       create: jest.fn().mockResolvedValue(SEAL),
       findByDocumentId: jest.fn(),
     };
-    sealSimple = { execute: jest.fn().mockResolvedValue(SEAL) };
+    sealSimple = {
+      execute: jest.fn().mockResolvedValue(SEAL),
+      executeBiometric: jest.fn().mockResolvedValue(SEAL),
+    };
     refresher = { refresh: jest.fn().mockResolvedValue(undefined) };
     sealApi = {
       getSealOperation: jest.fn().mockResolvedValue({ status: 'NOT_FOUND' }),
@@ -541,6 +544,27 @@ describe('ProcessDocumentSealingJobUseCase', () => {
 
       expect(sealSimple.execute).toHaveBeenCalledWith(simpleSnapshot);
       expect(sealDocument.create).not.toHaveBeenCalled();
+      expect(retryPendingSeal.execute).not.toHaveBeenCalled();
+    });
+
+    it('firma biométrica: envía la captura congelada y completa el trabajo', async () => {
+      const snapshot = {
+        sealType: SEALING_TYPE_ENUM.BIOMETRIC,
+        documentId: 'doc-1',
+        request: { signatures: [{ signatureImage: 'Y2FwdHVyYQ==' }] },
+      };
+      snapshots.load.mockResolvedValue(snapshot);
+      build(
+        claimedJob({
+          sealType: SEALING_TYPE_ENUM.BIOMETRIC,
+          phase: SEALING_PHASE_ENUM.GENERATING_SEAL,
+          requestObjectKey: SNAPSHOT_REF.objectKey,
+          requestHash: SNAPSHOT_REF.hash,
+        }),
+      );
+      await processor.execute('job-1', LEASE);
+      expect(sealSimple.executeBiometric).toHaveBeenCalledWith(snapshot);
+      expect(refresher.refresh).toHaveBeenCalledWith('doc-1', SEAL);
       expect(retryPendingSeal.execute).not.toHaveBeenCalled();
     });
 

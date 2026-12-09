@@ -10,8 +10,8 @@ import { SEALING_TYPE_ENUM } from '../enums/sealing-type.enum';
  * - Todos los firmantes con `FIEL` → `ADVANCED`.
  * - Todos con `SIMPLE`, o sin tipo (filas anteriores a que existiera la firma avanzada, que eran
  *   simples) → `SIMPLE`.
- * - Cualquier firmante `BIOMETRIC`, una mezcla de tipos o ningún firmante → `null`: no hay
- *   contrato de Seal Service para esa evidencia y el documento no genera trabajo.
+ * - Todos con `BIOMETRIC` → `BIOMETRIC`.
+ * - Una mezcla de tipos o ningún firmante → `null`.
  *
  * Exige `every`, igual que `isAdvancedSignatureDocument`, que elige la hoja de evidencia: un
  * documento se sella con el mismo flujo con el que se imprime su hoja.
@@ -22,7 +22,7 @@ import { SEALING_TYPE_ENUM } from '../enums/sealing-type.enum';
  * @example
  * ```ts
  * resolveSealingType([fielSigner, fielSigner]); // SEALING_TYPE_ENUM.ADVANCED
- * resolveSealingType([biometricSigner]); // null
+ * resolveSealingType([biometricSigner]); // SEALING_TYPE_ENUM.BIOMETRIC
  * ```
  */
 export function resolveSealingType(
@@ -44,6 +44,14 @@ export function resolveSealingType(
     signers.every((signer) => signer.signatureType === SIGNATURE_TYPE_ENUM.FIEL)
   ) {
     return SEALING_TYPE_ENUM.ADVANCED;
+  }
+
+  if (
+    signers.every(
+      (signer) => signer.signatureType === SIGNATURE_TYPE_ENUM.BIOMETRIC,
+    )
+  ) {
+    return SEALING_TYPE_ENUM.BIOMETRIC;
   }
 
   if (

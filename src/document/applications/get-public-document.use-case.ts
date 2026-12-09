@@ -122,7 +122,7 @@ export class GetPublicDocumentUseCase {
       BUCKET_TYPES_ENUM.FINALIZED_DOCUMENTS,
     );
 
-    // Un documento sin contrato de sellado (biométrico), o cuyo sellado sigue pendiente o falló, se
+    // Un documento sin contrato de sellado, o cuyo sellado sigue pendiente o falló, se
     // muestra sin constancia. La vista pública tiene que poder mostrarse igual en ese caso.
     const seal = await this.sealDocumentUseCase
       .findByDocumentId(document.id)

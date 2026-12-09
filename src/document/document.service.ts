@@ -17,6 +17,8 @@ import { CloseBiometricReservationsUseCase } from 'src/billing/credits/close-bio
 import { DOCUMENT_CLOSURE_REASON_ENUM } from 'src/billing/enums/document-closure-reason.enum';
 import { CollaboratorEntity } from './entities/collaborator.entity';
 import { UserEntity } from 'src/user/entities/user.entity';
+import { BiometricSignatureAttemptEntity } from 'src/biometric-signature/entities/biometric-signature-attempt.entity';
+import { BIOMETRIC_SIGNATURE_ATTEMPT_STATUS_ENUM } from 'src/biometric-signature/enums/biometric-signature-attempt-status.enum';
 import { SIGNING_CREDENTIAL_STATUS_ENUM } from 'src/user/enums/signing-credential-status.enum';
 
 // DTOs
@@ -563,6 +565,43 @@ export class DocumentService {
   ): Promise<PublicSignerData> {
     const advancedSignature = collaborator.advancedSignature;
 
+    if (collaborator.signatureType === SIGNATURE_TYPE_ENUM.BIOMETRIC) {
+      const attempt = await this.documentRepository.manager
+        .getRepository(BiometricSignatureAttemptEntity)
+        .findOne({
+          where: {
+            documentId,
+            collaboratorId: collaborator.id,
+            status: BIOMETRIC_SIGNATURE_ATTEMPT_STATUS_ENUM.APPROVED,
+          },
+          order: { completedAt: 'DESC' },
+        });
+      let imageBase64: string | null = null;
+      if (attempt?.livenessImageKey) {
+        const bytes = await this.minioService.getSensitiveObject(
+          BUCKET_TYPES_ENUM.IDENTITY_DOCUMENTS,
+          attempt.livenessImageKey,
+        );
+        try {
+          imageBase64 = bytes.toString('base64');
+        } finally {
+          bytes.fill(0);
+        }
+      }
+      return {
+        id: collaborator.id,
+        name: collaboratorDisplayName(collaborator),
+        signatureType: SIGNATURE_TYPE_ENUM.BIOMETRIC,
+        signatureTypeLabel: 'Firma biométrica',
+        legalBacking: SIMPLE_SIGNATURE_BACKING_LABEL,
+        ipAddress: collaborator.ipAddress,
+        signedAt: toIsoStringOrNull(collaborator.resolvedAt),
+        otpCode: null,
+        certificateSerialNumber: null,
+        electronicSignature: imageBase64,
+      };
+    }
+
     if (collaborator.signatureType === SIGNATURE_TYPE_ENUM.FIEL) {
       return {
         id: collaborator.id,
@@ -979,11 +1018,10 @@ export class DocumentService {
    *
    *  - Firma simple: la rúbrica del firmante, tomada del snapshot inmutable del momento de firmar
    *    (ver `signatureSnapshotObjectKey`), no de su perfil en vivo.
-   *  - Firma avanzada (e.firma): un código QR que lleva a la verificación pública del documento
-   *    (ver `SignatureQrService`). Su evidencia es criptográfica y no produce ninguna imagen, así
-   *    que antes su espacio quedaba vacío.
+   *  - Firma avanzada y biométrica: un código QR que lleva a la verificación pública del
+   *    documento y señala al firmante (ver `SignatureQrService`).
    *
-   * El QR se genera únicamente cuando la firma avanzada YA se completó: mientras el firmante siga
+   * El QR se genera únicamente cuando la firma YA se completó: mientras el firmante siga
    * pendiente no hay firma que consultar, así que no se dibuja nada y su espacio sigue libre.
    */
   /**
@@ -1008,7 +1046,10 @@ export class DocumentService {
     document: DocumentEntity,
     collaborator: CollaboratorEntity,
   ): Promise<Buffer | null> {
-    if (collaborator.signatureType === SIGNATURE_TYPE_ENUM.FIEL) {
+    if (
+      collaborator.signatureType === SIGNATURE_TYPE_ENUM.FIEL ||
+      collaborator.signatureType === SIGNATURE_TYPE_ENUM.BIOMETRIC
+    ) {
       if (collaborator.status !== COLLABORATOR_STATUS_ENUM.SIGNED) {
         return null;
       }
@@ -1016,17 +1057,6 @@ export class DocumentService {
       return this.signatureQrService.generateAdvancedSignaturePng(
         this.toAdvancedSignatureQrData(document, collaborator),
       );
-    }
-
-    /**
-     * La firma biométrica no tiene rúbrica que estampar: el firmante no subió imagen de firma y no
-     * se le pide. Sin esta salida, el camino de firma simple de abajo buscaba la rúbrica del perfil
-     * (`signatureId` nulo) y tumbaba la finalización del documento entero. Qué marca visual debe
-     * llevar —si alguna— está por definirse; hasta entonces su evidencia vive en
-     * `biometric_signature_attempts` y en la hoja de firmas.
-     */
-    if (collaborator.signatureType === SIGNATURE_TYPE_ENUM.BIOMETRIC) {
-      return null;
     }
 
     // Los firmantes siempre tienen cuenta de plataforma (accountId no-nulo): solo watchers
@@ -1151,6 +1181,16 @@ export class DocumentService {
       if (sealType === SEALING_TYPE_ENUM.SIMPLE) {
         ({ frozenRequest, blocker } =
           await this.freezeSimpleSealingRequest(document));
+      } else if (sealType === SEALING_TYPE_ENUM.BIOMETRIC) {
+        frozenRequest =
+          await this.sealingRequestSnapshots.freezeBiometricRequest(
+            {
+              documentId: document.id,
+              originalHash: document.originalHash,
+              signedHash: document.signedHash,
+            },
+            signerCollaborators,
+          );
       }
 
       const job = await this.documentRepository.manager.transaction(
@@ -1170,7 +1210,7 @@ export class DocumentService {
             : null;
 
           // Con la última firma, el estado depende de la certificación: sin contrato de sellado
-          // (p. ej. biométrico) termina aquí; con él, sigue el trabajo —en proceso o, si nació
+          // (por ejemplo, una mezcla de tipos) termina aquí; con él, sigue el trabajo —en proceso o, si nació
           // bloqueado, requiere atención—.
           document.status = registered
             ? documentStatusForSealingJob(registered.job.status)

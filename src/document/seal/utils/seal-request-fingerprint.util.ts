@@ -2,6 +2,7 @@ import { createHash } from 'crypto';
 
 import type { SealDocumentDto } from '../dto/seal-document.dto';
 import type { SimpleSignatureDTO } from '../dto/simple-signature.dto';
+import type { BiometricSealRequest } from '../interfaces/sealing-request-snapshot.interface';
 
 /** Versión del formato de la clave; súbela sólo si cambia lo que identifica a una operación. */
 export const SEAL_IDEMPOTENCY_KEY_VERSION = 'v1';
@@ -79,6 +80,18 @@ export function fingerprintSimpleSealRequest(
     ...dto,
     signatures: [...dto.signatures].sort(
       (a, b) => compare(a.curp, b.curp) || compare(a.signedAt, b.signedAt),
+    ),
+  };
+  return fingerprint(dto.documentId, payload);
+}
+
+export function fingerprintBiometricSealRequest(
+  dto: BiometricSealRequest,
+): SealRequestFingerprint<BiometricSealRequest> {
+  const payload = {
+    ...dto,
+    signatures: [...dto.signatures].sort((a, b) =>
+      compare(a.collaboratorId, b.collaboratorId),
     ),
   };
   return fingerprint(dto.documentId, payload);

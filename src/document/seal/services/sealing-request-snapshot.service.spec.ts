@@ -88,6 +88,25 @@ describe('SealingRequestSnapshotService', () => {
   /** Lo que se "guardó" en MinIO, por llave. */
   let stored: Map<string, Buffer>;
 
+  it('congela para sellado los mismos bytes de la captura biométrica', async () => {
+    const attemptRepo = {
+      findOne: jest.fn().mockResolvedValue({ livenessImageKey: 'live.jpg' }),
+    };
+    (documentRepository as any).manager = {
+      getRepository: jest.fn().mockReturnValue(attemptRepo),
+    };
+    stored.set('live.jpg', Buffer.from('captura'));
+    const reference = await service.freezeBiometricRequest(HASHES, signers);
+    const snapshot = JSON.parse(
+      stored.get(reference.objectKey)!.toString('utf8'),
+    );
+    expect(snapshot.sealType).toBe(SEALING_TYPE_ENUM.BIOMETRIC);
+    expect(snapshot.request.signatures[0].signatureImage).toBe(
+      Buffer.from('captura').toString('base64'),
+    );
+    expect(snapshot.request.signedHash).toBe(HASHES.signedHash);
+  });
+
   beforeEach(() => {
     signers = [buildSimpleSigner()];
     stored = new Map();

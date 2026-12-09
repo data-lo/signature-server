@@ -81,6 +81,7 @@ describe('ProcessBiometricSignatureResultUseCase', () => {
       documentRepository as never,
       signDocument as never,
       finalizeCredits as never,
+      { store: jest.fn().mockResolvedValue('biometric/liveness.jpg') } as never,
     );
   });
 

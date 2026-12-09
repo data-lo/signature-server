@@ -19,6 +19,7 @@ import {
   toBiometricDecisionEvidence,
 } from '../didit/biometric-decision-evidence.mapper';
 import { toBiometricVendorData } from '../didit/biometric-signature-didit.service';
+import { BiometricLivenessImageService } from '../services/biometric-liveness-image.service';
 
 /**
  * Vocabulario de Didit → estado del intento. Claves normalizadas (minúsculas, sin espacios ni
@@ -78,6 +79,7 @@ export class ProcessBiometricSignatureResultUseCase {
     private readonly documentRepository: Repository<DocumentEntity>,
     private readonly signDocument: SignDocumentUseCase,
     private readonly finalizeCredits: FinalizeBiometricSignatureCreditsUseCase,
+    private readonly livenessImage: BiometricLivenessImageService,
   ) {}
 
   /**
@@ -183,6 +185,7 @@ export class ProcessBiometricSignatureResultUseCase {
       return;
     }
 
+    const livenessImageKey = await this.livenessImage.store(attempt);
     const approval = await this.attemptRepository.update(
       {
         id: attempt.id,
@@ -191,6 +194,7 @@ export class ProcessBiometricSignatureResultUseCase {
       {
         status: BIOMETRIC_SIGNATURE_ATTEMPT_STATUS_ENUM.APPROVED,
         decision: evidence,
+        livenessImageKey,
         failureReason: null,
         completedAt: new Date(),
       },

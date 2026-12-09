@@ -19,6 +19,7 @@ import { SealDocumentResponse } from '../interfaces/seal-document-response.inter
 import {
   FrozenSimpleSignerEvidence,
   SimpleSealingRequestSnapshot,
+  BiometricSealingRequestSnapshot,
 } from '../interfaces/sealing-request-snapshot.interface';
 import { IDENTITY_DOCUMENT_TYPE_ENUM } from 'src/user/enums/identity-document-type.enum';
 import { resolveSignerIdentityDocumentKeys } from '../utils/identity-document-images.util';
@@ -63,6 +64,15 @@ export class SendCompletedSimpleSignatureToSealUseCase {
     private readonly minioService: MinioService,
     private readonly sealApiService: SealApiService,
   ) {}
+
+  async executeBiometric(
+    snapshot: BiometricSealingRequestSnapshot,
+  ): Promise<SealEntity> {
+    const response = await this.sealApiService.sendBiometricSignatures(
+      snapshot.request,
+    );
+    return this.persistSeal(snapshot.documentId, response);
+  }
 
   /**
    * Arma el envío desde el snapshot, lo manda a Seal Service y guarda la constancia.

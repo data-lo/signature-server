@@ -167,6 +167,10 @@ export class BiometricSignatureAttemptEntity {
   @Column({ type: 'jsonb', nullable: true })
   decision: BiometricDecisionEvidence | null;
 
+  /** Captura de la prueba de vida de esta firma, en el bucket privado de identidad. */
+  @Column({ name: 'liveness_image_key', type: 'varchar', nullable: true })
+  livenessImageKey: string | null;
+
   /** Motivo legible del rechazo, del error del proveedor o de por qué no se pudo firmar. */
   @Column({ name: 'failure_reason', type: 'text', nullable: true })
   failureReason: string | null;
