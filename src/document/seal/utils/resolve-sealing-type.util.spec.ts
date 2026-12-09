@@ -21,6 +21,11 @@ describe('resolveSealingType', () => {
       SEALING_TYPE_ENUM.ADVANCED,
     ],
     [
+      'todos BIOMETRIC',
+      [signer(SIGNATURE_TYPE_ENUM.BIOMETRIC)],
+      SEALING_TYPE_ENUM.BIOMETRIC,
+    ],
+    [
       'todos SIMPLE',
       [signer(SIGNATURE_TYPE_ENUM.SIMPLE)],
       SEALING_TYPE_ENUM.SIMPLE,
@@ -40,10 +45,6 @@ describe('resolveSealingType', () => {
   });
 
   it.each([
-    [
-      'biométrica: no tiene contrato de sellado',
-      [signer(SIGNATURE_TYPE_ENUM.BIOMETRIC)],
-    ],
     [
       'mezcla FIEL y SIMPLE',
       [signer(SIGNATURE_TYPE_ENUM.FIEL), signer(SIGNATURE_TYPE_ENUM.SIMPLE)],

@@ -147,7 +147,7 @@ export class PublicSignerData {
   @ApiProperty({
     example: 'MEUCIQDf...',
     description:
-      'Firma electrónica en base64 (`advancedSignature.signatureBase64`). SOLO en firma avanzada; null en firma simple.',
+      'Firma criptográfica en Base64 para e.firma, o imagen de la prueba de vida en Base64 para firma biométrica; null si no hay evidencia.',
     nullable: true,
   })
   electronicSignature: string | null;

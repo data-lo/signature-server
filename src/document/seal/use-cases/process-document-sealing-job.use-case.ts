@@ -377,6 +377,10 @@ export class ProcessDocumentSealingJobUseCase {
       return this.sealSimpleSignatures.execute(snapshot);
     }
 
+    if (snapshot.sealType === SEALING_TYPE_ENUM.BIOMETRIC) {
+      return this.sealSimpleSignatures.executeBiometric(snapshot);
+    }
+
     try {
       return await this.sealDocument.create(snapshot.request);
     } catch (error) {

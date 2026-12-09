@@ -73,6 +73,28 @@ export interface AdvancedSealingRequestSnapshot {
   request: SealDocumentDto;
 }
 
+export interface BiometricSealRequest {
+  documentId: string;
+  originalHash: string;
+  signedHash: string;
+  signatures: Array<{
+    collaboratorId: string;
+    name: string;
+    email: string;
+    signedAt: string;
+    signatureImage: string;
+  }>;
+}
+
+export interface BiometricSealingRequestSnapshot {
+  version: typeof SEALING_REQUEST_SNAPSHOT_VERSION;
+  sealType: SEALING_TYPE_ENUM.BIOMETRIC;
+  documentId: string;
+  frozenAt: string;
+  request: BiometricSealRequest;
+}
+
 export type SealingRequestSnapshot =
   | SimpleSealingRequestSnapshot
-  | AdvancedSealingRequestSnapshot;
+  | AdvancedSealingRequestSnapshot
+  | BiometricSealingRequestSnapshot;
