@@ -91,7 +91,21 @@ export class OrganizationMemberData {
   @ApiProperty({ example: 'usuario@mail.com' })
   email: string;
 
-  @ApiProperty({ example: 'XAXX010101000', nullable: true })
+  @ApiProperty({
+    example: 'XAXX010101000',
+    nullable: true,
+    description:
+      'Identificador fiscal del miembro (personal_information.tax_id; en México, el RFC).',
+  })
+  taxId: string | null;
+
+  /** @deprecated Usar `taxId`. */
+  @ApiProperty({
+    example: 'XAXX010101000',
+    nullable: true,
+    deprecated: true,
+    description: 'Obsoleto: alias de taxId durante la transición.',
+  })
   rfc: string | null;
 
   @ApiProperty({ type: OrganizationMemberRole, nullable: true })

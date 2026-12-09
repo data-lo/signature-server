@@ -18,6 +18,7 @@ import { ACCOUNT_STATUS_ENUM } from './enums/account-status.enum';
 import { OrganizationInvitationEventsProducer } from 'src/kafka/organization-invitation.producer';
 import { OrganizationMemberEventsProducer } from 'src/kafka/organization-member.producer';
 import { isDuplicateMembershipError } from './exceptions/organization.exceptions';
+import { normalizePersonalIdentifier } from 'src/user/utils/personal-identifiers.util';
 
 const INVITATION_EXPIRY_MS = 7 * 24 * 60 * 60 * 1000; // 7 días — sin precedente en el repo, valor razonable para un enlace de invitación por correo.
 
@@ -30,7 +31,7 @@ interface CreateInvitationParams {
 
 /**
  * Historia [STORY] Eventos Kafka, Email (SendGrid) y Miembros (/join). El token de la
- * invitación ES la credencial de autorización de `acceptByRfc` — se acepta sin JWT a propósito
+ * invitación ES la credencial de autorización de `acceptByTaxId` — se acepta sin JWT a propósito
  * (el invitado puede no tener sesión iniciada todavía, ver Escenario 5 de la historia). La
  * identidad se resuelve por RFC, no por igualdad de email contra la invitación: el correo al
  * que se mandó la invitación es solo el canal de entrega, no necesariamente el email con el que
@@ -98,16 +99,30 @@ export class OrganizationInvitationService {
     });
   }
 
-  /** Usuario dueño de ese RFC, exigiendo que exista. El RFC se guarda en mayúsculas. */
-  async findUserByRfcOrFail(rfc: string): Promise<UserEntity> {
+  /**
+   * Usuario dueño de ese identificador fiscal, exigiendo que exista. Se guarda en mayúsculas.
+   *
+   * @param taxId - Identificador fiscal (en México, el RFC) tal como se capturó.
+   * @returns El usuario con su información personal.
+   *
+   * @throws {NotFoundException} Si ninguna ficha tiene ese identificador.
+   *
+   * @example
+   * ```ts
+   * const user = await service.findUserByTaxIdOrFail('xaxx010101000');
+   * ```
+   */
+  async findUserByTaxIdOrFail(taxId: string): Promise<UserEntity> {
     const user = await this.userRepository.findOne({
-      where: { personalInformation: { rfc: rfc.toUpperCase() } },
+      where: {
+        personalInformation: { taxId: normalizePersonalIdentifier(taxId) },
+      },
       relations: { personalInformation: true },
     });
 
     if (!user) {
       throw new NotFoundException(
-        'No existe ningún usuario registrado con ese RFC',
+        'No existe ningún usuario registrado con ese RFC o identificador fiscal',
       );
     }
 
@@ -115,7 +130,7 @@ export class OrganizationInvitationService {
   }
 
   /**
-   * Consuma una invitación para la persona dueña de ese RFC: el ÚNICO camino por el que alguien
+   * Consuma una invitación para la persona dueña de ese identificador fiscal: el ÚNICO camino por el que alguien
    * se une a una organización desde una invitación.
    *
    * Sirve a los dos casos del flujo de `/join` con el mismo código: quien ya tenía cuenta, y
@@ -124,29 +139,31 @@ export class OrganizationInvitationService {
    * que permite que un fallo aquí no toque la cuenta recién creada, y que la persona pueda unirse
    * después con una invitación nueva.
    *
-   * **La identidad se resuelve por RFC y NO se compara el correo de la invitación con el del
+   * **La identidad se resuelve por identificador fiscal y NO se compara el correo de la invitación con el del
    * usuario.** El correo al que se mandó el enlace es sólo el canal de entrega: la persona puede
    * tener su cuenta registrada con otro correo (el personal, por ejemplo).
    *
    * @param token - Token de la invitación, tal como viaja en el enlace del correo.
-   * @param rfc - RFC con el que la persona se identifica; se compara en mayúsculas.
+   * @param taxId - Identificador fiscal (en México, el RFC) con el que la persona se identifica;
+   *   se compara en mayúsculas.
    * @returns Nada: la membresía queda creada y la invitación en `ACCEPTED`.
    *
-   * @throws {NotFoundException} (404) Si el token no existe, o si no hay usuario con ese RFC.
+   * @throws {NotFoundException} (404) Si el token no existe, o si no hay usuario con ese
+   *   identificador fiscal.
    * @throws {ConflictException} (409) Si la invitación ya se usó, o la persona ya es miembro
    *   activo de esa organización.
    * @throws {GoneException} (410) Si la invitación expiró.
    *
    * @example
    * ```ts
-   * await organizationInvitationService.acceptByRfc(token, 'XAXX010101000');
+   * await organizationInvitationService.acceptByTaxId(token, 'XAXX010101000');
    * ```
    */
-  async acceptByRfc(token: string, rfc: string): Promise<void> {
+  async acceptByTaxId(token: string, taxId: string): Promise<void> {
     const invitation = await this.resolveInvitation(token);
     this.assertPending(invitation);
 
-    const user = await this.findUserByRfcOrFail(rfc);
+    const user = await this.findUserByTaxIdOrFail(taxId);
 
     await this.finalizeAcceptance(invitation, user);
   }

@@ -174,7 +174,7 @@ describe('OrganizationInvitationService', () => {
     });
   });
 
-  describe('acceptByRfc', () => {
+  describe('acceptByTaxId', () => {
     /** Usuario con cuenta registrada con un correo DISTINTO al de la invitación. */
     const PERSONAL_EMAIL_USER = {
       id: 'user-2',
@@ -192,7 +192,7 @@ describe('OrganizationInvitationService', () => {
       userRepository.findOne.mockResolvedValue(PERSONAL_EMAIL_USER);
       accountRepository.findOne.mockResolvedValue(null);
 
-      await service.acceptByRfc('token-1', 'XAXX010101000');
+      await service.acceptByTaxId('token-1', 'XAXX010101000');
 
       expect(accountRepository.save).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -209,10 +209,10 @@ describe('OrganizationInvitationService', () => {
       userRepository.findOne.mockResolvedValue(PERSONAL_EMAIL_USER);
       accountRepository.findOne.mockResolvedValue(null);
 
-      await service.acceptByRfc('token-1', 'xaxx010101000');
+      await service.acceptByTaxId('token-1', 'xaxx010101000');
 
       expect(userRepository.findOne).toHaveBeenCalledWith({
-        where: { personalInformation: { rfc: 'XAXX010101000' } },
+        where: { personalInformation: { taxId: 'XAXX010101000' } },
         relations: { personalInformation: true },
       });
     });
@@ -223,7 +223,7 @@ describe('OrganizationInvitationService', () => {
       userRepository.findOne.mockResolvedValue(PERSONAL_EMAIL_USER);
       accountRepository.findOne.mockResolvedValue(null);
 
-      await service.acceptByRfc('token-1', 'XAXX010101000');
+      await service.acceptByTaxId('token-1', 'XAXX010101000');
 
       expect(invitationRepository.save).toHaveBeenCalledWith(
         expect.objectContaining({ status: INVITATION_STATUS_ENUM.ACCEPTED }),
@@ -235,7 +235,7 @@ describe('OrganizationInvitationService', () => {
       userRepository.findOne.mockResolvedValue(null);
 
       await expect(
-        service.acceptByRfc('token-1', 'XAXX010101000'),
+        service.acceptByTaxId('token-1', 'XAXX010101000'),
       ).rejects.toThrow(NotFoundException);
       expect(accountRepository.save).not.toHaveBeenCalled();
     });
@@ -244,7 +244,7 @@ describe('OrganizationInvitationService', () => {
       invitationRepository.findOne.mockResolvedValue(null);
 
       await expect(
-        service.acceptByRfc('token-inexistente', 'XAXX010101000'),
+        service.acceptByTaxId('token-inexistente', 'XAXX010101000'),
       ).rejects.toThrow(NotFoundException);
     });
 
@@ -254,7 +254,7 @@ describe('OrganizationInvitationService', () => {
       );
 
       await expect(
-        service.acceptByRfc('token-1', 'XAXX010101000'),
+        service.acceptByTaxId('token-1', 'XAXX010101000'),
       ).rejects.toThrow(ConflictException);
       expect(accountRepository.save).not.toHaveBeenCalled();
     });
@@ -266,7 +266,7 @@ describe('OrganizationInvitationService', () => {
       );
 
       await expect(
-        service.acceptByRfc('token-1', 'XAXX010101000'),
+        service.acceptByTaxId('token-1', 'XAXX010101000'),
       ).rejects.toThrow(GoneException);
       expect(accountRepository.save).not.toHaveBeenCalled();
     });
@@ -277,7 +277,7 @@ describe('OrganizationInvitationService', () => {
       accountRepository.findOne.mockResolvedValue({ id: 'existing-account' });
 
       await expect(
-        service.acceptByRfc('token-1', 'XAXX010101000'),
+        service.acceptByTaxId('token-1', 'XAXX010101000'),
       ).rejects.toThrow(ConflictException);
       expect(accountRepository.save).not.toHaveBeenCalled();
     });

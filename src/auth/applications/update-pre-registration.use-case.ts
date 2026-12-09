@@ -10,6 +10,7 @@ import { SignupPendingVerificationData } from 'src/user/interfaces/response/sign
 import { UserService } from 'src/user/user.service';
 
 import { UpdatePreRegistrationDto } from '../dto/update-pre-registration.dto';
+import { resolveTaxIdInput } from 'src/user/utils/personal-identifiers.util';
 
 /**
  * `PATCH /auth/pre-registration`: corrige los datos de un registro que todavía no verifica su
@@ -58,7 +59,8 @@ export class UpdatePreRegistrationUseCase {
       firstName: dto.firstName,
       lastName: dto.lastName,
       nationalId: dto.nationalId,
-      rfc: dto.rfc,
+      taxId: resolveTaxIdInput(dto),
+      country: dto.country,
     });
   }
 }

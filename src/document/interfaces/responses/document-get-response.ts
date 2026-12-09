@@ -89,7 +89,16 @@ export class DocumentGetData {
     example: 'SARA850315HN2',
     nullable: true,
     description:
-      'RFC de quien creó el documento (personal_information.rfc). Null si el creador todavía no lo registró.',
+      'Identificador fiscal de quien creó el documento (personal_information.tax_id; en México, el RFC). Null si el creador todavía no lo registró.',
+  })
+  creatorTaxId: string | null;
+
+  /** @deprecated Usar `creatorTaxId`. */
+  @ApiProperty({
+    example: 'SARA850315HN2',
+    nullable: true,
+    deprecated: true,
+    description: 'Obsoleto: alias de creatorTaxId durante la transición.',
   })
   creatorRfc: string | null;
 

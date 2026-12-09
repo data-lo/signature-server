@@ -17,6 +17,7 @@ import { AcceptInvitationDto } from './dto/accept-invitation.dto';
 // Docs
 import { ApiGetInvitationPreview } from './docs/api-get-invitation-preview.docs';
 import { ApiAcceptInvitation } from './docs/api-accept-invitation.docs';
+import { resolveTaxIdInput } from 'src/user/utils/personal-identifiers.util';
 
 /**
  * Rutas públicas (sin JWT ni x-api-key, ver SkipJwtAuth) consumidas desde /join antes de que
@@ -42,6 +43,10 @@ export class OrganizationInvitationsController {
   @SkipJwtAuth()
   @ApiAcceptInvitation()
   accept(@Param('token') token: string, @Body() dto: AcceptInvitationDto) {
-    return this.acceptInvitation.execute(token, dto.rfc);
+    // `taxId`, o el obsoleto `rfc` de un cliente anterior; el DTO exige uno de los dos.
+    return this.acceptInvitation.execute(
+      token,
+      resolveTaxIdInput(dto) as string,
+    );
   }
 }

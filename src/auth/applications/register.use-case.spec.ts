@@ -31,7 +31,7 @@ describe('RegisterUseCase', () => {
     lastName: 'Gómez',
     email: 'ana@empresa.com',
     nationalId: 'GOMA900101MDFRNN01',
-    rfc: 'GOMA900101XYZ',
+    taxId: 'GOMA900101XYZ',
     password: 'mi gato duerme en la azotea',
     confirmPassword: 'mi gato duerme en la azotea',
     turnstileToken: '0.token-del-widget',
@@ -81,6 +81,20 @@ describe('RegisterUseCase', () => {
     );
     expect(userService.createFromSignup).toHaveBeenCalledWith(
       dto,
+      'hashed-pw',
+      { acceptedAt: expect.any(Date), version: '2026-12' },
+    );
+  });
+
+  /** Transición: un cliente anterior todavía manda el identificador fiscal en `rfc`. */
+  it('acepta el campo obsoleto rfc y lo entrega como taxId', async () => {
+    const { taxId: _taxId, ...withoutTaxId } = dto;
+    const legacyDto = { ...withoutTaxId, rfc: 'GOMA900101XYZ' };
+
+    await useCase.execute(legacyDto as never);
+
+    expect(userService.createFromSignup).toHaveBeenCalledWith(
+      expect.objectContaining({ taxId: 'GOMA900101XYZ' }),
       'hashed-pw',
       { acceptedAt: expect.any(Date), version: '2026-12' },
     );

@@ -176,7 +176,7 @@ describe('API de integración de documentos (e2e)', () => {
     isActive = true,
   ): Promise<void> {
     const [info] = await dataSource.query(
-      `INSERT INTO personal_information (name, last_name, curp) VALUES ($1, 'E2E', $2) RETURNING id`,
+      `INSERT INTO personal_information (name, last_name, national_id) VALUES ($1, 'E2E', $2) RETURNING id`,
       [userKey, `CURP${userKey}`.slice(0, 18)],
     );
     const [user] = await dataSource.query(
@@ -1238,13 +1238,13 @@ describe('API de integración de documentos (e2e)', () => {
         });
         // Nace con su ficha (sin CURP): el webhook aprobado de Didit guarda ahí la INE.
         const [personalInformation] = await dataSource.query(
-          `SELECT name, last_name, curp FROM personal_information WHERE id = $1`,
+          `SELECT name, last_name, national_id FROM personal_information WHERE id = $1`,
           [user.personal_information_id],
         );
         expect(personalInformation).toEqual({
           name: 'Nora',
           last_name: 'Nueva',
-          curp: null,
+          national_id: null,
         });
         const accounts = await accountsOf(user.id);
         expect(accounts).toEqual([

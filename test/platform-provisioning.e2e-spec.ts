@@ -529,7 +529,8 @@ describe('Aprovisionamiento interno de cuentas Enterprise (e2e)', () => {
       );
 
       const [user] = await dataSource.query(
-        `SELECT u.lifecycle_status, u.password, u.national_id, p.curp
+        `SELECT u.lifecycle_status, u.password, u.national_id,
+                p.national_id AS personal_national_id
          FROM users u JOIN personal_information p ON p.id = u.personal_information_id
          WHERE u.id = $1`,
         [provisioned.ownerUserId],
@@ -539,7 +540,7 @@ describe('Aprovisionamiento interno de cuentas Enterprise (e2e)', () => {
         lifecycle_status: 'PROVISIONED',
         password: null,
         national_id: null,
-        curp: null,
+        personal_national_id: null,
       });
 
       const [membership] = await dataSource.query(
@@ -727,7 +728,7 @@ describe('Aprovisionamiento interno de cuentas Enterprise (e2e)', () => {
 
     it('rechaza con 409 el correo de un usuario registrado (ACTIVE), sin crear nada', async () => {
       const [info] = await dataSource.query(
-        `INSERT INTO personal_information (name, last_name, curp) VALUES ('Beto', 'E2E', 'CURPBETOE2E0000000') RETURNING id`,
+        `INSERT INTO personal_information (name, last_name, national_id) VALUES ('Beto', 'E2E', 'CURPBETOE2E0000000') RETURNING id`,
       );
       await dataSource.query(
         `INSERT INTO users (first_name, last_name, email, roles, national_id, password, personal_information_id)

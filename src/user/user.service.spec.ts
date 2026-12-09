@@ -1,7 +1,8 @@
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getDataSourceToken, getRepositoryToken } from '@nestjs/typeorm';
-import { UserService } from './user.service';
+import { UserService, withPersonalIdentifierAliases } from './user.service';
+import { toPersonalInformationData } from './interfaces/response/personal-information-response';
 import { UserEntity } from './entities/user.entity';
 import { PersonalInformationEntity } from './entities/personal-information.entity';
 import { SignatureService } from 'src/signature/signature.service';
@@ -139,8 +140,8 @@ describe('UserService', () => {
       expect(personalInformation.create).toHaveBeenCalledWith({
         name: 'Ana',
         lastName: 'López',
-        curp: null,
-        rfc: null,
+        nationalId: null,
+        taxId: null,
       });
       expect(users.create).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -200,7 +201,7 @@ describe('UserService', () => {
       email: 'Juan.Perez@Empresa.com',
       roles: [UserRoles.SIGNER],
       nationalId: 'PELJ850101HDFRNN08',
-      rfc: 'PELJ850101ABC',
+      taxId: 'PELJ850101ABC',
     };
 
     it('guarda usuario e información personal en una sola transacción, normalizados', async () => {
@@ -262,14 +263,14 @@ describe('UserService', () => {
       ).rejects.toThrow(ConflictException);
     });
 
-    it('assertRfcNotTaken rechaza si ya existe información personal con ese RFC', async () => {
+    it('assertTaxIdNotTaken rechaza si ya existe información personal con ese RFC', async () => {
       personalInformationRepository.findOne.mockResolvedValue({
         id: 'other-personal-info',
       });
 
-      await expect(service.assertRfcNotTaken('PELJ850101ABC')).rejects.toThrow(
-        ConflictException,
-      );
+      await expect(
+        service.assertTaxIdNotTaken('PELJ850101ABC'),
+      ).rejects.toThrow(ConflictException);
     });
   });
 
@@ -279,7 +280,7 @@ describe('UserService', () => {
       lastName: 'Gómez',
       email: 'ana@empresa.com',
       nationalId: 'GOMA900101MDFRNN01',
-      rfc: 'GOMA900101XYZ',
+      taxId: 'GOMA900101XYZ',
     };
     /** La que arma `TermsAcceptanceService` en el registro: fecha y versión del servidor. */
     const termsAcceptance = {
@@ -352,9 +353,81 @@ describe('UserService', () => {
         const [personalInformation, user] =
           queryRunner.manager.create.mock.calls.map(([, data]) => data);
 
-        expect(personalInformation.curp).toBe('GOMA900101MDFRNN01');
-        expect(personalInformation.rfc).toBe('GOMA900101XYZ');
+        expect(personalInformation.nationalId).toBe('GOMA900101MDFRNN01');
+        expect(personalInformation.taxId).toBe('GOMA900101XYZ');
         expect(user.nationalId).toBe('GOMA900101MDFRNN01');
+      });
+    });
+
+    describe('identificadores por país', () => {
+      function givenFreeIdentifiers() {
+        userRepository.findOne
+          .mockResolvedValueOnce(null)
+          .mockResolvedValueOnce(null);
+        personalInformationRepository.findOne.mockResolvedValue(null);
+      }
+
+      function savedPersonalInformation() {
+        return queryRunner.manager.create.mock.calls[0][1];
+      }
+
+      it('guarda nationalId, taxId y country MX por omisión', async () => {
+        givenFreeIdentifiers();
+
+        await service.createFromSignup(
+          {
+            ...dto,
+            nationalId: 'goma900101mdfrnn01',
+            taxId: ' goma900101xyz ',
+          },
+          'hashed-password',
+          termsAcceptance,
+        );
+
+        expect(savedPersonalInformation()).toEqual(
+          expect.objectContaining({
+            nationalId: 'GOMA900101MDFRNN01',
+            taxId: 'GOMA900101XYZ',
+            country: 'MX',
+          }),
+        );
+      });
+
+      it('guarda el país indicado, normalizado', async () => {
+        givenFreeIdentifiers();
+
+        await service.createFromSignup(
+          {
+            ...dto,
+            nationalId: '12.345.678-5',
+            taxId: '12.345.678-5',
+            country: 'cl',
+          },
+          'hashed-password',
+          termsAcceptance,
+        );
+
+        expect(savedPersonalInformation()).toEqual(
+          expect.objectContaining({
+            nationalId: '12.345.678-5',
+            taxId: '12.345.678-5',
+            country: 'CL',
+          }),
+        );
+      });
+
+      it('rechaza un taxId que ya usa otra ficha', async () => {
+        userRepository.findOne
+          .mockResolvedValueOnce(null)
+          .mockResolvedValueOnce(null);
+        personalInformationRepository.findOne.mockResolvedValue({ id: 'otra' });
+
+        await expect(
+          service.createFromSignup(dto, 'hashed-password', termsAcceptance),
+        ).rejects.toThrow('Ya existe un usuario registrado con ese RFC');
+        expect(personalInformationRepository.findOne).toHaveBeenCalledWith({
+          where: { taxId: 'GOMA900101XYZ' },
+        });
       });
     });
 
@@ -505,7 +578,7 @@ describe('UserService', () => {
       userRepository.findOne.mockResolvedValue(null);
       personalInformationRepository.findOne.mockResolvedValue({
         id: 'pi-1',
-        rfc: 'GOMA900101XYZ',
+        taxId: 'GOMA900101XYZ',
       });
     });
 
@@ -669,11 +742,11 @@ describe('UserService', () => {
 
     it('si el RFC nuevo ya es de otro usuario, rechaza', async () => {
       personalInformationRepository.findOne
-        .mockResolvedValueOnce({ id: 'pi-1', rfc: 'GOMA900101XYZ' })
+        .mockResolvedValueOnce({ id: 'pi-1', taxId: 'GOMA900101XYZ' })
         .mockResolvedValueOnce({ id: 'pi-de-otro' });
 
       await expect(
-        service.updatePreRegistration(pendingUser, { rfc: 'AAAA900101XYZ' }),
+        service.updatePreRegistration(pendingUser, { taxId: 'AAAA900101XYZ' }),
       ).rejects.toThrow(ConflictException);
       expect(dataSource.createQueryRunner).not.toHaveBeenCalled();
     });
@@ -703,7 +776,7 @@ describe('UserService', () => {
         nationalId: 'CURP1',
         isEmailVerified: true,
         personalInformation: {
-          rfc: 'RFC1',
+          taxId: 'RFC1',
           phoneNumber: null,
           secondaryEmail: null,
         },
@@ -755,17 +828,17 @@ describe('UserService', () => {
     });
   });
 
-  describe('isRfcRegistered', () => {
+  describe('isTaxIdRegistered', () => {
     it('normaliza el RFC a mayúsculas antes de consultarlo', async () => {
       personalInformationRepository.findOne.mockResolvedValue({
         id: 'pi-1',
-        rfc: 'PELJ850101ABC',
+        taxId: 'PELJ850101ABC',
       });
 
-      const result = await service.isRfcRegistered('pelj850101abc');
+      const result = await service.isTaxIdRegistered('pelj850101abc');
 
       expect(personalInformationRepository.findOne).toHaveBeenCalledWith({
-        where: { rfc: 'PELJ850101ABC' },
+        where: { taxId: 'PELJ850101ABC' },
       });
       expect(result).toBe(true);
     });
@@ -773,7 +846,7 @@ describe('UserService', () => {
     it('retorna false si no existe ningún registro con ese RFC', async () => {
       personalInformationRepository.findOne.mockResolvedValue(null);
 
-      expect(await service.isRfcRegistered('XAXX010101000')).toBe(false);
+      expect(await service.isTaxIdRegistered('XAXX010101000')).toBe(false);
     });
   });
 
@@ -784,7 +857,7 @@ describe('UserService', () => {
         nationalId: 'CURP1',
         signatureId: 'sig-1',
         personalInformation: {
-          rfc: 'RFC1',
+          taxId: 'RFC1',
           phoneNumber: '5512345678',
           secondaryEmail: 'a@a.com',
         },
@@ -885,6 +958,71 @@ describe('UserService', () => {
       await expect(service.softDelete('missing-user')).rejects.toThrow(
         NotFoundException,
       );
+    });
+  });
+});
+
+describe('withPersonalIdentifierAliases', () => {
+  it('completa taxId en un snapshot escrito antes del renombre', () => {
+    expect(
+      withPersonalIdentifierAliases({
+        id: 'u-1',
+        personalInformation: { rfc: 'PELJ850101ABC', phoneNumber: null },
+      }),
+    ).toEqual({
+      id: 'u-1',
+      personalInformation: {
+        rfc: 'PELJ850101ABC',
+        taxId: 'PELJ850101ABC',
+        phoneNumber: null,
+      },
+    });
+  });
+
+  it('respeta taxId de un snapshot nuevo y deja rfc como alias', () => {
+    expect(
+      withPersonalIdentifierAliases({
+        personalInformation: { taxId: 'PELJ850101ABC', country: 'MX' },
+      }),
+    ).toEqual({
+      personalInformation: {
+        taxId: 'PELJ850101ABC',
+        rfc: 'PELJ850101ABC',
+        country: 'MX',
+      },
+    });
+  });
+
+  it('deja intacto lo que no tiene información personal', () => {
+    expect(withPersonalIdentifierAliases(null)).toBeNull();
+    expect(withPersonalIdentifierAliases({ id: 'u-1' })).toEqual({ id: 'u-1' });
+  });
+});
+
+describe('toPersonalInformationData', () => {
+  it('responde los nombres nuevos y los obsoletos con los mismos valores', () => {
+    expect(
+      toPersonalInformationData({
+        id: 'pi-1',
+        name: 'Ana',
+        lastName: 'Gómez',
+        nationalId: 'GOMA900101MDFRNN01',
+        taxId: 'GOMA900101XYZ',
+        country: 'MX',
+        phoneNumber: null,
+        secondaryEmail: null,
+      } as PersonalInformationEntity),
+    ).toEqual({
+      id: 'pi-1',
+      name: 'Ana',
+      lastName: 'Gómez',
+      nationalId: 'GOMA900101MDFRNN01',
+      taxId: 'GOMA900101XYZ',
+      country: 'MX',
+      curp: 'GOMA900101MDFRNN01',
+      rfc: 'GOMA900101XYZ',
+      phoneNumber: null,
+      secondaryEmail: null,
     });
   });
 });

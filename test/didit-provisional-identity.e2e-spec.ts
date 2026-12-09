@@ -240,7 +240,7 @@ describe('Webhook de Didit para usuarios provisionales (e2e)', () => {
     const user = await provision(`nuevo-${randomUUID()}@cliente.test`);
 
     const [row] = await dataSource.query(
-      `SELECT u.lifecycle_status, p.name, p.last_name, p.curp, p.rfc
+      `SELECT u.lifecycle_status, p.name, p.last_name, p.national_id, p.tax_id, p.country
        FROM users u JOIN personal_information p ON p.id = u.personal_information_id
        WHERE u.id = $1`,
       [user.id],
@@ -249,8 +249,9 @@ describe('Webhook de Didit para usuarios provisionales (e2e)', () => {
       lifecycle_status: 'PROVISIONED',
       name: 'Beto',
       last_name: 'Ruiz',
-      curp: null,
-      rfc: null,
+      national_id: null,
+      tax_id: null,
+      country: 'MX',
     });
   });
 

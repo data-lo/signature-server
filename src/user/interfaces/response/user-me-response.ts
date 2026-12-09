@@ -3,7 +3,36 @@ import { BaseResponse } from '../../../interfaces/api-response.dto';
 import { SIGNING_CREDENTIAL_STATUS_ENUM } from '../../enums/signing-credential-status.enum';
 
 export class UserMePersonalInformationData {
-  @ApiProperty({ example: 'PELJ850101ABC', nullable: true })
+  @ApiProperty({
+    example: 'PELJ850101HDFRNN08',
+    nullable: true,
+    description:
+      'Identificador nacional de personal_information (en México, la CURP).',
+  })
+  nationalId: string | null;
+
+  @ApiProperty({
+    example: 'PELJ850101ABC',
+    nullable: true,
+    description:
+      'Identificador fiscal de personal_information (en México, el RFC).',
+  })
+  taxId: string | null;
+
+  @ApiProperty({
+    example: 'MX',
+    nullable: true,
+    description: 'País (ISO 3166-1 alfa-2) que emitió los identificadores.',
+  })
+  country: string | null;
+
+  /** @deprecated Usar `taxId`. */
+  @ApiProperty({
+    example: 'PELJ850101ABC',
+    nullable: true,
+    deprecated: true,
+    description: 'Obsoleto: alias de taxId durante la transición.',
+  })
   rfc: string | null;
 
   @ApiProperty({ example: '5512345678', nullable: true })
