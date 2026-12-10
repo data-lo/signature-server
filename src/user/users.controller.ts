@@ -21,7 +21,7 @@ import { MAX_UPLOAD_SAFETY_NET_BYTES } from 'src/common/constants/file-upload.co
 
 // Use cases
 import { UploadSignatureImageUseCase } from 'src/signature/applications/upload-signature-image.use-case';
-import { CheckRfcAvailabilityUseCase } from './applications/check-rfc-availability.use-case';
+import { CheckTaxIdAvailabilityUseCase } from './applications/check-tax-id-availability.use-case';
 import { GetMyProfileUseCase } from './applications/get-my-profile.use-case';
 import { UpdateMyPersonalInformationUseCase } from './applications/update-my-personal-information.use-case';
 import { ChangeMyPasswordUseCase } from './applications/change-my-password.use-case';
@@ -32,7 +32,10 @@ import { ChangeMyPasswordDto } from './dto/change-my-password.dto';
 import { CreateSignatureDto } from 'src/signature/dto/create-signature.dto';
 
 // Docs
-import { ApiCheckRfcAvailability } from './docs/api-check-rfc-availability.docs';
+import {
+  ApiCheckRfcAvailabilityDeprecated,
+  ApiCheckTaxIdAvailability,
+} from './docs/api-check-tax-id-availability.docs';
 import { ApiGetMyProfile } from './docs/api-get-my-profile.docs';
 import { ApiUpdateMyPersonalInformation } from './docs/api-update-my-personal-information.docs';
 import { ApiChangeMyPassword } from './docs/api-change-my-password.docs';
@@ -43,18 +46,26 @@ import { ApiRegisterMySignature } from './docs/api-register-my-signature.docs';
 @Controller('users')
 export class UsersController {
   constructor(
-    private readonly checkRfcAvailability: CheckRfcAvailabilityUseCase,
+    private readonly checkTaxIdAvailability: CheckTaxIdAvailabilityUseCase,
     private readonly getMyProfile: GetMyProfileUseCase,
     private readonly updateMyPersonalInformation: UpdateMyPersonalInformationUseCase,
     private readonly changeMyPassword: ChangeMyPasswordUseCase,
     private readonly uploadSignatureImage: UploadSignatureImageUseCase,
   ) {}
 
+  @Get('check-tax-id')
+  @SkipJwtAuth()
+  @ApiCheckTaxIdAvailability()
+  checkTaxId(@Query('taxId') taxId: string) {
+    return this.checkTaxIdAvailability.execute(taxId);
+  }
+
+  /** Alias obsoleto de `check-tax-id` para clientes anteriores; se retirará. */
   @Get('check-rfc')
   @SkipJwtAuth()
-  @ApiCheckRfcAvailability()
+  @ApiCheckRfcAvailabilityDeprecated()
   checkRfc(@Query('rfc') rfc: string) {
-    return this.checkRfcAvailability.execute(rfc);
+    return this.checkTaxIdAvailability.execute(rfc);
   }
 
   @Get('me')

@@ -83,7 +83,7 @@ async function upsertUser(
     personalInformationRepository.create({
       name: spec.firstName,
       lastName: spec.lastName,
-      curp: spec.nationalId,
+      nationalId: spec.nationalId,
     }),
   );
 

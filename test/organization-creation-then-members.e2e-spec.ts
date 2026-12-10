@@ -45,8 +45,8 @@ describe('Crear organización y consultar su detalle de inmediato (e2e)', () => 
       personalInformationRepository.create({
         name: label,
         lastName: 'E2E',
-        curp: `CURP${label}${Date.now()}`.slice(0, 18).toUpperCase(),
-        rfc: null,
+        nationalId: `CURP${label}${Date.now()}`.slice(0, 18).toUpperCase(),
+        taxId: null,
         phoneNumber: null,
         secondaryEmail: null,
         frontImageKey: null,

@@ -253,7 +253,9 @@ export class GetDocumentsUseCase {
           witnesses: byType(COLABORATOR_TYPE_ENUM.WITNESS),
           reviewers: byType(COLABORATOR_TYPE_ENUM.REVIEWER),
           creator: `${doc.requestedBy.firstName} ${doc.requestedBy.lastName}`,
-          creatorRfc: doc.requestedBy.personalInformation?.rfc ?? null,
+          creatorTaxId: doc.requestedBy.personalInformation?.taxId ?? null,
+          // Alias obsoleto de `creatorTaxId` durante la transición; se retirará.
+          creatorRfc: doc.requestedBy.personalInformation?.taxId ?? null,
           /**
            * Nombre visible (`displayName`) de la organización dueña del documento; null en los
            * documentos de cuenta personal, que no tienen organización. El listado lo presenta

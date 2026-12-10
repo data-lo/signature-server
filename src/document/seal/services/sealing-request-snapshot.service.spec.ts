@@ -37,7 +37,7 @@ function buildSimpleSigner(): CollaboratorEntity {
         nationalId: 'CURP-DE-USERS',
         signature: { signatureObjectKey: 'firma-en-vivo.png' },
         personalInformation: {
-          curp: 'MAML800101HDFRRS09',
+          nationalId: 'MAML800101HDFRRS09',
           name: 'Luis',
           lastName: 'Martínez',
           frontImageKey: 'verificacion-1/front.jpg',
@@ -224,7 +224,7 @@ describe('SealingRequestSnapshotService', () => {
         personalInformation: Record<string, string>;
         signature: Record<string, string>;
       };
-      user.personalInformation.curp = 'OTRA-CURP';
+      user.personalInformation.nationalId = 'OTRA-CURP';
       user.personalInformation.name = 'Otro nombre';
       user.personalInformation.frontImageKey = 'verificacion-2/front.jpg';
       user.signature.signatureObjectKey = 'firma-nueva.png';
@@ -250,7 +250,7 @@ describe('SealingRequestSnapshotService', () => {
       [
         'la CURP',
         (signer: any) => {
-          signer.account.user.personalInformation.curp = null;
+          signer.account.user.personalInformation.nationalId = null;
           signer.account.user.nationalId = null;
         },
       ],

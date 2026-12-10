@@ -1,5 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { BaseResponse } from '../../../interfaces/api-response.dto';
+import type { PersonalInformationEntity } from '../../entities/personal-information.entity';
 
 export class PersonalInformationData {
   @ApiProperty({
@@ -17,14 +18,42 @@ export class PersonalInformationData {
 
   @ApiProperty({
     example: 'PELJ850101HDFRNN08',
-    description: 'CURP (18 caracteres)',
+    description:
+      'Identificador nacional en el país de country (en México, la CURP). Null en usuarios aprovisionados que todavía no lo registran.',
+    nullable: true,
   })
-  curp: string;
+  nationalId: string | null;
 
   @ApiProperty({
     example: 'PELJ850101ABC',
-    description: 'RFC del usuario',
+    description:
+      'Identificador fiscal en el país de country (en México, el RFC).',
     nullable: true,
+  })
+  taxId: string | null;
+
+  @ApiProperty({
+    example: 'MX',
+    description:
+      'País (ISO 3166-1 alfa-2) que emitió nationalId y taxId (personal_information.country).',
+  })
+  country: string;
+
+  /** @deprecated Usar `nationalId`. */
+  @ApiProperty({
+    example: 'PELJ850101HDFRNN08',
+    nullable: true,
+    deprecated: true,
+    description: 'Obsoleto: alias de nationalId durante la transición.',
+  })
+  curp: string | null;
+
+  /** @deprecated Usar `taxId`. */
+  @ApiProperty({
+    example: 'PELJ850101ABC',
+    nullable: true,
+    deprecated: true,
+    description: 'Obsoleto: alias de taxId durante la transición.',
   })
   rfc: string | null;
 
@@ -49,4 +78,33 @@ export class PersonalInformationResponse extends BaseResponse<PersonalInformatio
     description: 'Datos de información personal actualizados',
   })
   data: PersonalInformationData;
+}
+
+/**
+ * Arma la respuesta de información personal desde la fila: los nombres nuevos (`nationalId`,
+ * `taxId`, `country`) y, durante la transición, los obsoletos `curp` y `rfc` con los mismos valores.
+ *
+ * @param entity - Fila de `personal_information` (sin las llaves de imágenes, que son `select: false`).
+ * @returns Los datos para la respuesta.
+ *
+ * @example
+ * ```ts
+ * toPersonalInformationData(updated); // { ..., nationalId, taxId, country, curp, rfc }
+ * ```
+ */
+export function toPersonalInformationData(
+  entity: PersonalInformationEntity,
+): PersonalInformationData {
+  return {
+    id: entity.id,
+    name: entity.name,
+    lastName: entity.lastName,
+    nationalId: entity.nationalId ?? null,
+    taxId: entity.taxId ?? null,
+    country: entity.country,
+    curp: entity.nationalId ?? null,
+    rfc: entity.taxId ?? null,
+    phoneNumber: entity.phoneNumber ?? null,
+    secondaryEmail: entity.secondaryEmail ?? null,
+  };
 }

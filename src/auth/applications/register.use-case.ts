@@ -7,6 +7,7 @@ import { UserService } from 'src/user/user.service';
 
 import { RegisterDto } from '../dto/register.dto';
 import { TermsAcceptanceService } from '../terms-acceptance.service';
+import { resolveTaxIdInput } from 'src/user/utils/personal-identifiers.util';
 
 /**
  * `POST /auth/register`: alta pública de una cuenta.
@@ -80,7 +81,7 @@ export class RegisterUseCase {
 
     const hashedPassword = await this.passwordService.hash(dto.password);
     const result = await this.userService.createFromSignup(
-      dto,
+      { ...dto, taxId: resolveTaxIdInput(dto) as string },
       hashedPassword,
       termsAcceptance,
     );

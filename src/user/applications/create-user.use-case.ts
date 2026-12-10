@@ -5,6 +5,10 @@ import { BaseResponse } from 'src/interfaces/api-response.dto';
 import { CreateUserDto } from '../dto/create-user.dto';
 import { UserEntity } from '../entities/user.entity';
 import { UserService } from '../user.service';
+import {
+  normalizePersonalIdentifier,
+  resolveTaxIdInput,
+} from '../utils/personal-identifiers.util';
 
 /**
  * `POST /user`: alta de un usuario desde la API con llave (`@Public`), no desde el registro
@@ -27,11 +31,14 @@ export class CreateUserUseCase {
 
     if (createUserDto.nationalId) {
       await this.userService.assertCurpNotTaken(
-        createUserDto.nationalId.toUpperCase(),
+        normalizePersonalIdentifier(createUserDto.nationalId),
       );
     }
-    if (createUserDto.rfc) {
-      await this.userService.assertRfcNotTaken(createUserDto.rfc.toUpperCase());
+    const taxId = resolveTaxIdInput(createUserDto);
+    if (taxId) {
+      await this.userService.assertTaxIdNotTaken(
+        normalizePersonalIdentifier(taxId),
+      );
     }
 
     const newUser = await this.userService.saveNewUser(createUserDto);

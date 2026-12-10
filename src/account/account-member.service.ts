@@ -323,7 +323,9 @@ export class AccountMemberService {
       accountId: member.id,
       userId: member.userId,
       email: member.email,
-      rfc: member.user?.personalInformation?.rfc ?? null,
+      taxId: member.user?.personalInformation?.taxId ?? null,
+      // Alias obsoleto de `taxId` durante la transición; se retirará.
+      rfc: member.user?.personalInformation?.taxId ?? null,
       role: member.role ? { id: member.role.id, name: member.role.name } : null,
       joinedAt: member.joinedAt,
       status: member.status,

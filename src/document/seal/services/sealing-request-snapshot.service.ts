@@ -388,7 +388,8 @@ export class SealingRequestSnapshotService {
     }
 
     const personalInformation = user.personalInformation;
-    const curp = personalInformation?.curp || user.nationalId;
+    // El contrato de Seal Service sigue llamando `curp` al identificador nacional.
+    const curp = personalInformation?.nationalId || user.nationalId;
     const name = personalInformation?.name || user.firstName;
     const lastName = personalInformation?.lastName || user.lastName;
 
