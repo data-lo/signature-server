@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
+  Equals,
   IsEmail,
   IsISO31661Alpha2,
   IsNotEmpty,
@@ -9,6 +10,7 @@ import {
   ValidateIf,
 } from 'class-validator';
 import { IsPersonalIdentifierForCountry } from 'src/user/utils/personal-identifiers.util';
+import { TERMS_NOT_ACCEPTED_MESSAGE } from '../terms-acceptance.service';
 import { Match } from '../validators/match.decorator';
 
 export class RegisterDto {
@@ -100,4 +102,21 @@ export class RegisterDto {
   @IsString()
   @IsNotEmpty({ message: 'Completa el CAPTCHA para continuar' })
   turnstileToken: string;
+
+  /**
+   * Confirmación de que la persona aceptó los términos y condiciones. Es lo ÚNICO que manda el
+   * cliente: la fecha (`terms_accepted_at`) y la versión (`terms_version`) las fija el servidor
+   * (ver `TermsAcceptanceService`), y si el cuerpo trae esos campos el `ValidationPipe` global
+   * (`whitelist: true`) los descarta.
+   *
+   * `@Equals(true)` y no `@IsBoolean()`: `false` es un booleano válido y aun así no es una
+   * aceptación; tampoco lo son `"true"` ni `1`.
+   */
+  @ApiProperty({
+    example: true,
+    description:
+      'Confirmación de aceptación de los términos y condiciones. Debe ser exactamente `true`; cualquier otro valor (o su ausencia) responde 400. La fecha y la versión aceptada las registra el servidor.',
+  })
+  @Equals(true, { message: TERMS_NOT_ACCEPTED_MESSAGE })
+  acceptedTerms: boolean;
 }

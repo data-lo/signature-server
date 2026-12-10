@@ -1,5 +1,6 @@
 import type { SealDocumentDto } from '../dto/seal-document.dto';
 import type { SEALING_TYPE_ENUM } from '../enums/sealing-type.enum';
+import type { IDENTITY_DOCUMENT_TYPE_ENUM } from 'src/user/enums/identity-document-type.enum';
 
 /** Versión del formato de los snapshots; súbela si cambia su forma. */
 export const SEALING_REQUEST_SNAPSHOT_VERSION = 1;
@@ -36,9 +37,15 @@ export interface FrozenSimpleSignerEvidence {
   };
   /** Llave de la rúbrica en el bucket `signature_images`. */
   signatureImageObjectKey: string;
-  /** Llaves de la INE en el bucket privado `identity_documents`. */
+  /**
+   * Tipo del documento de identidad verificado. Ausente en los snapshots congelados antes de
+   * admitir pasaportes: todos eran INE con sus dos caras, y se leen como `NATIONAL_ID`.
+   */
+  identityDocumentType?: IDENTITY_DOCUMENT_TYPE_ENUM;
+  /** Llave de la cara frontal de la INE, o de la página de datos del pasaporte, en `identity_documents`. */
   identityDocumentFrontImageKey: string;
-  identityDocumentBackImageKey: string;
+  /** Llave de la cara trasera de la INE; `null` en un pasaporte sin imagen trasera. */
+  identityDocumentBackImageKey: string | null;
 }
 
 /** Payload congelado de un documento de firma simple. */
@@ -66,6 +73,28 @@ export interface AdvancedSealingRequestSnapshot {
   request: SealDocumentDto;
 }
 
+export interface BiometricSealRequest {
+  documentId: string;
+  originalHash: string;
+  signedHash: string;
+  signatures: Array<{
+    collaboratorId: string;
+    name: string;
+    email: string;
+    signedAt: string;
+    signatureImage: string;
+  }>;
+}
+
+export interface BiometricSealingRequestSnapshot {
+  version: typeof SEALING_REQUEST_SNAPSHOT_VERSION;
+  sealType: SEALING_TYPE_ENUM.BIOMETRIC;
+  documentId: string;
+  frozenAt: string;
+  request: BiometricSealRequest;
+}
+
 export type SealingRequestSnapshot =
   | SimpleSealingRequestSnapshot
-  | AdvancedSealingRequestSnapshot;
+  | AdvancedSealingRequestSnapshot
+  | BiometricSealingRequestSnapshot;

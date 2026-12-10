@@ -104,6 +104,23 @@ export class UserEntity {
   @Column({ nullable: true, name: 'personal_information_id' })
   personalInformationId: string | null;
 
+  /**
+   * Momento en que el usuario aceptó los términos, o `null` si no hay registro de aceptación.
+   *
+   * Los usuarios anteriores a la migración 108 quedan en `null`: no se presume una aceptación que
+   * nadie registró. Va junto a `termsVersion`: una fecha sin versión no dice qué se aceptó.
+   */
+  @Column({
+    type: 'timestamptz',
+    nullable: true,
+    name: 'terms_accepted_at',
+  })
+  termsAcceptedAt?: Date | null;
+
+  /** Versión de los términos que aceptó el usuario, o `null` si no hay registro de aceptación. */
+  @Column({ type: 'varchar', nullable: true, name: 'terms_version' })
+  termsVersion?: string | null;
+
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;
 

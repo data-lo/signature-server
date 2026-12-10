@@ -67,7 +67,7 @@ describe('casos de uso de la API de integración de documentos', () => {
 
   describe('ListOrganizationIntegrationDocumentsUseCase', () => {
     it('lista sólo la organización de la llave, con los filtros del cliente', async () => {
-      const query = { page: 2, statuses: [DOCUMENT_STATUS_ENUM.SIGNED] };
+      const query = { page: 2, statuses: [DOCUMENT_STATUS_ENUM.COMPLETED] };
 
       const { data } = await new ListOrganizationIntegrationDocumentsUseCase(
         documentReadService,

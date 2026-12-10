@@ -472,6 +472,155 @@ describe('Directorio de contactos (e2e)', () => {
     });
   });
 
+  /**
+   * `GET /directory-contacts?search=`: el buscador del modal de Directorio al crear un documento.
+   * Los contactos llevan nombres y un dominio que no usa ningún otro bloque, para que lo sembrado
+   * por las otras pruebas en los mismos directorios no cambie los resultados.
+   */
+  describe('búsqueda por nombre o correo (GET /directory-contacts)', () => {
+    const SEARCH_URL = '/api/v1/directory-contacts';
+
+    /**
+     * Busca como una membresía y devuelve los correos encontrados, en el orden de la respuesta.
+     *
+     * @param accountKey - Membresía desde la que se busca.
+     * @param query - Parámetros de la búsqueda.
+     * @returns Los correos de los contactos encontrados.
+     *
+     * @example
+     * ```ts
+     * await searchAs('org1-ana', { search: 'quintanilla' });
+     * ```
+     */
+    async function searchAs(
+      accountKey: string,
+      query: Record<string, string | number>,
+    ): Promise<string[]> {
+      const response = await request(app.getHttpServer())
+        .get(SEARCH_URL)
+        .query(query)
+        .set(as(accountKey))
+        .expect(200);
+      return response.body.data.map(
+        (contact: { email: string }) => contact.email,
+      );
+    }
+
+    beforeAll(async () => {
+      const create = (accountKey: string, contact: Record<string, string>) =>
+        request(app.getHttpServer())
+          .post(URL)
+          .set(as(accountKey))
+          .send(contact)
+          .expect(201);
+
+      await create('org1-ana', {
+        firstName: 'Zacarías',
+        lastName: 'Quintanilla Ybarra',
+        email: 'zq.contacto@buscador-e2e.test',
+      });
+      await create('org1-ana', {
+        firstName: 'Xóchitl',
+        lastName: 'Quintanilla',
+        email: 'xochitl@buscador-e2e.test',
+      });
+      const archived = await create('org1-ana', {
+        firstName: 'Zenón',
+        lastName: 'Quintanilla Archivado',
+        email: 'zenon@buscador-e2e.test',
+      });
+      await request(app.getHttpServer())
+        .delete(`${URL}/${archived.body.id}`)
+        .set(as('org1-ana'))
+        .expect(200);
+      // El mismo nombre en otra organización: sólo debe verlo esa organización.
+      await create('org2-eva', {
+        firstName: 'Zacarías',
+        lastName: 'Quintanilla Ybarra',
+        email: 'zq.otra-cuenta@buscador-e2e.test',
+      });
+    });
+
+    it('encuentra por una parte del nombre', async () => {
+      expect(await searchAs('org1-ana', { search: 'zacar' })).toEqual([
+        'zq.contacto@buscador-e2e.test',
+      ]);
+    });
+
+    it('encuentra por una parte de los apellidos, sin archivados y por apellido y nombre', async () => {
+      expect(await searchAs('org1-ana', { search: 'QUINTANILLA' })).toEqual([
+        'xochitl@buscador-e2e.test',
+        'zq.contacto@buscador-e2e.test',
+      ]);
+      expect(await searchAs('org1-ana', { search: 'ybarr' })).toEqual([
+        'zq.contacto@buscador-e2e.test',
+      ]);
+    });
+
+    it('encuentra por el nombre completo sin distinguir mayúsculas', async () => {
+      expect(
+        await searchAs('org1-ana', { search: 'ZACARÍAS  quintanilla y' }),
+      ).toEqual(['zq.contacto@buscador-e2e.test']);
+    });
+
+    it('sigue encontrando por una parte del correo', async () => {
+      expect(await searchAs('org1-ana', { search: 'Buscador-E2E' })).toEqual([
+        'xochitl@buscador-e2e.test',
+        'zq.contacto@buscador-e2e.test',
+      ]);
+    });
+
+    it('conserva el tope de resultados', async () => {
+      expect(
+        await searchAs('org1-ana', { search: 'quintanilla', limit: 1 }),
+      ).toEqual(['xochitl@buscador-e2e.test']);
+    });
+
+    it('trata `%` y `_` como texto y responde vacío sin coincidencias', async () => {
+      expect(await searchAs('org1-ana', { search: '%' })).toEqual([]);
+      expect(await searchAs('org1-ana', { search: 'quintanilla_' })).toEqual(
+        [],
+      );
+    });
+
+    it('acepta `email` como alias obsoleto de `search`', async () => {
+      expect(await searchAs('org1-ana', { email: 'zacar' })).toEqual([
+        'zq.contacto@buscador-e2e.test',
+      ]);
+    });
+
+    it('sin texto que buscar responde 400', async () => {
+      await request(app.getHttpServer())
+        .get(SEARCH_URL)
+        .set(as('org1-ana'))
+        .expect(400);
+      await request(app.getHttpServer())
+        .get(SEARCH_URL)
+        .query({ search: '   ' })
+        .set(as('org1-ana'))
+        .expect(400);
+    });
+
+    it.each(['zacarías quintanilla', 'ybarra', 'buscador-e2e'])(
+      'otra cuenta sólo ve su propio directorio al buscar %p',
+      async (search) => {
+        expect(await searchAs('org2-eva', { search })).toEqual([
+          'zq.otra-cuenta@buscador-e2e.test',
+        ]);
+        expect(await searchAs('personal-beto', { search })).toEqual([]);
+        expect(await searchAs('personal-ana', { search })).toEqual([]);
+      },
+    );
+
+    it('nombrar en X-Account-Id una cuenta ajena responde 403 sin resultados', async () => {
+      await request(app.getHttpServer())
+        .get(SEARCH_URL)
+        .query({ search: 'quintanilla' })
+        .set(as('org1-ana', 'eva'))
+        .expect(403);
+    });
+  });
+
   describe('duplicados', () => {
     it('el mismo correo normalizado en el mismo directorio responde 409', async () => {
       await request(app.getHttpServer())

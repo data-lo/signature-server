@@ -5,6 +5,7 @@ import { SEALING_TYPE_ENUM } from '../enums/sealing-type.enum';
 import {
   IncompleteAdvancedSignatureEvidenceException,
   IncompleteSimpleSignatureDataException,
+  UnsupportedIdentityDocumentTypeException,
   SealingRequestSnapshotMismatchException,
 } from '../exceptions/seal.exceptions';
 import {
@@ -41,6 +42,7 @@ function buildSimpleSigner(): CollaboratorEntity {
           lastName: 'Martínez',
           frontImageKey: 'verificacion-1/front.jpg',
           backImageKey: 'verificacion-1/back.jpg',
+          identityDocumentType: 'NATIONAL_ID',
         },
       },
     },
@@ -85,6 +87,25 @@ describe('SealingRequestSnapshotService', () => {
   };
   /** Lo que se "guardó" en MinIO, por llave. */
   let stored: Map<string, Buffer>;
+
+  it('congela para sellado los mismos bytes de la captura biométrica', async () => {
+    const attemptRepo = {
+      findOne: jest.fn().mockResolvedValue({ livenessImageKey: 'live.jpg' }),
+    };
+    (documentRepository as any).manager = {
+      getRepository: jest.fn().mockReturnValue(attemptRepo),
+    };
+    stored.set('live.jpg', Buffer.from('captura'));
+    const reference = await service.freezeBiometricRequest(HASHES, signers);
+    const snapshot = JSON.parse(
+      stored.get(reference.objectKey)!.toString('utf8'),
+    );
+    expect(snapshot.sealType).toBe(SEALING_TYPE_ENUM.BIOMETRIC);
+    expect(snapshot.request.signatures[0].signatureImage).toBe(
+      Buffer.from('captura').toString('base64'),
+    );
+    expect(snapshot.request.signedHash).toBe(HASHES.signedHash);
+  });
 
   beforeEach(() => {
     signers = [buildSimpleSigner()];
@@ -176,6 +197,7 @@ describe('SealingRequestSnapshotService', () => {
             },
             // El snapshot inmutable de la rúbrica, no la firma en vivo del perfil.
             signatureImageObjectKey: 'snapshots/rubrica-1.png',
+            identityDocumentType: 'NATIONAL_ID',
             identityDocumentFrontImageKey: 'verificacion-1/front.jpg',
             identityDocumentBackImageKey: 'verificacion-1/back.jpg',
           },
@@ -239,6 +261,20 @@ describe('SealingRequestSnapshotService', () => {
         },
       ],
       [
+        'la imagen trasera de la INE verificada',
+        (signer: any) => {
+          signer.account.user.personalInformation.backImageKey = null;
+        },
+      ],
+      [
+        'la imagen de la página de datos del pasaporte verificado',
+        (signer: any) => {
+          signer.account.user.personalInformation.identityDocumentType =
+            'PASSPORT';
+          signer.account.user.personalInformation.frontImageKey = null;
+        },
+      ],
+      [
         'la fecha de firma',
         (signer: any) => {
           signer.resolvedAt = null;
@@ -254,6 +290,39 @@ describe('SealingRequestSnapshotService', () => {
       );
       expect(minioService.putSensitiveObject).not.toHaveBeenCalled();
     });
+
+    it('congela un pasaporte con sólo la página de datos y sin llave trasera', async () => {
+      const personalInformation = (signers[0].account!.user as any)
+        .personalInformation;
+      personalInformation.identityDocumentType = 'PASSPORT';
+      personalInformation.backImageKey = null;
+
+      const snapshot = (await service.load(
+        await service.freezeSimpleSignatureRequest(HASHES),
+      )) as SimpleSealingRequestSnapshot;
+
+      expect(snapshot.signatures[0]).toEqual(
+        expect.objectContaining({
+          identityDocumentType: 'PASSPORT',
+          identityDocumentFrontImageKey: 'verificacion-1/front.jpg',
+          identityDocumentBackImageKey: null,
+        }),
+      );
+    });
+
+    it.each([[null], ['DRIVER_LICENSE']])(
+      'con tipo de documento %p lanza un error claro y no sube nada',
+      async (identityDocumentType) => {
+        (
+          signers[0].account!.user as any
+        ).personalInformation.identityDocumentType = identityDocumentType;
+
+        await expect(
+          service.freezeSimpleSignatureRequest(HASHES),
+        ).rejects.toThrow(UnsupportedIdentityDocumentTypeException);
+        expect(minioService.putSensitiveObject).not.toHaveBeenCalled();
+      },
+    );
 
     it('sin código de verificación consumido lanza y no sube nada', async () => {
       verificationCodeRepository.findOne.mockResolvedValue(null);

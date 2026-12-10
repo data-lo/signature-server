@@ -147,7 +147,7 @@ export class PublicSignerData {
   @ApiProperty({
     example: 'MEUCIQDf...',
     description:
-      'Firma electrónica en base64 (`advancedSignature.signatureBase64`). SOLO en firma avanzada; null en firma simple.',
+      'Firma criptográfica en Base64 para e.firma, o imagen de la prueba de vida en Base64 para firma biométrica; null si no hay evidencia.',
     nullable: true,
   })
   electronicSignature: string | null;
@@ -237,7 +237,7 @@ export class DocumentPublicViewData {
   fileName: string;
 
   @ApiProperty({
-    example: DOCUMENT_STATUS_ENUM.SIGNED,
+    example: DOCUMENT_STATUS_ENUM.COMPLETED,
     description: 'Estatus actual del documento',
     enum: DOCUMENT_STATUS_ENUM,
   })

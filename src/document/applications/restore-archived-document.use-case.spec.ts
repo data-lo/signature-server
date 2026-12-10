@@ -28,27 +28,41 @@ const SIGNER_ID = 'signer-1';
 type PreferenceRow = {
   documentId: string;
   userId: string;
+  accountId: string;
   archivedAt: Date | null;
 };
 
+/** Preferencia archivada desde la cuenta `account-<userId>`, la que usa `authorizationFor`. */
+function archivedRow(
+  userId: string,
+  accountId = `account-${userId}`,
+): PreferenceRow {
+  return {
+    documentId: DOCUMENT_ID,
+    userId,
+    accountId,
+    archivedAt: ARCHIVED_AT,
+  };
+}
+
 /**
  * Repositorio de preferencias con la semántica real de `update`: modifica sólo la fila del par
- * (documento, usuario) indicado y, si no existe, no hace nada. Así las pruebas ven que recuperar
- * toca SÓLO la preferencia de quien llama.
+ * (documento, cuenta) indicado y, si no existe, no hace nada. Así las pruebas ven que recuperar
+ * toca SÓLO la preferencia de la cuenta activa de quien llama.
  */
 function createPreferenceRepository(initial: PreferenceRow[] = []) {
   const rows = new Map<string, PreferenceRow>(
-    initial.map((row) => [`${row.documentId}:${row.userId}`, { ...row }]),
+    initial.map((row) => [`${row.documentId}:${row.accountId}`, { ...row }]),
   );
 
   return {
     rows,
     update: jest.fn(
       async (
-        criteria: { documentId: string; userId: string },
+        criteria: { documentId: string; accountId: string },
         values: Partial<PreferenceRow>,
       ) => {
-        const key = `${criteria.documentId}:${criteria.userId}`;
+        const key = `${criteria.documentId}:${criteria.accountId}`;
         const row = rows.get(key);
         if (row) rows.set(key, { ...row, ...values });
         return { affected: row ? 1 : 0, raw: [], generatedMaps: [] };
@@ -70,7 +84,7 @@ function buildDocument(
 ): DocumentEntity {
   return Object.assign(new DocumentEntity(), {
     id: DOCUMENT_ID,
-    status: DOCUMENT_STATUS_ENUM.SIGNED,
+    status: DOCUMENT_STATUS_ENUM.COMPLETED,
     createdBy: CREATOR_ID,
     organizationId: ORGANIZATION_ID,
     collaborators: [signer(SIGNER_ID)],
@@ -156,9 +170,7 @@ describe('RestoreArchivedDocumentUseCase', () => {
   });
 
   it('devuelve a la bandeja un documento que el creador archivó', async () => {
-    await build([
-      { documentId: DOCUMENT_ID, userId: CREATOR_ID, archivedAt: ARCHIVED_AT },
-    ]);
+    await build([archivedRow(CREATOR_ID)]);
 
     const response = await useCase.execute({
       documentId: DOCUMENT_ID,
@@ -167,7 +179,8 @@ describe('RestoreArchivedDocumentUseCase', () => {
     });
 
     expect(
-      preferenceRepository.rows.get(`${DOCUMENT_ID}:${CREATOR_ID}`)?.archivedAt,
+      preferenceRepository.rows.get(`${DOCUMENT_ID}:account-${CREATOR_ID}`)
+        ?.archivedAt,
     ).toBeNull();
     expect(response).toEqual({
       success: true,
@@ -178,10 +191,7 @@ describe('RestoreArchivedDocumentUseCase', () => {
 
   /** Archivar es personal: recuperar tampoco toca lo que otro participante decidió. */
   it('sólo recupera la preferencia de quien llama, no la de otros participantes', async () => {
-    await build([
-      { documentId: DOCUMENT_ID, userId: SIGNER_ID, archivedAt: ARCHIVED_AT },
-      { documentId: DOCUMENT_ID, userId: CREATOR_ID, archivedAt: ARCHIVED_AT },
-    ]);
+    await build([archivedRow(SIGNER_ID), archivedRow(CREATOR_ID)]);
 
     await useCase.execute({
       documentId: DOCUMENT_ID,
@@ -190,18 +200,40 @@ describe('RestoreArchivedDocumentUseCase', () => {
     });
 
     expect(preferenceRepository.update).toHaveBeenCalledWith(
-      { documentId: DOCUMENT_ID, userId: SIGNER_ID },
+      { documentId: DOCUMENT_ID, accountId: `account-${SIGNER_ID}` },
       { archivedAt: null },
     );
     expect(
-      preferenceRepository.rows.get(`${DOCUMENT_ID}:${CREATOR_ID}`)?.archivedAt,
+      preferenceRepository.rows.get(`${DOCUMENT_ID}:account-${CREATOR_ID}`)
+        ?.archivedAt,
+    ).toEqual(ARCHIVED_AT);
+  });
+
+  /** Lo archivado desde otra cuenta del mismo usuario sigue archivado allá. */
+  it('sólo recupera en la cuenta activa, no en las otras cuentas del mismo usuario', async () => {
+    await build([
+      archivedRow(SIGNER_ID),
+      archivedRow(SIGNER_ID, 'org-membership-of-signer'),
+    ]);
+
+    await useCase.execute({
+      documentId: DOCUMENT_ID,
+      userId: SIGNER_ID,
+      authorization: authorizationFor(SIGNER_ID, OWN_ONLY),
+    });
+
+    expect(
+      preferenceRepository.rows.get(`${DOCUMENT_ID}:account-${SIGNER_ID}`)
+        ?.archivedAt,
+    ).toBeNull();
+    expect(
+      preferenceRepository.rows.get(`${DOCUMENT_ID}:org-membership-of-signer`)
+        ?.archivedAt,
     ).toEqual(ARCHIVED_AT);
   });
 
   it('con DOCUMENT.READ_ORGANIZATION recupera un documento de su organización que no creó', async () => {
-    await build([
-      { documentId: DOCUMENT_ID, userId: ADMIN_ID, archivedAt: ARCHIVED_AT },
-    ]);
+    await build([archivedRow(ADMIN_ID)]);
 
     await useCase.execute({
       documentId: DOCUMENT_ID,
@@ -210,14 +242,13 @@ describe('RestoreArchivedDocumentUseCase', () => {
     });
 
     expect(
-      preferenceRepository.rows.get(`${DOCUMENT_ID}:${ADMIN_ID}`)?.archivedAt,
+      preferenceRepository.rows.get(`${DOCUMENT_ID}:account-${ADMIN_ID}`)
+        ?.archivedAt,
     ).toBeNull();
   });
 
   it('sin un alcance que cubra el documento responde 403 y no escribe nada', async () => {
-    await build([
-      { documentId: DOCUMENT_ID, userId: MEMBER_ID, archivedAt: ARCHIVED_AT },
-    ]);
+    await build([archivedRow(MEMBER_ID)]);
 
     await expect(
       useCase.execute({
@@ -266,9 +297,7 @@ describe('RestoreArchivedDocumentUseCase', () => {
 
   /** Archivar exige SIGNED; recuperar no esconde nada, así que no mira el estatus. */
   it('no depende del estatus del documento', async () => {
-    await build([
-      { documentId: DOCUMENT_ID, userId: CREATOR_ID, archivedAt: ARCHIVED_AT },
-    ]);
+    await build([archivedRow(CREATOR_ID)]);
     documentRepository.findOne.mockResolvedValue(
       buildDocument({ status: DOCUMENT_STATUS_ENUM.CANCELLED }),
     );

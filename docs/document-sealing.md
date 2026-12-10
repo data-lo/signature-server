@@ -4,7 +4,7 @@ Guía interna para quien despliega, diagnostica o recupera el sellado de documen
 
 ## Qué hace
 
-Cuando firma el último firmante, el cierre del documento **no** llama al SAT ni a Seal Service. Registra un trabajo en `document_sealing_jobs`, en la misma transacción que deja el documento en `SIGNED`, y arma la hoja de evidencia sin constancia. Un worker hace el resto:
+Cuando firma el último firmante, el cierre del documento **no** llama al SAT ni a Seal Service. Registra un trabajo en `document_sealing_jobs`, en la misma transacción que deja el documento en `CERTIFICATION_PENDING` (o `CERTIFICATION_FAILED` si el trabajo nace bloqueado), y arma la hoja de evidencia sin constancia. Un worker hace el resto:
 
 ```text
 cierre ──► document_sealing_jobs (PENDING)
@@ -34,6 +34,8 @@ Nunca se vuelve a firmar el documento, no cambia `signed_hash` y no se piden cre
 | `RECONCILIATION_REQUIRED` | Resultado incierto o datos que no corresponden.              | No. Ver [Conciliación](#conciliación).             |
 
 `phase` (`VERIFYING_OCSP`, `GENERATING_SEAL`, `UPDATING_EVIDENCE_PDF`) es el paso pendiente y nunca retrocede. Un trabajo `DEAD` o en conciliación conserva su fase, su payload (`request_object_key`, `request_hash`) y la evidencia ya obtenida.
+
+**Estado del documento.** El documento sigue a su trabajo en la misma transacción (`syncDocumentStatusWithSealingJob`): `PENDING`, `PROCESSING` y `RETRY_SCHEDULED` → `CERTIFICATION_PENDING`; `DEAD` y `RECONCILIATION_REQUIRED` → `CERTIFICATION_FAILED`; `COMPLETED` → `COMPLETED`. Sólo se mueven documentos en certificación: uno completado, cancelado o en cancelación no retrocede. Reactivar un trabajo detenido devuelve el documento a `CERTIFICATION_PENDING` en cuanto el worker lo reclama. Las integraciones ven este estado en `GET /api/v1/integration/documents`.
 
 La vista pública expone `sealingStatus` (`NOT_REQUIRED`, `PENDING`, `PROCESSING`, `COMPLETED`, `FAILED` = `DEAD`, `RECONCILIATION_REQUIRED`) sin detalles del error. Abrirla no dispara ningún proceso.
 
@@ -123,7 +125,7 @@ SELECT id, document_id, phase, attempt_count, lease_expires_at
 -- Documentos esperando constancia sin trabajo (candidatos de la recuperación histórica)
 SELECT d.id, d.sealing_pending_at
   FROM documents d
- WHERE d.status = 'SIGNED' AND d.sealing_pending_at IS NOT NULL
+ WHERE d.status IN ('CERTIFICATION_PENDING', 'CERTIFICATION_FAILED') AND d.sealing_pending_at IS NOT NULL
    AND NOT EXISTS (SELECT 1 FROM document_sealing_jobs j WHERE j.document_id = d.id)
    AND NOT EXISTS (SELECT 1 FROM document_seals s WHERE s.document_id = d.id);
 ```
@@ -138,7 +140,7 @@ npm run sealing:backfill -- --limit=200          # registra
 npm run sealing:backfill:prod -- --dry-run       # en la imagen, sobre dist/
 ```
 
-- Sólo toma documentos `SIGNED` con `sealing_pending_at`, sin trabajo y sin constancia. Un documento sin sello y sin esa marca no se toca: puede no ser elegible.
+- Sólo toma documentos en certificación (`CERTIFICATION_PENDING` o `CERTIFICATION_FAILED`) con `sealing_pending_at`, sin trabajo y sin constancia. Un documento sin sello y sin esa marca no se toca: puede no ser elegible. Los indeterminados que la migración `StandardizeDocumentStatuses` dejó en `CERTIFICATION_FAILED` se incluyen con `--include-undetermined`.
 - Biométricos o sin hash: `NOT_ELIGIBLE`, sin registrar nada.
 - Firma simple sin evidencia completa: el trabajo nace en `RECONCILIATION_REQUIRED` (`SIMPLE_EVIDENCE_INCOMPLETE`).
 - Repetirlo es seguro: un documento con trabajo deja de ser candidato.

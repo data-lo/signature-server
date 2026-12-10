@@ -2,14 +2,15 @@ import { applyDecorators } from '@nestjs/common';
 import { ApiOperation, ApiParam, ApiResponse } from '@nestjs/swagger';
 import { NotFoundResponse } from 'src/interfaces/api-response.dto';
 
-/** `DELETE /document/:id/archive` — devuelve un documento archivado a la bandeja del usuario. */
+/** `DELETE /document/:id/archive` — devuelve un documento archivado a la bandeja de la cuenta activa. */
 export function ApiRestoreArchivedDocument() {
   return applyDecorators(
     ApiOperation({
       summary: 'Recuperar un documento archivado',
       description:
-        'Quita el documento de los archivados DEL USUARIO AUTENTICADO y lo devuelve a su ' +
-        'listado. No cambia el documento ni afecta a lo que otros participantes archivaron. Es ' +
+        'Quita el documento de los archivados de la CUENTA ACTIVA (X-Account-Id) y lo devuelve ' +
+        'a su listado. No cambia el documento ni afecta a lo que otros participantes, u otras ' +
+        'cuentas del mismo usuario, archivaron. Es ' +
         'idempotente: recuperar un documento que no estaba archivado responde igual. Requiere ' +
         'DOCUMENT.READ y se autoriza igual que el detalle y que archivar.',
     }),

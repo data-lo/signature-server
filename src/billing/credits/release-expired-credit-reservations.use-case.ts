@@ -23,7 +23,10 @@ export interface ReleaseExpiredCreditReservationsResult {
 
 /** Motivo de cierre según el estado terminal del documento. */
 const CLOSURE_REASON_BY_STATUS: Record<string, DOCUMENT_CLOSURE_REASON_ENUM> = {
-  SIGNED: DOCUMENT_CLOSURE_REASON_ENUM.DOCUMENT_SIGNED,
+  // Los tres estados con todas las firmas cierran igual: firmaron todos.
+  CERTIFICATION_PENDING: DOCUMENT_CLOSURE_REASON_ENUM.DOCUMENT_SIGNED,
+  CERTIFICATION_FAILED: DOCUMENT_CLOSURE_REASON_ENUM.DOCUMENT_SIGNED,
+  COMPLETED: DOCUMENT_CLOSURE_REASON_ENUM.DOCUMENT_SIGNED,
   REJECTED: DOCUMENT_CLOSURE_REASON_ENUM.DOCUMENT_REJECTED,
   CANCELLED: DOCUMENT_CLOSURE_REASON_ENUM.DOCUMENT_CANCELLED,
   EXPIRED: DOCUMENT_CLOSURE_REASON_ENUM.DOCUMENT_EXPIRED,
@@ -38,7 +41,7 @@ const CLOSURE_REASON_BY_STATUS: Record<string, DOCUMENT_CLOSURE_REASON_ENUM> = {
  *    no las toca aunque tengan un `expires_at` de antes.
  * 2. **Documentales de documentos cerrados** (`REJECTED`, `CANCELLED` o `EXPIRED`): se liberan y
  *    quedan en `RELEASED`.
- * 3. **Biométricas de documentos cerrados** (los mismos más `SIGNED`): se CONSUMEN con el motivo
+ * 3. **Biométricas de documentos cerrados** (los mismos más los firmados por todos: `CERTIFICATION_PENDING`, `CERTIFICATION_FAILED` y `COMPLETED`): se CONSUMEN con el motivo
  *    del estado del documento. Cubre un cierre que no alcanzó a resolverlas, p. ej. un documento
  *    que se marcó vencido fuera de la aplicación.
  *
@@ -91,7 +94,7 @@ export class ReleaseExpiredCreditReservationsUseCase {
       `SELECT r."id"
          FROM "credit_reservations" r
         WHERE r."status" = 'ACTIVE'
-          AND r."credit_type" <> 'BIOMETRIC_SIGNATURE'
+          AND r."credit_type" <> 'BIOMETRIC'
           AND r."expires_at" IS NOT NULL
           AND r."expires_at" <= $1
         ORDER BY r."expires_at"
@@ -107,7 +110,7 @@ export class ReleaseExpiredCreditReservationsUseCase {
          FROM "credit_reservations" r
          JOIN "documents" d ON d."id" = r."document_id"
         WHERE r."status" = 'ACTIVE'
-          AND r."credit_type" = 'DOCUMENT_SIGNATURE'
+          AND r."credit_type" = 'DOCUMENT'
           AND d."status" IN ('REJECTED', 'CANCELLED', 'EXPIRED')
         ORDER BY r."created_at"
         LIMIT $1`,
@@ -124,8 +127,8 @@ export class ReleaseExpiredCreditReservationsUseCase {
          FROM "credit_reservations" r
          JOIN "documents" d ON d."id" = r."document_id"
         WHERE r."status" = 'ACTIVE'
-          AND r."credit_type" = 'BIOMETRIC_SIGNATURE'
-          AND d."status" IN ('SIGNED', 'REJECTED', 'CANCELLED', 'EXPIRED')
+          AND r."credit_type" = 'BIOMETRIC'
+          AND d."status" IN ('CERTIFICATION_PENDING', 'CERTIFICATION_FAILED', 'COMPLETED', 'REJECTED', 'CANCELLED', 'EXPIRED')
         LIMIT $1`,
       [batchSize],
     );

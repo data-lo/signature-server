@@ -73,7 +73,7 @@ export class CloseBiometricReservationsUseCase {
       const active = await tx.getRepository(CreditReservationEntity).find({
         where: {
           documentId: input.documentId,
-          creditType: CREDIT_TYPE_ENUM.BIOMETRIC_SIGNATURE,
+          creditType: CREDIT_TYPE_ENUM.BIOMETRIC,
           status: CREDIT_RESERVATION_STATUS_ENUM.ACTIVE,
         },
         order: { createdAt: 'ASC' },

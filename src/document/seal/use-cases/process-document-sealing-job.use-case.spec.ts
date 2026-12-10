@@ -1,3 +1,4 @@
+import { In } from 'typeorm';
 import {
   CertificadoRevocadoException,
   OCSPNotAvailableException,
@@ -124,7 +125,7 @@ describe('ProcessDocumentSealingJobUseCase', () => {
     discard: jest.Mock;
   };
   let sealDocument: { create: jest.Mock; findByDocumentId: jest.Mock };
-  let sealSimple: { execute: jest.Mock };
+  let sealSimple: { execute: jest.Mock; executeBiometric: jest.Mock };
   let refresher: { refresh: jest.Mock };
   let sealApi: { getSealOperation: jest.Mock };
   let processor: ProcessDocumentSealingJobUseCase;
@@ -181,7 +182,7 @@ describe('ProcessDocumentSealingJobUseCase', () => {
     documentRepository = {
       findOne: jest.fn().mockResolvedValue({
         id: 'doc-1',
-        status: DOCUMENT_STATUS_ENUM.SIGNED,
+        status: DOCUMENT_STATUS_ENUM.CERTIFICATION_PENDING,
         signedHash: 'hash-firmado',
       }),
     };
@@ -207,7 +208,10 @@ describe('ProcessDocumentSealingJobUseCase', () => {
       create: jest.fn().mockResolvedValue(SEAL),
       findByDocumentId: jest.fn(),
     };
-    sealSimple = { execute: jest.fn().mockResolvedValue(SEAL) };
+    sealSimple = {
+      execute: jest.fn().mockResolvedValue(SEAL),
+      executeBiometric: jest.fn().mockResolvedValue(SEAL),
+    };
     refresher = { refresh: jest.fn().mockResolvedValue(undefined) };
     sealApi = {
       getSealOperation: jest.fn().mockResolvedValue({ status: 'NOT_FOUND' }),
@@ -255,7 +259,52 @@ describe('ProcessDocumentSealingJobUseCase', () => {
       );
       expect(documentUpdates).toEqual([
         { where: { id: 'doc-1' }, set: { sealingPendingAt: null } },
+        // Certificación terminada: el documento pasa a COMPLETED en la misma transacción, y
+        // sólo si seguía en certificación.
+        {
+          where: {
+            id: In(['doc-1']),
+            status: In([
+              DOCUMENT_STATUS_ENUM.CERTIFICATION_PENDING,
+              DOCUMENT_STATUS_ENUM.CERTIFICATION_FAILED,
+            ]),
+          },
+          set: { status: DOCUMENT_STATUS_ENUM.COMPLETED },
+        },
       ]);
+    });
+  });
+
+  describe('estado del documento', () => {
+    it.each([
+      DOCUMENT_STATUS_ENUM.CANCELLATION_PENDING,
+      DOCUMENT_STATUS_ENUM.CANCELLED,
+      DOCUMENT_STATUS_ENUM.COMPLETED,
+    ])('un documento en %s no se sella: va a conciliación', async (status) => {
+      documentRepository.findOne.mockResolvedValue({
+        id: 'doc-1',
+        status,
+        signedHash: 'hash-firmado',
+      });
+      build(claimedJob());
+
+      const failure = await failureOf(processor.execute('job-1', LEASE));
+
+      expect(failure.code).toBe(SEALING_FAILURE_CODE_ENUM.DOCUMENT_NOT_SIGNED);
+      expect(sealDocument.create).not.toHaveBeenCalled();
+    });
+
+    it('un documento con la certificación detenida que se reanuda sí se sella', async () => {
+      documentRepository.findOne.mockResolvedValue({
+        id: 'doc-1',
+        status: DOCUMENT_STATUS_ENUM.CERTIFICATION_FAILED,
+        signedHash: 'hash-firmado',
+      });
+      build(claimedJob());
+
+      await processor.execute('job-1', LEASE);
+
+      expect(table.row.status).toBe(SEALING_JOB_STATUS_ENUM.COMPLETED);
     });
   });
 
@@ -495,6 +544,27 @@ describe('ProcessDocumentSealingJobUseCase', () => {
 
       expect(sealSimple.execute).toHaveBeenCalledWith(simpleSnapshot);
       expect(sealDocument.create).not.toHaveBeenCalled();
+      expect(retryPendingSeal.execute).not.toHaveBeenCalled();
+    });
+
+    it('firma biométrica: envía la captura congelada y completa el trabajo', async () => {
+      const snapshot = {
+        sealType: SEALING_TYPE_ENUM.BIOMETRIC,
+        documentId: 'doc-1',
+        request: { signatures: [{ signatureImage: 'Y2FwdHVyYQ==' }] },
+      };
+      snapshots.load.mockResolvedValue(snapshot);
+      build(
+        claimedJob({
+          sealType: SEALING_TYPE_ENUM.BIOMETRIC,
+          phase: SEALING_PHASE_ENUM.GENERATING_SEAL,
+          requestObjectKey: SNAPSHOT_REF.objectKey,
+          requestHash: SNAPSHOT_REF.hash,
+        }),
+      );
+      await processor.execute('job-1', LEASE);
+      expect(sealSimple.executeBiometric).toHaveBeenCalledWith(snapshot);
+      expect(refresher.refresh).toHaveBeenCalledWith('doc-1', SEAL);
       expect(retryPendingSeal.execute).not.toHaveBeenCalled();
     });
 

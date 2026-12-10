@@ -21,6 +21,23 @@ export interface CreditLedgerEntryInput {
 }
 
 /**
+ * Segmento del tipo de crédito dentro de las claves `reserve:<segmento>:...` del ledger.
+ *
+ * **Es un formato persistido, no el valor del enum.** `credit_ledger_entries` es inmutable y sus
+ * claves de idempotencia se vuelven a buscar para reconocer un reintento
+ * (`findReservationByLedgerKey`). Cuando el enum pasó de `DOCUMENT_SIGNATURE`/`BIOMETRIC_SIGNATURE`
+ * a `DOCUMENT`/`BIOMETRIC` (migración 109), derivar la clave del enum habría dejado de encontrar las
+ * reservas ya escritas y un reintento habría intentado reservar dos veces. Por eso el segmento queda
+ * congelado con los nombres anteriores.
+ */
+export const RESERVATION_LEDGER_KEY_SEGMENT: Readonly<
+  Record<CREDIT_TYPE_ENUM, string>
+> = {
+  [CREDIT_TYPE_ENUM.DOCUMENT]: 'DOCUMENT_SIGNATURE',
+  [CREDIT_TYPE_ENUM.BIOMETRIC]: 'BIOMETRIC_SIGNATURE',
+};
+
+/**
  * Clave del movimiento que acredita un lote. Una por lote: emitirlo dos veces es imposible por el
  * índice único de la clave.
  *
@@ -70,7 +87,7 @@ export function documentConsumptionLedgerKey(documentId: string): string {
  * await recordCreditLedgerEntry(manager, {
  *   billingProfileId: 'bp-1',
  *   creditLotId: 'lote-1',
- *   creditType: CREDIT_TYPE_ENUM.DOCUMENT_SIGNATURE,
+ *   creditType: CREDIT_TYPE_ENUM.DOCUMENT,
  *   movementType: CREDIT_LEDGER_MOVEMENT_TYPE_ENUM.CONSUME,
  *   quantity: 1,
  *   idempotencyKey: documentConsumptionLedgerKey('doc-1'),
@@ -145,7 +162,7 @@ export function recordLotIssued(
   return recordCreditLedgerEntry(manager, {
     billingProfileId: lot.billingProfileId,
     creditLotId: lot.id,
-    creditType: lot.creditType ?? CREDIT_TYPE_ENUM.DOCUMENT_SIGNATURE,
+    creditType: lot.creditType ?? CREDIT_TYPE_ENUM.DOCUMENT,
     movementType,
     quantity: lot.issued,
     idempotencyKey: lotIssuedLedgerKey(lot.id),

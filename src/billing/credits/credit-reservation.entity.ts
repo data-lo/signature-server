@@ -18,9 +18,9 @@ import { CREDIT_TYPE_ENUM } from '../enums/credit-type.enum';
 /**
  * Créditos bloqueados de un lote mientras se decide si se cobran.
  *
- * - Documental (`DOCUMENT_SIGNATURE`): un documento biométrico reserva su crédito al crearse y lo
+ * - Documental (`DOCUMENT`): un documento biométrico reserva su crédito al crearse y lo
  *   consume cuando se completa; si se rechaza o se cancela antes, lo libera.
- * - Biométrica (`BIOMETRIC_SIGNATURE`): un crédito por colaborador biométrico del documento. Puede
+ * - Biométrica (`BIOMETRIC`): un crédito por colaborador biométrico del documento. Puede
  *   apartarse al crear el documento, antes de que exista sesión en Didit
  *   (`biometricSignatureAttemptId = null`); al abrirse la sesión, el intento se asocia a esa misma
  *   reserva en vez de crear otra. Se consume sólo si la firma queda registrada.
@@ -41,14 +41,14 @@ import { CREDIT_TYPE_ENUM } from '../enums/credit-type.enum';
 @Entity('credit_reservations')
 @Index('UQ_credit_reservations_active_document', ['documentId'], {
   unique: true,
-  where: `"status" = 'ACTIVE' AND "credit_type" = 'DOCUMENT_SIGNATURE'`,
+  where: `"status" = 'ACTIVE' AND "credit_type" = 'DOCUMENT'`,
 })
 @Index(
   'UQ_credit_reservations_active_biometric_collaborator',
   ['documentId', 'collaboratorId'],
   {
     unique: true,
-    where: `"status" = 'ACTIVE' AND "credit_type" = 'BIOMETRIC_SIGNATURE'`,
+    where: `"status" = 'ACTIVE' AND "credit_type" = 'BIOMETRIC'`,
   },
 )
 @Index(
@@ -56,7 +56,7 @@ import { CREDIT_TYPE_ENUM } from '../enums/credit-type.enum';
   ['biometricSignatureAttemptId'],
   {
     unique: true,
-    where: `"status" = 'ACTIVE' AND "credit_type" = 'BIOMETRIC_SIGNATURE'`,
+    where: `"status" = 'ACTIVE' AND "credit_type" = 'BIOMETRIC'`,
   },
 )
 @Index('IDX_credit_reservations_active_expiry', ['expiresAt'], {
@@ -66,11 +66,11 @@ import { CREDIT_TYPE_ENUM } from '../enums/credit-type.enum';
 @Check('CHK_credit_reservations_quantity', '"quantity" > 0')
 @Check(
   'CHK_credit_reservations_subject',
-  `("credit_type" = 'DOCUMENT_SIGNATURE' AND "document_id" IS NOT NULL AND "collaborator_id" IS NULL) OR ("credit_type" = 'BIOMETRIC_SIGNATURE' AND "document_id" IS NOT NULL AND "collaborator_id" IS NOT NULL)`,
+  `("credit_type" = 'DOCUMENT' AND "document_id" IS NOT NULL AND "collaborator_id" IS NULL) OR ("credit_type" = 'BIOMETRIC' AND "document_id" IS NOT NULL AND "collaborator_id" IS NOT NULL)`,
 )
 @Check(
   'CHK_credit_reservations_biometric_quantity',
-  `"credit_type" <> 'BIOMETRIC_SIGNATURE' OR "quantity" = 1`,
+  `"credit_type" <> 'BIOMETRIC' OR "quantity" = 1`,
 )
 export class CreditReservationEntity {
   @PrimaryGeneratedColumn('uuid')

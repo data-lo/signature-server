@@ -121,7 +121,7 @@ export class SealingTestDatabase {
         options.signedHash === undefined ? 'hash-firmado' : options.signedHash,
         this.userId,
         this.accountId,
-        options.status ?? 'SIGNED',
+        options.status ?? 'CERTIFICATION_PENDING',
         options.signatureType ?? 'FIEL',
         options.sealingPending === false ? null : new Date(),
       ],

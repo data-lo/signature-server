@@ -237,6 +237,7 @@ export class CreateIntegrationDocumentUseCase {
     return {
       id: document.id,
       status: document.status,
+      allSigned: document.allSigned,
       signatureType: document.signatureType,
       fileName: document.fileName,
       createdAt: document.createdAt,

@@ -128,7 +128,7 @@ describe('Sellado de documentos: concurrencia con Postgres real (e2e)', () => {
       await runnerA.connect();
       await runnerA.startTransaction();
       await runnerA.query(
-        `UPDATE documents SET status = 'SIGNED' WHERE id = $1`,
+        `UPDATE documents SET status = 'CERTIFICATION_PENDING' WHERE id = $1`,
         [documentId],
       );
       await register.execute(

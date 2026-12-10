@@ -9,7 +9,7 @@ export function ApiGetPublicDocument() {
     ApiOperation({
       summary: 'Vista pública de un documento (sin autenticación)',
       description:
-        'Público (sin JWT ni x-api-key, ver SkipJwtAuth) — usado por /public/documents/:id en el frontend. Solo devuelve secureUrl cuando el documento está SIGNED; para cualquier otro estatus, secureUrl/expiresIn son null y el frontend muestra el aviso correspondiente según el estatus recibido.',
+        'Público (sin JWT ni x-api-key, ver SkipJwtAuth) — usado por /public/documents/:id en el frontend. Solo devuelve secureUrl cuando el documento tiene todas sus firmas (CERTIFICATION_PENDING, CERTIFICATION_FAILED o COMPLETED); para cualquier otro estatus, secureUrl/expiresIn son null y el frontend muestra el aviso correspondiente según el estatus recibido.',
     }),
     ApiParam({ name: 'id', description: 'UUID del documento', format: 'uuid' }),
     ApiResponse({

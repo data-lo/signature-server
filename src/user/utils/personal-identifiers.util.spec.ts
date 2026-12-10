@@ -41,6 +41,7 @@ const REGISTER_BASE = {
   password: 'mi gato duerme en la azotea',
   confirmPassword: 'mi gato duerme en la azotea',
   turnstileToken: 'token',
+  acceptedTerms: true,
 };
 
 describe('validatePersonalIdentifier', () => {

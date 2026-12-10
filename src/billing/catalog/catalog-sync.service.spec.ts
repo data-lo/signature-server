@@ -4,18 +4,23 @@ import Stripe = require('stripe');
 import { CatalogSyncService } from './catalog-sync.service';
 import { CatalogItemEntity } from './catalog-item.entity';
 import { CatalogPriceEntity } from './catalog-price.entity';
-import { DocumentCreditPackEntity } from './document-credit-pack.entity';
+import { CreditPackEntity } from './credit-pack.entity';
 import { PlanEntity } from './plan.entity';
 import { CATALOG_ITEM_TYPE_ENUM } from '../enums/catalog-item-type.enum';
 import { CATALOG_PRICE_BILLING_MODE_ENUM } from '../enums/catalog-price-billing-mode.enum';
 import { CATALOG_SOURCE_ENUM } from '../enums/catalog-source.enum';
 import { BILLING_INTERVAL_ENUM } from '../enums/billing-interval.enum';
 import { CREDIT_TYPE_ENUM } from '../enums/credit-type.enum';
-import { MissingDocumentPackMetadataException } from './exceptions/catalog-sync.exceptions';
+import {
+  ConflictingCreditOfferException,
+  MissingDocumentPackMetadataException,
+} from './exceptions/catalog-sync.exceptions';
+import { CATALOG_SCOPE_SUBJECT_TYPE_ENUM } from '../enums/catalog-scope-subject-type.enum';
 
 function repository() {
   return {
     findOne: jest.fn(),
+    find: jest.fn().mockResolvedValue([]),
     create: jest.fn((data) => ({ ...data })),
     save: jest.fn(async (data) => ({ id: data.id ?? 'generated-id', ...data })),
     update: jest.fn().mockResolvedValue({ affected: 1 }),
@@ -92,7 +97,7 @@ describe('CatalogSyncService', () => {
         },
         { provide: getRepositoryToken(PlanEntity), useValue: planRepository },
         {
-          provide: getRepositoryToken(DocumentCreditPackEntity),
+          provide: getRepositoryToken(CreditPackEntity),
           useValue: packRepository,
         },
       ],
@@ -140,12 +145,12 @@ describe('CatalogSyncService', () => {
     );
     expect(packRepository.create).toHaveBeenCalledWith({
       catalogItemId: 'generated-id',
-      documentsGranted: 50,
-      creditType: CREDIT_TYPE_ENUM.DOCUMENT_SIGNATURE,
+      quantity: 50,
+      creditType: CREDIT_TYPE_ENUM.DOCUMENT,
     });
   });
 
-  it('un paquete con metadata.creditType BIOMETRIC_SIGNATURE acredita créditos biométricos', async () => {
+  it('un paquete con metadata.creditType BIOMETRIC acredita créditos biométricos', async () => {
     itemRepository.findOne.mockResolvedValue(null);
     packRepository.findOne.mockResolvedValue(null);
 
@@ -154,17 +159,48 @@ describe('CatalogSyncService', () => {
         metadata: {
           catalogType: 'document_pack',
           documentsGranted: '20',
-          creditType: 'biometric_signature',
+          creditType: 'biometric',
         },
       }),
     );
 
     expect(packRepository.create).toHaveBeenCalledWith({
       catalogItemId: 'generated-id',
-      documentsGranted: 20,
-      creditType: CREDIT_TYPE_ENUM.BIOMETRIC_SIGNATURE,
+      quantity: 20,
+      creditType: CREDIT_TYPE_ENUM.BIOMETRIC,
     });
   });
+
+  /**
+   * Los productos dados de alta en Stripe antes de la migración 109 llevan los nombres viejos del
+   * enum: tienen que seguir sincronizándose al tipo nuevo sin tocarlos en el panel.
+   */
+  it.each([
+    ['biometric_signature', CREDIT_TYPE_ENUM.BIOMETRIC],
+    ['DOCUMENT_SIGNATURE', CREDIT_TYPE_ENUM.DOCUMENT],
+  ])(
+    'acepta el nombre anterior %s en metadata.creditType',
+    async (legacyValue, expected) => {
+      itemRepository.findOne.mockResolvedValue(null);
+      packRepository.findOne.mockResolvedValue(null);
+
+      await service.syncProductUpserted(
+        creditProduct({
+          metadata: {
+            catalogType: 'document_pack',
+            documentsGranted: '20',
+            creditType: legacyValue,
+          },
+        }),
+      );
+
+      expect(packRepository.create).toHaveBeenCalledWith({
+        catalogItemId: 'generated-id',
+        quantity: 20,
+        creditType: expected,
+      });
+    },
+  );
 
   it('rechaza un metadata.creditType desconocido en vez de acreditar el tipo equivocado', async () => {
     itemRepository.findOne.mockResolvedValue(null);
@@ -274,8 +310,8 @@ describe('CatalogSyncService', () => {
 
     expect(packRepository.create).toHaveBeenCalledWith({
       catalogItemId: 'credit-item',
-      documentsGranted: 50,
-      creditType: CREDIT_TYPE_ENUM.DOCUMENT_SIGNATURE,
+      quantity: 50,
+      creditType: CREDIT_TYPE_ENUM.DOCUMENT,
     });
     expect(priceRepository.create).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -284,6 +320,120 @@ describe('CatalogSyncService', () => {
         interval: null,
       }),
     );
+  });
+
+  /** Regla de una oferta por tipo de crédito y cuenta, aplicada al sincronizar desde Stripe. */
+  describe('unicidad de la oferta por tipo de crédito', () => {
+    const creditItem = (scopes: unknown[] = []) => ({
+      id: 'credit-item',
+      source: CATALOG_SOURCE_ENUM.STRIPE,
+      itemType: CATALOG_ITEM_TYPE_ENUM.DOCUMENT_CREDIT,
+      scopes,
+    });
+    const premiumPackProduct = (creditType = 'DOCUMENT') =>
+      creditProduct({
+        metadata: {
+          catalogType: 'document_pack',
+          documentsGranted: '50',
+          eligiblePlanType: 'premium',
+          creditType,
+        },
+      });
+    const packPrice = (overrides: Partial<Stripe.Price> = {}) =>
+      price({
+        id: 'price_new',
+        recurring: null,
+        ...overrides,
+      } as Partial<Stripe.Price>);
+    const scope = (subjectId: string) => ({
+      subjectType: CATALOG_SCOPE_SUBJECT_TYPE_ENUM.ORGANIZATION,
+      subjectId,
+    });
+
+    beforeEach(() => {
+      packRepository.findOne.mockResolvedValue(null);
+      priceRepository.findOne.mockResolvedValue(null);
+      planRepository.findOne.mockResolvedValue({ planType: 'premium' });
+    });
+
+    it('rechaza una segunda oferta vigente del mismo tipo y plan, sin crear el precio', async () => {
+      itemRepository.findOne.mockResolvedValue(creditItem());
+      priceRepository.find.mockResolvedValue([
+        { id: 'catalog-price-old', catalogItem: { scopes: [] } },
+      ]);
+
+      await expect(
+        service.syncPriceUpserted(packPrice(), premiumPackProduct()),
+      ).rejects.toBeInstanceOf(ConflictingCreditOfferException);
+      expect(priceRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('busca conflictos del mismo tipo, plan y vigencia, excluyendo el propio precio', async () => {
+      itemRepository.findOne.mockResolvedValue(creditItem());
+
+      await service.syncPriceUpserted(
+        packPrice(),
+        premiumPackProduct('BIOMETRIC'),
+      );
+
+      const { where } = priceRepository.find.mock.calls[0][0];
+      expect(where).toHaveLength(2);
+      for (const condition of where) {
+        expect(condition).toEqual(
+          expect.objectContaining({
+            isActive: true,
+            billingMode: CATALOG_PRICE_BILLING_MODE_ENUM.ONE_TIME,
+            eligiblePlanType: 'premium',
+            catalogItem: expect.objectContaining({
+              isActive: true,
+              itemType: CATALOG_ITEM_TYPE_ENUM.DOCUMENT_CREDIT,
+              creditPack: { creditType: CREDIT_TYPE_ENUM.BIOMETRIC },
+            }),
+          }),
+        );
+        expect(condition.stripePriceId).toMatchObject({
+          _type: 'not',
+          _value: 'price_new',
+        });
+      }
+      expect(priceRepository.create).toHaveBeenCalled();
+    });
+
+    it('permite la oferta si los alcances de los dos ítems no se cruzan', async () => {
+      itemRepository.findOne.mockResolvedValue(creditItem([scope('org-1')]));
+      priceRepository.find.mockResolvedValue([
+        {
+          id: 'catalog-price-other',
+          catalogItem: { scopes: [scope('org-2')] },
+        },
+      ]);
+
+      await service.syncPriceUpserted(packPrice(), premiumPackProduct());
+
+      expect(priceRepository.create).toHaveBeenCalled();
+    });
+
+    it('rechaza si una de las dos ofertas es global', async () => {
+      itemRepository.findOne.mockResolvedValue(creditItem([scope('org-1')]));
+      priceRepository.find.mockResolvedValue([
+        { id: 'catalog-price-global', catalogItem: { scopes: [] } },
+      ]);
+
+      await expect(
+        service.syncPriceUpserted(packPrice(), premiumPackProduct()),
+      ).rejects.toBeInstanceOf(ConflictingCreditOfferException);
+    });
+
+    it('no valida un precio archivado: desactivarlo nunca crea un duplicado', async () => {
+      itemRepository.findOne.mockResolvedValue(creditItem());
+
+      await service.syncPriceUpserted(
+        packPrice({ active: false }),
+        premiumPackProduct(),
+      );
+
+      expect(priceRepository.find).not.toHaveBeenCalled();
+    });
   });
 
   it('versiona un precio de plan con el mismo stripePriceId si cambia el importe', async () => {

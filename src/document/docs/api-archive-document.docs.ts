@@ -5,14 +5,16 @@ import {
   NotFoundResponse,
 } from 'src/interfaces/api-response.dto';
 
-/** `POST /document/:id/archive` — archiva un documento firmado para el usuario autenticado. */
+/** `POST /document/:id/archive` — archiva un documento firmado en la cuenta activa del usuario. */
 export function ApiArchiveDocument() {
   return applyDecorators(
     ApiOperation({
       summary: 'Archivar un documento completado',
       description:
-        'Oculta el documento del listado de completados DEL USUARIO AUTENTICADO. No cambia el ' +
-        'estatus del documento ni afecta a los demás participantes. Es idempotente: archivar ' +
+        'Oculta el documento del listado de la CUENTA ACTIVA (X-Account-Id) del usuario ' +
+        'autenticado. No cambia el estatus del documento, no afecta a los demás participantes ' +
+        'ni a las otras cuentas del mismo usuario donde el documento también sea visible. Es ' +
+        'idempotente: archivar ' +
         'dos veces no falla ni duplica la preferencia, sólo actualiza la fecha. Requiere ' +
         'DOCUMENT.READ y se autoriza igual que el detalle: con DOCUMENT.READ_ORGANIZATION se ' +
         'archiva cualquier documento de la organización aunque no se haya creado; con ' +
@@ -25,7 +27,8 @@ export function ApiArchiveDocument() {
     }),
     ApiResponse({
       status: 400,
-      description: 'El documento no se encuentra en estatus SIGNED',
+      description:
+        'Al documento le falta alguna firma (no está en CERTIFICATION_PENDING, CERTIFICATION_FAILED ni COMPLETED)',
       type: BadRequestResponse,
     }),
     ApiResponse({

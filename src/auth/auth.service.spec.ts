@@ -51,6 +51,7 @@ describe('AuthService', () => {
           roles: ['signer'],
           nationalId: 'GOMA900101MDFRNN01',
         }),
+        { expiresIn: 4 * 60 * 60 },
       );
       expect(token).toBe('signed-jwt');
     });

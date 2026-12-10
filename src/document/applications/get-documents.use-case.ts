@@ -11,7 +11,10 @@ import { GetDocumentsQueryDto } from '../dto/get-documents-query.dto';
 import { DocumentEntity } from '../entities/document.entity';
 import { DocumentUserPreferenceEntity } from '../preferences/document-user-preference.entity';
 import { COLABORATOR_TYPE_ENUM } from '../enum/colaborator-type.enum';
-import { DOCUMENT_STATUS_ENUM } from '../enum/document-status.enum';
+import {
+  DOCUMENT_STATUS_ENUM,
+  FULLY_SIGNED_DOCUMENT_STATUSES,
+} from '../enum/document-status.enum';
 import { COLLABORATOR_STATUS_ENUM } from '../enum/collaborator-status.enum';
 import {
   DOCUMENT_SORT_FIELD_ENUM,
@@ -52,15 +55,25 @@ export interface GetDocumentsParams {
 }
 
 /**
- * Los roles que tienen algo que HACER con un documento.
+ * Único rol al que "Pendientes de mi firma" le pide algo: el firmante.
  *
- * `WITNESS` queda fuera: un testigo recibe copia y puede consultarlo, pero no se le pide
- * nada, así que un documento nunca "requiere su firma o revisión" y meterlo en esa vista sería
- * darle una tarea que no existe.
+ * El revisor aprueba antes de que se abra la firma (y queda `APPROVED`), y el testigo sólo recibe
+ * copia: ninguno tiene una firma pendiente. Lo usan la vista y la columna de participación, para
+ * que "Requiere tu firma" en una fila signifique lo mismo que la pestaña.
  */
-const ACTING_COLLABORATOR_TYPES = [
-  COLABORATOR_TYPE_ENUM.SIGNER,
-  COLABORATOR_TYPE_ENUM.REVIEWER,
+const SIGNING_COLLABORATOR_TYPES = [COLABORATOR_TYPE_ENUM.SIGNER];
+
+/**
+ * Estados de la vista "Pendientes": el documento ya se envió y todavía no termina.
+ *
+ * `CREATED` queda fuera porque es un borrador que todavía no circula (se puede editar y borrar);
+ * `SIGNED`, `REJECTED`, `EXPIRED` y `CANCELLED` son finales. `CANCELLATION_PENDING` sí entra: la
+ * cancelación está pedida pero no resuelta, así que el documento sigue pendiente.
+ */
+export const PENDING_DOCUMENT_STATUSES: readonly DOCUMENT_STATUS_ENUM[] = [
+  DOCUMENT_STATUS_ENUM.PENDING_APPROVAL,
+  DOCUMENT_STATUS_ENUM.PENDING_SIGNATURE,
+  DOCUMENT_STATUS_ENUM.CANCELLATION_PENDING,
 ];
 
 /**
@@ -74,8 +87,8 @@ const ACTING_COLLABORATOR_TYPES = [
  * 2. Valida los rangos de fecha.
  * 3. Resuelve el correo del usuario en el servidor, que es con el que se busca su participación.
  * 4. Aplica la VISIBILIDAD: la cuenta activa (o su organización) y aquello en lo que participa.
- * 5. Aplica el `view` pedido y el filtro de archivado: excluye lo que este usuario archivó o, con
- *    `archived=true`, muestra sólo eso.
+ * 5. Aplica el `view` pedido y el filtro de archivado: excluye lo que se archivó desde la cuenta
+ *    activa o, con `archived=true`, muestra sólo eso.
  * 6. Suma los filtros opcionales: id, estados, búsqueda, participante y rangos de fecha.
  * 7. Pagina, ordena con desempate estable y arma la respuesta; opcionalmente firma URLs de MinIO.
  *
@@ -135,6 +148,7 @@ export class GetDocumentsUseCase {
       id,
       withUrl,
       archived = false,
+      createdByMe = false,
     } = filters;
 
     assertValidDocumentDateRanges({
@@ -182,7 +196,14 @@ export class GetDocumentsUseCase {
       canReadOrganization: scopes.includes(PERMISSION_SCOPE_ENUM.ORGANIZATION),
     });
     this.applyView(qb, view, userId, callerEmail);
-    this.applyArchiveFilter(qb, userId, archived);
+    this.applyArchiveFilter(qb, accountId, archived);
+
+    if (createdByMe) {
+      // Parámetro propio (`creatorUserId`): no depende de que otra condición ligue `:userId`.
+      qb.andWhere('document.createdBy = :creatorUserId', {
+        creatorUserId: userId,
+      });
+    }
 
     if (id) {
       qb.andWhere('document.id = :id', { id });
@@ -262,6 +283,13 @@ export class GetDocumentsUseCase {
            * mientras eso no ocurra: el listado lo muestra como "No disponible".
            */
           signedAt: doc.signedAt ?? null,
+          /**
+           * Columna "Última actividad": el último cambio registrado sobre el documento
+           * (`updated_at`). Se mueve con el alta, la edición del borrador, cada firma —que
+           * incrementa `completed_signers_count`—, la aprobación, el rechazo y cualquier cambio
+           * de estado. Es el mismo campo por el que ordena `sortBy=lastActivityAt`.
+           */
+          lastActivityAt: doc.updatedAt ?? null,
         };
 
         if (!withUrl) {
@@ -387,8 +415,8 @@ export class GetDocumentsUseCase {
     switch (view) {
       case DOCUMENT_VIEW_ENUM.REQUIRES_MY_SIGNATURE:
         /**
-         * Dos condiciones, y las dos hacen falta: el documento sigue abierto Y mi respuesta sigue
-         * pendiente. Sin la primera, un documento cancelado con mi firma sin dar seguiría
+         * Dos condiciones, y las dos hacen falta: el documento está abierto a firma Y mi firma de
+         * FIRMANTE sigue pendiente. Sin la primera, un documento cancelado con mi firma sin dar seguiría
          * pidiéndome algo que ya no se puede hacer; sin la segunda, los que ya firmé volverían a
          * aparecer como tarea.
          */
@@ -413,7 +441,7 @@ export class GetDocumentsUseCase {
           {
             userId,
             callerEmail,
-            actingTypes: ACTING_COLLABORATOR_TYPES,
+            actingTypes: SIGNING_COLLABORATOR_TYPES,
             pendingSigneeStatus: COLLABORATOR_STATUS_ENUM.PENDING,
           },
         );
@@ -423,9 +451,46 @@ export class GetDocumentsUseCase {
         qb.andWhere('document.createdBy = :userId', { userId });
         return;
 
+      case DOCUMENT_VIEW_ENUM.PENDING:
+        /**
+         * Pendiente Y participo. La participación es la de la columna "Participación": creé el
+         * documento o soy uno de sus colaboradores (firmante, revisor o testigo), por cuenta
+         * vinculada o por correo. Sin ella, un administrador vería aquí todo lo pendiente de la
+         * organización, que es lo que ya ofrece "Todos".
+         *
+         * No mira el estado de mi colaborador: lo que ya firmé y sigue esperando a otros se queda
+         * aquí, aunque haya salido de "Pendientes de mi firma".
+         */
+        qb.andWhere('document.status IN (:...pendingStatuses)', {
+          pendingStatuses: PENDING_DOCUMENT_STATUSES,
+        }).andWhere(
+          new Brackets((where) => {
+            where
+              .where('document.createdBy = :pendingCreatorId', {
+                pendingCreatorId: userId,
+              })
+              .orWhere(
+                `document.id IN (
+                  SELECT c.document_id FROM collaborators c
+                  LEFT JOIN accounts a ON a.id = c.account_id
+                  LEFT JOIN users u ON u.id = a.user_id
+                  WHERE u.id = :pendingParticipantId OR LOWER(c.email) = :pendingParticipantEmail
+                )`,
+                {
+                  pendingParticipantId: userId,
+                  pendingParticipantEmail: callerEmail,
+                },
+              );
+          }),
+        );
+        return;
+
       case DOCUMENT_VIEW_ENUM.COMPLETED:
-        qb.andWhere('document.status = :signedStatus', {
-          signedStatus: DOCUMENT_STATUS_ENUM.SIGNED,
+        // Firmados por todos, con la certificación terminada o no: quien mira "Completados"
+        // busca lo que ya no espera ninguna firma. El estado de cada uno dice si falta la
+        // constancia.
+        qb.andWhere('document.status IN (:...fullySignedStatuses)', {
+          fullySignedStatuses: FULLY_SIGNED_DOCUMENT_STATUSES,
         });
         return;
 
@@ -436,25 +501,30 @@ export class GetDocumentsUseCase {
   }
 
   /**
-   * Recorta el listado según lo que ESTE usuario archivó: por omisión lo deja fuera y, con el
-   * filtro "Archivados", deja sólo eso.
+   * Recorta el listado según lo que se archivó DESDE LA CUENTA ACTIVA: por omisión lo deja fuera
+   * y, con el filtro "Archivados", deja sólo eso.
    *
    * `leftJoin` y no `innerJoin`: la mayoría de los documentos no tienen preferencia de nadie, y
    * un `INNER JOIN` vaciaría el listado entero. Sin fila, `archivedAt` es `NULL` y el documento
    * pasa el filtro por omisión — que es exactamente lo que significa "no he dicho nada sobre este
    * documento". Con `archived`, esa misma fila ausente lo deja fuera.
    *
-   * El `user_id` va en la condición del JOIN y no en el `WHERE`: puesto abajo, un documento
-   * archivado por OTRO participante traería su fila y desaparecería también de mi listado —o,
-   * con el filtro, aparecería en mis archivados—, con lo que archivar dejaría de ser una decisión
-   * personal.
+   * La cuenta va en la condición del JOIN y no en el `WHERE`: puesto abajo, un documento
+   * archivado por OTRO participante —u otra cuenta de la misma persona— traería su fila y
+   * desaparecería también de este listado, con lo que archivar dejaría de ser una decisión de una
+   * sola bandeja.
+   *
+   * **Por cuenta y no por usuario.** Bug corregido ("documentos visibles en dos cuentas y archivo
+   * compartido"): el JOIN emparejaba por `userId`, y un documento de organización en el que la
+   * persona también participa —visible en la organización Y en su cuenta personal por
+   * `applyVisibility`— desaparecía de las dos al archivarlo en una.
    *
    * No sustituye al acceso: corre después de `applyVisibility` y del `view`, así que un documento
-   * que el usuario archivó y ya no puede ver (perdió el rol, salió de la organización) tampoco
-   * aparece entre sus archivados.
+   * que se archivó y ya no se puede ver (perdió el rol, salió de la organización) tampoco aparece
+   * entre los archivados.
    *
    * @param qb - Consulta del listado, con la visibilidad ya aplicada.
-   * @param userId - Usuario que consulta; sólo cuentan SUS preferencias.
+   * @param accountId - Cuenta activa (`X-Account-Id`); sólo cuentan SUS preferencias.
    * @param archived - `true` para listar sólo lo archivado; `false` para excluirlo.
    * @returns Nada: agrega el `LEFT JOIN` y la condición a `qb`.
    *
@@ -462,19 +532,19 @@ export class GetDocumentsUseCase {
    *
    * @example
    * ```ts
-   * this.applyArchiveFilter(qb, 'user-1', true); // sólo lo que user-1 archivó
+   * this.applyArchiveFilter(qb, 'account-1', true); // sólo lo que se archivó desde account-1
    * ```
    */
   private applyArchiveFilter(
     qb: SelectQueryBuilder<DocumentEntity>,
-    userId: string,
+    accountId: string,
     archived: boolean,
   ): void {
     qb.leftJoin(
       DocumentUserPreferenceEntity,
       'myPreference',
-      'myPreference.documentId = document.id AND myPreference.userId = :preferenceUserId',
-      { preferenceUserId: userId },
+      'myPreference.documentId = document.id AND myPreference.accountId = :preferenceAccountId',
+      { preferenceAccountId: accountId },
     ).andWhere(
       archived
         ? 'myPreference.archivedAt IS NOT NULL'
@@ -560,7 +630,7 @@ export class GetDocumentsUseCase {
 
     const owesAnswer = mine.some(
       (c) =>
-        ACTING_COLLABORATOR_TYPES.includes(c.colaboratorType) &&
+        SIGNING_COLLABORATOR_TYPES.includes(c.colaboratorType) &&
         c.status === COLLABORATOR_STATUS_ENUM.PENDING &&
         document.status === DOCUMENT_STATUS_ENUM.PENDING_SIGNATURE,
     );

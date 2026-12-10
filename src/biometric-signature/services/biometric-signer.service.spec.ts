@@ -112,7 +112,7 @@ describe('BiometricSignerService', () => {
     it.each([
       [
         'el documento no está pendiente de firma',
-        () => (document.status = DOCUMENT_STATUS_ENUM.SIGNED),
+        () => (document.status = DOCUMENT_STATUS_ENUM.COMPLETED),
         BadRequestException,
       ],
       [

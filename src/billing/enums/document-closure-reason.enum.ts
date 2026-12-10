@@ -3,7 +3,7 @@
  * biométrico que se consume al cerrarlo.
  */
 export enum DOCUMENT_CLOSURE_REASON_ENUM {
-  /** Todos los firmantes firmaron (`SIGNED`). */
+  /** Todos los firmantes firmaron (`CERTIFICATION_PENDING`, `CERTIFICATION_FAILED` o `COMPLETED`). */
   DOCUMENT_SIGNED = 'DOCUMENT_SIGNED',
   /** Un firmante lo rechazó, o el aprobador negó la aprobación (`REJECTED`). */
   DOCUMENT_REJECTED = 'DOCUMENT_REJECTED',

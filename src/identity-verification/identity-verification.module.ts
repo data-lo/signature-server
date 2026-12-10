@@ -13,6 +13,11 @@ import { ProcessDiditVerificationResultUseCase } from './applications/process-di
 import { UpdateSigningCredentialStatusUseCase } from './applications/update-signing-credential-status.use-case';
 import { ValidateVerificationAttemptsUseCase } from './applications/validate-verification-attempts.use-case';
 import { IdentityVerificationsController } from './identity-verifications.controller';
+import { SigningSetupReminderEntity } from './signing-setup-reminders/signing-setup-reminder.entity';
+import { SigningSetupReminderClaimsService } from './signing-setup-reminders/signing-setup-reminder-claims.service';
+import { SigningSetupRemindersConfig } from './signing-setup-reminders/signing-setup-reminders.config';
+import { SendSigningSetupRemindersUseCase } from './signing-setup-reminders/send-signing-setup-reminders.use-case';
+import { SendSigningSetupRemindersJob } from './signing-setup-reminders/send-signing-setup-reminders.job';
 
 /**
  * Dominio de verificación de identidad: iniciar intentos, consultarlos y aplicar resultados.
@@ -34,6 +39,10 @@ import { IdentityVerificationsController } from './identity-verifications.contro
  * `UpdateSigningCredentialStatusUseCase` también se exporta: es el único escritor de
  * `users.signing_credential_status`, y `SignatureModule` lo necesita para mover al usuario a
  * CONFIGURED o de vuelta a SIGNATURE_PENDING al dar de alta o eliminar su firma PNG.
+ *
+ * Los recordatorios de configuración de firma (`signing-setup-reminders/`) viven aquí porque
+ * dependen sólo de `users.signing_credential_status`: un proceso programado envía un correo cada
+ * 48 horas mientras la configuración siga pendiente (`SIGNING_SETUP_REMINDERS_ENABLED`).
  */
 @Module({
   imports: [
@@ -42,6 +51,7 @@ import { IdentityVerificationsController } from './identity-verifications.contro
       UserEntity,
       // Sólo para escribir las llaves de la INE verificada (ver StoreVerifiedIdentityImagesUseCase).
       PersonalInformationEntity,
+      SigningSetupReminderEntity,
     ]),
     SharedModule,
   ],
@@ -55,6 +65,10 @@ import { IdentityVerificationsController } from './identity-verifications.contro
     ProcessDiditVerificationResultUseCase,
     UpdateSigningCredentialStatusUseCase,
     ValidateVerificationAttemptsUseCase,
+    SigningSetupRemindersConfig,
+    SigningSetupReminderClaimsService,
+    SendSigningSetupRemindersUseCase,
+    SendSigningSetupRemindersJob,
   ],
   exports: [
     // Lo usa la sesión pública de firma (`PublicSigningModule`) para verificar la identidad del

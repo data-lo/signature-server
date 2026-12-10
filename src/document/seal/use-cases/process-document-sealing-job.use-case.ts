@@ -4,7 +4,7 @@ import { Repository } from 'typeorm';
 
 import { CollaboratorEntity } from '../../entities/collaborator.entity';
 import { DocumentEntity } from '../../entities/document.entity';
-import { DOCUMENT_STATUS_ENUM } from '../../enum/document-status.enum';
+import { CERTIFICATION_DOCUMENT_STATUSES } from '../../enum/document-status.enum';
 import { SIGNATURE_TYPE_ENUM } from '../../enum/signature-type.enum';
 import { DocumentSealingJobEntity } from '../entities/document-sealing-job.entity';
 import { SealEntity } from '../entities/seal.entity';
@@ -37,6 +37,7 @@ import {
 } from '../utils/classify-sealing-error.util';
 import { RetryPendingSealUseCase } from './retry-pending-seal.use-case';
 import { SealDocumentUseCase } from './seal-document.use-case';
+import { syncDocumentStatusWithSealingJob } from '../utils/document-status-for-sealing-job.util';
 import { SendCompletedSimpleSignatureToSealUseCase } from './send-completed-simple-signature-to-seal.use-case';
 
 /** Columnas del trabajo que el procesador escribe al avanzar de fase. */
@@ -183,12 +184,17 @@ export class ProcessDocumentSealingJobUseCase {
       const document = await this.documentRepository.findOne({
         where: { id: job.documentId },
       });
-      if (!document || document.status !== DOCUMENT_STATUS_ENUM.SIGNED) {
+      // Sólo se certifica un documento firmado por todos que sigue en certificación. Uno
+      // cancelado o en cancelación no se sella (como antes, cuando se exigía `SIGNED`).
+      if (
+        !document ||
+        !CERTIFICATION_DOCUMENT_STATUSES.includes(document.status)
+      ) {
         throw new DocumentSealingJobFailedException(
           sealingFailure(
             SEALING_FAILURE_KIND_ENUM.RECONCILIATION_REQUIRED,
             SEALING_FAILURE_CODE_ENUM.DOCUMENT_NOT_SIGNED,
-            `El documento está en ${document?.status ?? 'ningún estado (no existe)'}, no en SIGNED.`,
+            `El documento está en ${document?.status ?? 'ningún estado (no existe)'}, no en certificación.`,
             job.phase,
           ),
         );
@@ -371,6 +377,10 @@ export class ProcessDocumentSealingJobUseCase {
       return this.sealSimpleSignatures.execute(snapshot);
     }
 
+    if (snapshot.sealType === SEALING_TYPE_ENUM.BIOMETRIC) {
+      return this.sealSimpleSignatures.executeBiometric(snapshot);
+    }
+
     try {
       return await this.sealDocument.create(snapshot.request);
     } catch (error) {
@@ -443,7 +453,7 @@ export class ProcessDocumentSealingJobUseCase {
   }
 
   /**
-   * Cierra el trabajo y limpia la marca de pendiente del documento, en UNA transacción
+   * Cierra el trabajo, limpia la marca de pendiente y deja el documento `COMPLETED`, en UNA transacción
    * condicionada al reclamo.
    *
    * Si el proceso cae después de publicar el PDF y antes de confirmar, el trabajo sigue en
@@ -493,6 +503,12 @@ export class ProcessDocumentSealingJobUseCase {
         DocumentEntity,
         { id: job.documentId },
         { sealingPendingAt: null },
+      );
+      // Certificación terminada: el documento queda `COMPLETED` en la misma transacción.
+      await syncDocumentStatusWithSealingJob(
+        manager,
+        [job.documentId],
+        SEALING_JOB_STATUS_ENUM.COMPLETED,
       );
     });
 

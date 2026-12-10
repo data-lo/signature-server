@@ -51,9 +51,10 @@ describe('ProcessBiometricSignatureResultUseCase', () => {
       find: jest.fn().mockResolvedValue([]),
     };
     documentRepository = {
-      findOne: jest
-        .fn()
-        .mockResolvedValue({ id: 'd-1', status: DOCUMENT_STATUS_ENUM.SIGNED }),
+      findOne: jest.fn().mockResolvedValue({
+        id: 'd-1',
+        status: DOCUMENT_STATUS_ENUM.COMPLETED,
+      }),
     };
     finalizeCredits = {
       onSignatureSucceeded: jest.fn().mockResolvedValue({
@@ -80,6 +81,7 @@ describe('ProcessBiometricSignatureResultUseCase', () => {
       documentRepository as never,
       signDocument as never,
       finalizeCredits as never,
+      { store: jest.fn().mockResolvedValue('biometric/liveness.jpg') } as never,
     );
   });
 

@@ -4,6 +4,7 @@ import axios from 'axios';
 
 import { SealDocumentDto } from '../dto/seal-document.dto';
 import { SimpleSignatureDTO } from '../dto/simple-signature.dto';
+import type { BiometricSealRequest } from '../interfaces/sealing-request-snapshot.interface';
 import {
   SealIdempotencyConflictException,
   SealOperationInProgressException,
@@ -22,6 +23,7 @@ import {
   buildSealIdempotencyKey,
   fingerprintAdvancedSealRequest,
   fingerprintSimpleSealRequest,
+  fingerprintBiometricSealRequest,
   SealRequestFingerprint,
 } from '../utils/seal-request-fingerprint.util';
 
@@ -134,6 +136,17 @@ export class SealApiService {
       'las firmas simples',
     );
     // Misma comprobación que la avanzada: la constancia termina en columnas NOT NULL.
+    return this.assertUsableResponse(response, dto.documentId);
+  }
+
+  async sendBiometricSignatures(
+    dto: BiometricSealRequest,
+  ): Promise<SealDocumentResponse> {
+    const response = await this.postSeal(
+      '/seal/biometric-signature',
+      fingerprintBiometricSealRequest(dto),
+      'las firmas biométricas',
+    );
     return this.assertUsableResponse(response, dto.documentId);
   }
 

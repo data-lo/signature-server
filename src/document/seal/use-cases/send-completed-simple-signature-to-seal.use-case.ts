@@ -19,7 +19,10 @@ import { SealDocumentResponse } from '../interfaces/seal-document-response.inter
 import {
   FrozenSimpleSignerEvidence,
   SimpleSealingRequestSnapshot,
+  BiometricSealingRequestSnapshot,
 } from '../interfaces/sealing-request-snapshot.interface';
+import { IDENTITY_DOCUMENT_TYPE_ENUM } from 'src/user/enums/identity-document-type.enum';
+import { resolveSignerIdentityDocumentKeys } from '../utils/identity-document-images.util';
 
 /**
  * Firma de archivo PNG (89 50 4E 47 0D 0A 1A 0A). Se compara contra los primeros bytes del objeto
@@ -41,11 +44,11 @@ const UNIQUE_VIOLATION = '23505';
  * Es el hermano de `SealDocumentUseCase`, que hace lo propio para la firma avanzada: en la avanzada
  * la evidencia es criptográfica —el certificado del SAT prueba quién firmó—, mientras que en la
  * simple la prueba de identidad son estos datos (quién es la persona, con qué código de un solo uso
- * se acreditó, qué rúbrica estampó y su INE verificada).
+ * se acreditó, qué rúbrica estampó y su documento de identidad verificado: INE o pasaporte).
  *
  * **Del snapshot, no del perfil.** La identidad, el código y las fechas se congelaron al cerrar el
  * documento (`SealingRequestSnapshotService.freezeSimpleSignatureRequest`); aquí sólo se descargan
- * los bytes de la rúbrica y la INE por las llaves inmutables que se congelaron. Si el usuario
+ * los bytes de la rúbrica y del documento de identidad por las llaves inmutables que se congelaron. Si el usuario
  * cambia su perfil entre un intento y otro, cada reintento sigue mandando exactamente lo mismo, y
  * Seal Service reconoce el envío por su clave idempotente.
  */
@@ -62,6 +65,15 @@ export class SendCompletedSimpleSignatureToSealUseCase {
     private readonly sealApiService: SealApiService,
   ) {}
 
+  async executeBiometric(
+    snapshot: BiometricSealingRequestSnapshot,
+  ): Promise<SealEntity> {
+    const response = await this.sealApiService.sendBiometricSignatures(
+      snapshot.request,
+    );
+    return this.persistSeal(snapshot.documentId, response);
+  }
+
   /**
    * Arma el envío desde el snapshot, lo manda a Seal Service y guarda la constancia.
    *
@@ -73,7 +85,10 @@ export class SendCompletedSimpleSignatureToSealUseCase {
    * @returns La constancia guardada, o la que ya existía si otro intento la guardó primero.
    *
    * @throws {IncompleteSimpleSignatureDataException} Si una imagen congelada ya no es válida (la
-   *   rúbrica no es PNG o la INE no es imagen). Se lanza ANTES de llamar al proveedor.
+   *   rúbrica no es PNG o el documento de identidad no es imagen) o falta una que su tipo exige. Se
+   *   lanza ANTES de llamar al proveedor.
+   * @throws {UnsupportedIdentityDocumentTypeException} Si un firmante tiene un tipo de documento
+   *   que Seal Service no admite; también antes de llamar al proveedor.
    * @throws {SealPersistenceException} Si la constancia no se pudo guardar por otra causa que un
    *   duplicado; repetir recupera la misma evidencia.
    * @throws {Error} Si MinIO no entrega una imagen, o los errores tipados de `SealApiService`.
@@ -166,12 +181,17 @@ export class SendCompletedSimpleSignatureToSealUseCase {
 
   /**
    * Traduce la evidencia congelada de un firmante al contrato de Seal Service, descargando la
-   * rúbrica y la INE por sus llaves.
+   * rúbrica y el documento de identidad por sus llaves.
+   *
+   * Las imágenes del documento dependen de su tipo (`resolveSignerIdentityDocumentKeys`): una INE
+   * manda las dos caras; un pasaporte, la página de datos y la trasera sólo si se guardó. Un
+   * snapshot congelado antes de admitir pasaportes no trae tipo y se lee como INE.
    *
    * @param signer - Evidencia congelada.
    * @returns La firma lista para enviar.
    *
-   * @throws {IncompleteSimpleSignatureDataException} Si una imagen no es válida.
+   * @throws {UnsupportedIdentityDocumentTypeException} Si el tipo congelado no se admite.
+   * @throws {IncompleteSimpleSignatureDataException} Si una imagen falta o no es válida.
    * @throws {Error} Si MinIO no puede entregarla.
    *
    * @example
@@ -182,8 +202,16 @@ export class SendCompletedSimpleSignatureToSealUseCase {
   private async toSignerSignature(
     signer: FrozenSimpleSignerEvidence,
   ): Promise<SimpleSignerSignature> {
-    return {
+    const identityDocument = resolveSignerIdentityDocumentKeys(
+      signer.identityDocumentType ?? IDENTITY_DOCUMENT_TYPE_ENUM.NATIONAL_ID,
+      signer.identityDocumentFrontImageKey,
+      signer.identityDocumentBackImageKey,
+      signer.collaboratorId,
+    );
+
+    const signature: SimpleSignerSignature = {
       curp: signer.curp,
+      identityDocumentType: identityDocument.documentType,
       email: signer.email,
       name: signer.name,
       lastName: signer.lastName,
@@ -192,17 +220,26 @@ export class SendCompletedSimpleSignatureToSealUseCase {
       signatureMedia: {
         signatureImage: await this.readSignatureImage(signer),
         identityDocumentFrontImage: await this.readIdentityDocumentImage(
-          signer.identityDocumentFrontImageKey,
+          identityDocument.frontImageKey,
           'frontal',
-          signer.collaboratorId,
-        ),
-        identityDocumentBackImage: await this.readIdentityDocumentImage(
-          signer.identityDocumentBackImageKey,
-          'trasera',
+          identityDocument.documentType,
           signer.collaboratorId,
         ),
       },
     };
+
+    // Sin llave trasera (pasaporte) el campo no viaja: Seal Service sólo lo admite ausente así.
+    if (identityDocument.backImageKey) {
+      signature.signatureMedia.identityDocumentBackImage =
+        await this.readIdentityDocumentImage(
+          identityDocument.backImageKey,
+          'trasera',
+          identityDocument.documentType,
+          signer.collaboratorId,
+        );
+    }
+
+    return signature;
   }
 
   /**
@@ -239,11 +276,13 @@ export class SendCompletedSimpleSignatureToSealUseCase {
   }
 
   /**
-   * Lee una cara de la INE del bucket privado, comprueba que sea una imagen y la convierte a Base64
-   * en memoria, borrando los bytes en cuanto ya no hacen falta. Nunca se manda una URL.
+   * Lee una imagen del documento de identidad del bucket privado, comprueba que sea una imagen y la
+   * convierte a Base64 en memoria, borrando los bytes en cuanto ya no hacen falta. Nunca se manda
+   * una URL.
    *
    * @param objectKey - Llave interna del objeto en `identity-documents`.
-   * @param side - Cara de la INE, para el mensaje de error.
+   * @param side - Cara del documento, para el mensaje de error.
+   * @param documentType - Tipo de documento, para el mensaje de error.
    * @param collaboratorId - Firmante, para el mensaje de error.
    * @returns La imagen en Base64, sin prefijo.
    *
@@ -252,12 +291,18 @@ export class SendCompletedSimpleSignatureToSealUseCase {
    *
    * @example
    * ```ts
-   * const front = await this.readIdentityDocumentImage(key, 'frontal', signer.collaboratorId);
+   * const front = await this.readIdentityDocumentImage(
+   *   key,
+   *   'frontal',
+   *   IDENTITY_DOCUMENT_TYPE_ENUM.PASSPORT,
+   *   signer.collaboratorId,
+   * );
    * ```
    */
   private async readIdentityDocumentImage(
     objectKey: string,
     side: 'frontal' | 'trasera',
+    documentType: IDENTITY_DOCUMENT_TYPE_ENUM,
     collaboratorId: string,
   ): Promise<string> {
     const image = await this.minioService.getSensitiveObject(
@@ -268,7 +313,7 @@ export class SendCompletedSimpleSignatureToSealUseCase {
     try {
       if (!detectImageContentType(image)) {
         throw new IncompleteSimpleSignatureDataException(
-          `una imagen ${side} de INE válida (el archivo almacenado no es una imagen)`,
+          `${describeIdentityDocumentImage(side, documentType)} válida (el archivo almacenado no es una imagen)`,
           collaboratorId,
         );
       }
@@ -280,11 +325,11 @@ export class SendCompletedSimpleSignatureToSealUseCase {
   }
 
   /**
-   * Suelta las imágenes de la INE del DTO una vez enviado, para que no sobrevivan en memoria más
-   * allá de la petición a Seal Service.
+   * Suelta las imágenes del documento de identidad del DTO una vez enviado, para que no sobrevivan
+   * en memoria más allá de la petición a Seal Service.
    *
    * @param dto - DTO ya enviado (o cuyo envío falló).
-   * @returns Nada; deja vacíos los campos de la INE.
+   * @returns Nada; deja vacía la frontal y quita la trasera.
    *
    * @example
    * ```ts
@@ -294,9 +339,35 @@ export class SendCompletedSimpleSignatureToSealUseCase {
   private releaseIdentityDocumentImages(dto: SimpleSignatureDTO): void {
     for (const signature of dto.signatures) {
       signature.signatureMedia.identityDocumentFrontImage = '';
-      signature.signatureMedia.identityDocumentBackImage = '';
+      delete signature.signatureMedia.identityDocumentBackImage;
     }
   }
+}
+
+/**
+ * Nombra la imagen de un documento de identidad para los mensajes de error: la página de datos en
+ * un pasaporte, la cara de la INE en una identificación nacional.
+ *
+ * @param side - Cara leída.
+ * @param documentType - Tipo de documento.
+ * @returns Texto como «una imagen frontal de INE» o «la imagen de la página de datos del pasaporte».
+ *
+ * @example
+ * ```ts
+ * describeIdentityDocumentImage('frontal', IDENTITY_DOCUMENT_TYPE_ENUM.PASSPORT);
+ * // 'la imagen de la página de datos del pasaporte'
+ * ```
+ */
+function describeIdentityDocumentImage(
+  side: 'frontal' | 'trasera',
+  documentType: IDENTITY_DOCUMENT_TYPE_ENUM,
+): string {
+  if (documentType === IDENTITY_DOCUMENT_TYPE_ENUM.PASSPORT) {
+    return side === 'frontal'
+      ? 'la imagen de la página de datos del pasaporte'
+      : 'una imagen trasera del pasaporte';
+  }
+  return `una imagen ${side} de INE`;
 }
 
 /**

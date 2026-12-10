@@ -43,7 +43,7 @@ export function ApiGetDocuments() {
       required: false,
       enum: DOCUMENT_VIEW_ENUM,
       description:
-        'Recorte principal. Por omisión `requires_my_signature`: lo que espera una acción del usuario.',
+        'Recorte principal. Por omisión `requires_my_signature`: lo que espera una acción del usuario. `requires_my_signature`: firmante con firma pendiente. `pending`: pendientes (aprobación, firmas o cancelación) en los que el usuario participa o que creó, incluidos los que ya firmó.',
     }),
     ApiQuery({
       name: 'search',
@@ -65,6 +65,13 @@ export function ApiGetDocuments() {
       type: Boolean,
       description:
         'Con `true`, sólo los documentos que el usuario autenticado archivó. Sin él (o `false`), se excluyen. Se combina con `view` y con el resto de los filtros.',
+    }),
+    ApiQuery({
+      name: 'createdByMe',
+      required: false,
+      type: Boolean,
+      description:
+        'Con `true`, sólo los documentos que creó el usuario autenticado. Se combina con `view` (p. ej. `view=pending&createdByMe=true`) y con el resto de los filtros.',
     }),
     ApiQuery({
       name: 'participant',
@@ -100,7 +107,7 @@ export function ApiGetDocuments() {
       required: false,
       enum: DOCUMENT_SORT_FIELD_ENUM,
       description:
-        'Campo de ordenamiento (lista cerrada). Por omisión `createdAt`',
+        'Campo de ordenamiento (lista cerrada). Por omisión `createdAt`. `lastActivityAt` ordena por el último cambio del documento.',
     }),
     ApiQuery({
       name: 'sortDirection',

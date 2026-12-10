@@ -10,7 +10,7 @@ import { DocumentService } from '../document.service';
 import { CollaboratorEntity } from '../entities/collaborator.entity';
 import { DocumentEntity } from '../entities/document.entity';
 import { COLABORATOR_TYPE_ENUM } from '../enum/colaborator-type.enum';
-import { DOCUMENT_STATUS_ENUM } from '../enum/document-status.enum';
+import { isFullySignedDocumentStatus } from '../enum/document-status.enum';
 import { SIGNATURE_TYPE_ENUM } from '../enum/signature-type.enum';
 import { SealEntity } from '../seal/entities/seal.entity';
 import { SealDocumentUseCase } from '../seal/use-cases/seal-document.use-case';
@@ -24,6 +24,18 @@ import type {
   AuditXmlSigner,
   AuditXmlSimpleSignature,
 } from './audit-xml.types';
+
+/**
+ * Estado del documento que declara el XML de auditoría: siempre `SIGNED`.
+ *
+ * El XML sólo se arma con todas las firmas (`isFullySignedDocumentStatus`), y su SHA-256 se guarda
+ * al sellar (`document_seals.verification_record_digest`). Si declarara el estado vivo —
+ * `CERTIFICATION_PENDING` al sellar, `COMPLETED` después—, el archivo cambiaría en cuanto termina
+ * la certificación y dejaría de verificar, igual que todos los XML emitidos antes de la
+ * estandarización, que dicen `SIGNED`. Lo que el XML afirma es que firmaron todos; el avance de la
+ * certificación lo declara su propio bloque de constancia.
+ */
+export const AUDIT_XML_FULLY_SIGNED_STATUS = 'SIGNED';
 
 /** Opciones del armado del XML de auditoría. */
 export interface BuildDocumentAuditXmlOptions {
@@ -62,13 +74,13 @@ export class DocumentAuditXmlService {
   ) {}
 
   /**
-   * Arma el XML de auditoría de un documento en `SIGNED`.
+   * Arma el XML de auditoría de un documento firmado por todos.
    *
    * @param documentId - Documento a auditar.
    * @param options - La constancia, si ya se tiene.
    * @returns El texto del XML, en UTF-8.
    *
-   * @throws {NotFoundException} Si el documento no existe o todavía no está en `SIGNED`.
+   * @throws {NotFoundException} Si el documento no existe o todavía le falta alguna firma.
    * @throws {IncompleteAuditEvidenceException} Si falta un PDF obligatorio, o una rúbrica o una cara
    *   de la INE registrada no se puede leer.
    *
@@ -87,7 +99,7 @@ export class DocumentAuditXmlService {
     // Mismo umbral que el resto de la vista pública: mientras la firma no se completa no hay
     // expediente que auditar, y la descarga no pide sesión — publicar el PDF original de un
     // documento a medio firmar sería exponerlo a cualquiera que tenga el id.
-    if (document.status !== DOCUMENT_STATUS_ENUM.SIGNED) {
+    if (!isFullySignedDocumentStatus(document.status)) {
       throw new NotFoundException(
         'El documento todavía no se ha completado de firmar',
       );
@@ -118,7 +130,7 @@ export class DocumentAuditXmlService {
         id: document.id,
         fileName: document.fileName,
         mimeType: document.fileType,
-        status: document.status,
+        status: AUDIT_XML_FULLY_SIGNED_STATUS,
         totalPages: document.totalPages ?? null,
         originalHash: document.originalHash ?? null,
         signedHash: document.signedHash ?? null,

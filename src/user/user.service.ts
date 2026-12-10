@@ -42,6 +42,7 @@ import {
   resolveTaxIdInput,
 } from './utils/personal-identifiers.util';
 import { SignupPendingVerificationData } from './interfaces/response/signup-pending-verification-response';
+import type { TermsAcceptance } from 'src/auth/terms-acceptance.service';
 
 @Injectable()
 export class UserService {
@@ -462,6 +463,28 @@ export class UserService {
     }
   }
 
+  /**
+   * Crea el pre-registro de `POST /auth/register` (o reenvía el OTP si el CURP ya tiene uno
+   * pendiente) y deja guardada la aceptación de términos del usuario nuevo.
+   *
+   * La aceptación sólo se escribe al CREAR. En el "Caso A" (CURP con pre-registro pendiente) se
+   * ignora, igual que el resto de los datos reenviados: quien conoce un CURP ajeno no puede
+   * registrar en nombre de su titular una aceptación que éste no dio.
+   *
+   * @param dto - Datos personales del formulario de registro.
+   * @param hashedPassword - Contraseña ya hasheada.
+   * @param termsAcceptance - Fecha y versión de los términos aceptados, fijadas por el servidor
+   *   (ver `TermsAcceptanceService`); van a `terms_accepted_at` y `terms_version`.
+   * @returns Los datos para continuar a la verificación OTP.
+   *
+   * @throws {ConflictException} (409) Si el CURP ya está verificado, o el correo o el RFC ya
+   *   pertenecen a otro usuario.
+   *
+   * @example
+   * ```ts
+   * await userService.createFromSignup(dto, hash, { acceptedAt: new Date(), version: '2026-12' });
+   * ```
+   */
   async createFromSignup(
     dto: {
       firstName: string;
@@ -472,6 +495,7 @@ export class UserService {
       country?: string;
     },
     hashedPassword: string,
+    termsAcceptance: TermsAcceptance,
   ): Promise<BaseResponse<SignupPendingVerificationData>> {
     const curp = normalizePersonalIdentifier(dto.nationalId);
     const taxId = normalizePersonalIdentifier(dto.taxId);
@@ -550,6 +574,8 @@ export class UserService {
         password: hashedPassword,
         personalInformationId: personalInformation.id,
         isEmailVerified: false,
+        termsAcceptedAt: termsAcceptance.acceptedAt,
+        termsVersion: termsAcceptance.version,
       });
 
       newUser = await queryRunner.manager.save(user);

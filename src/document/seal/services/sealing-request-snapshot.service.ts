@@ -27,6 +27,13 @@ import {
   SimpleSealingRequestSnapshot,
 } from '../interfaces/sealing-request-snapshot.interface';
 import { toSealSignature } from '../mappers/advanced-signature-seal.mapper';
+import { resolveSignerIdentityDocumentKeys } from '../utils/identity-document-images.util';
+import { BiometricSignatureAttemptEntity } from 'src/biometric-signature/entities/biometric-signature-attempt.entity';
+import { BIOMETRIC_SIGNATURE_ATTEMPT_STATUS_ENUM } from 'src/biometric-signature/enums/biometric-signature-attempt-status.enum';
+import {
+  collaboratorDisplayName,
+  collaboratorEmail,
+} from '../../utils/collaborator-display.util';
 
 /**
  * Único canal por el que hoy se entrega un código de verificación de firma. Mismo valor que
@@ -72,6 +79,50 @@ export class SealingRequestSnapshotService {
     private readonly verificationCodeRepository: Repository<VerificationCodeEntity>,
     private readonly minioService: MinioService,
   ) {}
+
+  async freezeBiometricRequest(
+    hashes: SimpleSnapshotDocumentHashes,
+    signers: CollaboratorEntity[],
+  ): Promise<SealingRequestSnapshotReference> {
+    const signatures = await Promise.all(
+      signers.map(async (signer) => {
+        const attempt = await this.documentRepository.manager
+          .getRepository(BiometricSignatureAttemptEntity)
+          .findOne({
+            where: {
+              documentId: hashes.documentId,
+              collaboratorId: signer.id,
+              status: BIOMETRIC_SIGNATURE_ATTEMPT_STATUS_ENUM.APPROVED,
+            },
+            order: { completedAt: 'DESC' },
+          });
+        if (!attempt?.livenessImageKey || !signer.resolvedAt)
+          throw new Error('Falta la captura biométrica o la fecha de firma');
+        const bytes = await this.minioService.getSensitiveObject(
+          BUCKET_TYPES_ENUM.IDENTITY_DOCUMENTS,
+          attempt.livenessImageKey,
+        );
+        try {
+          return {
+            collaboratorId: signer.id,
+            name: collaboratorDisplayName(signer),
+            email: collaboratorEmail(signer),
+            signedAt: new Date(signer.resolvedAt).toISOString(),
+            signatureImage: bytes.toString('base64'),
+          };
+        } finally {
+          bytes.fill(0);
+        }
+      }),
+    );
+    return this.store(hashes.documentId, {
+      version: SEALING_REQUEST_SNAPSHOT_VERSION,
+      sealType: SEALING_TYPE_ENUM.BIOMETRIC,
+      documentId: hashes.documentId,
+      frozenAt: new Date().toISOString(),
+      request: { ...hashes, signatures },
+    });
+  }
 
   /**
    * Congela el payload de firma simple de un documento recién completado y lo sube al bucket
@@ -295,6 +346,7 @@ export class SealingRequestSnapshotService {
       .addSelect([
         'personalInformation.frontImageKey',
         'personalInformation.backImageKey',
+        'personalInformation.identityDocumentType',
       ])
       .leftJoinAndSelect('user.signature', 'signature')
       .where('collaborator.document_id = :documentId', { documentId })
@@ -314,7 +366,9 @@ export class SealingRequestSnapshotService {
    * @param signer - Firmante con cuenta, usuario e información personal cargados.
    * @returns Su evidencia congelada.
    *
-   * @throws {IncompleteSimpleSignatureDataException} Si falta algún dato obligatorio.
+   * @throws {IncompleteSimpleSignatureDataException} Si falta algún dato obligatorio o una imagen
+   *   que exige su tipo de documento.
+   * @throws {UnsupportedIdentityDocumentTypeException} Si su documento no tiene un tipo admitido.
    *
    * @example
    * ```ts
@@ -374,18 +428,13 @@ export class SealingRequestSnapshotService {
       );
     }
 
-    if (!personalInformation?.frontImageKey) {
-      throw new IncompleteSimpleSignatureDataException(
-        'la imagen frontal de la INE verificada',
-        signer.id,
-      );
-    }
-    if (!personalInformation.backImageKey) {
-      throw new IncompleteSimpleSignatureDataException(
-        'la imagen trasera de la INE verificada',
-        signer.id,
-      );
-    }
+    // Las imágenes que se exigen dependen del documento verificado: INE (dos caras) o pasaporte.
+    const identityDocument = resolveSignerIdentityDocumentKeys(
+      personalInformation?.identityDocumentType,
+      personalInformation?.frontImageKey,
+      personalInformation?.backImageKey,
+      signer.id,
+    );
 
     return {
       collaboratorId: signer.id,
@@ -396,8 +445,9 @@ export class SealingRequestSnapshotService {
       signedAt: new Date(signer.resolvedAt).toISOString(),
       verificationData: await this.freezeVerificationData(documentId, signer),
       signatureImageObjectKey,
-      identityDocumentFrontImageKey: personalInformation.frontImageKey,
-      identityDocumentBackImageKey: personalInformation.backImageKey,
+      identityDocumentType: identityDocument.documentType,
+      identityDocumentFrontImageKey: identityDocument.frontImageKey,
+      identityDocumentBackImageKey: identityDocument.backImageKey,
     };
   }
 

@@ -363,7 +363,7 @@ describe('Sellado de documentos: recuperación con proveedores controlados (e2e)
     const [row] = await db.dataSource.query(
       `SELECT j.status, j.phase, j.attempt_count, j.lease_token, j.next_attempt_at,
               j.last_error_code, j.last_error_message, j.last_upstream_status, j.request_object_key,
-              d.sealing_pending_at, d.signed_hash
+              d.sealing_pending_at, d.signed_hash, d.status AS document_status
          FROM document_sealing_jobs j JOIN documents d ON d.id = j.document_id
         WHERE j.id = $1`,
       [jobId],
@@ -418,6 +418,8 @@ describe('Sellado de documentos: recuperación con proveedores controlados (e2e)
           phase: 'VERIFYING_OCSP',
           last_error_code: 'OCSP_UNAVAILABLE',
           sealing_pending_at: expect.any(Date),
+          // Reintento automático: sigue "Certificación en proceso".
+          document_status: 'CERTIFICATION_PENDING',
         }),
       );
       expect(provider.sealRequests()).toHaveLength(0);
@@ -430,6 +432,7 @@ describe('Sellado de documentos: recuperación con proveedores controlados (e2e)
           status: 'COMPLETED',
           attempt_count: 2,
           sealing_pending_at: null,
+          document_status: 'COMPLETED',
         }),
       );
       const [first, second] = await advancedSignatures(documentId);
@@ -518,6 +521,8 @@ describe('Sellado de documentos: recuperación con proveedores controlados (e2e)
           last_error_code: 'OCSP_CERTIFICATE_REVOKED',
           last_error_message: expect.stringContaining('2026-10-01'),
           lease_token: null,
+          // Detenido: requiere revisión.
+          document_status: 'CERTIFICATION_FAILED',
         }),
       );
       expect(provider.requests).toHaveLength(0);

@@ -15,8 +15,10 @@ export class MissingPlanTypeMetadataException extends InternalServerErrorExcepti
 }
 
 /**
- * Un precio de un producto marcado como paquete de documentos llegó sin `metadata.documentsGranted`
- * (ni en el precio ni en el producto). Cuántos documentos concede el paquete es justamente lo que
+ * Un precio de un producto marcado como paquete de créditos llegó sin `metadata.documentsGranted`
+ * (ni en el precio ni en el producto), o con un `metadata.creditType` desconocido. La clave de Stripe
+ * conserva su nombre histórico y se guarda como `credit_packs.quantity`. Cuántos créditos concede
+ * el paquete es justamente lo que
  * se vende: no hay valor por defecto razonable, y uno inventado se traduciría en saldo real
  * regalado o negado a quien pague.
  *
@@ -27,6 +29,29 @@ export class MissingDocumentPackMetadataException extends InternalServerErrorExc
   constructor(stripePriceId: string, field: string) {
     super(
       `El precio de Stripe ${stripePriceId} pertenece a un paquete de documentos (metadata.catalogType='document_pack') pero no trae metadata.${field}.`,
+    );
+  }
+}
+
+/**
+ * Un precio de paquete de créditos se solaparía con otra oferta vigente del mismo tipo de crédito,
+ * del mismo plan y con alcances que coinciden: la cuenta tendría dos ofertas del mismo tipo.
+ *
+ * La regla es una oferta por tipo y cuenta. 500 para que Stripe reintente: el flujo para cambiar
+ * el precio de un paquete es archivar el anterior en Stripe; al llegar ese `price.updated` el
+ * reintento del precio nuevo pasa.
+ */
+export class ConflictingCreditOfferException extends InternalServerErrorException {
+  constructor(
+    stripePriceId: string,
+    creditType: string,
+    planType: string,
+    conflictingCatalogPriceIds: string[],
+  ) {
+    super(
+      `El precio de Stripe ${stripePriceId} sería una segunda oferta ${creditType} vigente para el plan '${planType}' ` +
+        `(en conflicto con catalog_prices ${conflictingCatalogPriceIds.join(', ')}). Archive el precio anterior en Stripe ` +
+        'o restrinja los alcances; el evento se reintentará.',
     );
   }
 }

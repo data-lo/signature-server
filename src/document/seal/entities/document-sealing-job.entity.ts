@@ -48,7 +48,7 @@ export function sqlValues(values: readonly string[]): string {
  * Trabajo persistente de sellado de un documento firmado: un solo trabajo por documento, que un
  * worker ejecuta fuera de la petición de firma.
  *
- * Se registra en la MISMA transacción que deja el documento en `SIGNED` (ver
+ * Se registra en la MISMA transacción que cierra el documento con la última firma (ver
  * `RegisterDocumentSealingJobUseCase` y `DocumentService.finalizeSignedDocument`), así que no existe
  * un documento cerrado sin su trabajo ni un trabajo de un cierre que se revirtió. Sobrevive a
  * reinicios del servidor y a caídas del SAT o de Seal Service: el sellado ya no depende de que

@@ -924,7 +924,7 @@ describe('casos de uso de documentos', () => {
      * Archivado personal: el listado deja fuera lo que ESTE usuario archivó y nada más.
      *
      * Las dos piezas se prueban juntas porque separadas no dicen nada: el `LEFT JOIN` sin el
-     * `WHERE` no excluye, y el `WHERE` sin el `user_id` dentro del `ON` excluiría los documentos
+     * `WHERE` no excluye, y el `WHERE` sin el `account_id` dentro del `ON` excluiría los documentos
      * que archivó cualquier otro participante.
      */
     it('excluye del listado los documentos archivados por el usuario que consulta', async () => {
@@ -935,10 +935,12 @@ describe('casos de uso de documentos', () => {
       const [, alias, condition, parameters] = qb.leftJoin.mock.calls[0];
       expect(alias).toBe('myPreference');
       expect(condition).toContain('myPreference.documentId = document.id');
-      // El usuario va en la condición del JOIN, no en el WHERE: si estuviera abajo, un documento
+      // La cuenta activa va en la condición del JOIN, no en el WHERE: si estuviera abajo, un documento
       // archivado por otro participante también desaparecería de esta lista.
-      expect(condition).toContain('myPreference.userId = :preferenceUserId');
-      expect(parameters).toEqual({ preferenceUserId: 'user-1' });
+      expect(condition).toContain(
+        'myPreference.accountId = :preferenceAccountId',
+      );
+      expect(parameters).toEqual({ preferenceAccountId: 'account-1' });
       expect(qb.andWhere).toHaveBeenCalledWith(
         'myPreference.archivedAt IS NULL',
       );
@@ -1226,11 +1228,9 @@ describe('casos de uso de documentos', () => {
           ([sql]: [unknown]) =>
             typeof sql === 'string' && sql.includes('c.colaborator_type IN'),
         );
-        // Un testigo no firma ni revisa: nada le "requiere su firma".
-        expect(params.actingTypes).toEqual([
-          COLABORATOR_TYPE_ENUM.SIGNER,
-          COLABORATOR_TYPE_ENUM.REVIEWER,
-        ]);
+        // "Pendientes de mi firma" es sólo para firmantes: ni el revisor ni el testigo tienen
+        // una firma pendiente.
+        expect(params.actingTypes).toEqual([COLABORATOR_TYPE_ENUM.SIGNER]);
         expect(params.pendingSigneeStatus).toBe(
           COLLABORATOR_STATUS_ENUM.PENDING,
         );
@@ -1255,9 +1255,16 @@ describe('casos de uso de documentos', () => {
 
         await list({ view: DOCUMENT_VIEW_ENUM.COMPLETED }, qb);
 
+        // Los tres estados con todas las firmas, termine o no la certificación.
         expect(qb.andWhere).toHaveBeenCalledWith(
-          'document.status = :signedStatus',
-          { signedStatus: DOCUMENT_STATUS_ENUM.SIGNED },
+          'document.status IN (:...fullySignedStatuses)',
+          {
+            fullySignedStatuses: [
+              DOCUMENT_STATUS_ENUM.CERTIFICATION_PENDING,
+              DOCUMENT_STATUS_ENUM.CERTIFICATION_FAILED,
+              DOCUMENT_STATUS_ENUM.COMPLETED,
+            ],
+          },
         );
       });
 
@@ -1307,7 +1314,7 @@ describe('casos de uso de documentos', () => {
           {
             statuses: [
               DOCUMENT_STATUS_ENUM.PENDING_SIGNATURE,
-              DOCUMENT_STATUS_ENUM.SIGNED,
+              DOCUMENT_STATUS_ENUM.COMPLETED,
             ],
           },
           qb,
@@ -1318,7 +1325,7 @@ describe('casos de uso de documentos', () => {
           {
             statuses: [
               DOCUMENT_STATUS_ENUM.PENDING_SIGNATURE,
-              DOCUMENT_STATUS_ENUM.SIGNED,
+              DOCUMENT_STATUS_ENUM.COMPLETED,
             ],
           },
         );
@@ -1450,7 +1457,7 @@ describe('casos de uso de documentos', () => {
     });
 
     /**
-     * Archivar es una decisión personal: el `user_id` va en la condición del JOIN y no en el
+     * Archivar es una decisión de la cuenta activa: el `account_id` va en la condición del JOIN y no en el
      * WHERE, porque abajo un documento archivado por otro participante desaparecería también de
      * esta lista.
      */
@@ -1462,8 +1469,10 @@ describe('casos de uso de documentos', () => {
       const [, alias, condition, params] = qb.leftJoin.mock.calls[0];
       expect(alias).toBe('myPreference');
       expect(condition).toContain('myPreference.documentId = document.id');
-      expect(condition).toContain('myPreference.userId = :preferenceUserId');
-      expect(params).toEqual({ preferenceUserId: 'user-1' });
+      expect(condition).toContain(
+        'myPreference.accountId = :preferenceAccountId',
+      );
+      expect(params).toEqual({ preferenceAccountId: 'account-1' });
       expect(qb.andWhere).toHaveBeenCalledWith(
         'myPreference.archivedAt IS NULL',
       );
@@ -1648,7 +1657,7 @@ describe('casos de uso de documentos', () => {
             fileName: 'contrato.pdf',
             fileType: 'application/pdf',
             totalPages: 3,
-            status: DOCUMENT_STATUS_ENUM.SIGNED,
+            status: DOCUMENT_STATUS_ENUM.COMPLETED,
             createdAt: new Date('2026-03-15T23:55:00.000Z'),
             collaborators: [],
             requestedBy: {
@@ -1713,7 +1722,7 @@ describe('casos de uso de documentos', () => {
             fileName: 'contrato.pdf',
             fileType: 'application/pdf',
             totalPages: 3,
-            status: DOCUMENT_STATUS_ENUM.SIGNED,
+            status: DOCUMENT_STATUS_ENUM.COMPLETED,
             createdAt: new Date('2026-03-15T23:55:00.000Z'),
             collaborators: [],
             requestedBy: { firstName: 'Sara', lastName: 'Ramírez' },
@@ -1878,7 +1887,7 @@ describe('casos de uso de documentos', () => {
         const signedAt = new Date('2026-05-10T09:30:00.000Z');
 
         const result = await listWithDocument({
-          status: DOCUMENT_STATUS_ENUM.SIGNED,
+          status: DOCUMENT_STATUS_ENUM.COMPLETED,
           signedAt,
         });
 
@@ -2478,12 +2487,12 @@ describe('casos de uso de documentos', () => {
         expect(sealDocumentUseCase.create).not.toHaveBeenCalled();
       });
 
-      it('marca sealing_pending_at y deja el documento SIGNED en el mismo save', async () => {
+      it('marca sealing_pending_at y deja el documento en CERTIFICATION_PENDING en el mismo save', async () => {
         await signOnlySigner();
 
         expect(documentRepository.save).toHaveBeenCalledWith(
           expect.objectContaining({
-            status: DOCUMENT_STATUS_ENUM.SIGNED,
+            status: DOCUMENT_STATUS_ENUM.CERTIFICATION_PENDING,
             sealingPendingAt: expect.any(Date),
             signedHash: expect.any(String),
           }),
@@ -2565,6 +2574,12 @@ describe('casos de uso de documentos', () => {
             },
           }),
           expect.anything(),
+        );
+        // Ningún reintento automático lo va a resolver: requiere atención.
+        expect(documentRepository.save).toHaveBeenCalledWith(
+          expect.objectContaining({
+            status: DOCUMENT_STATUS_ENUM.CERTIFICATION_FAILED,
+          }),
         );
       });
 
@@ -2661,7 +2676,7 @@ describe('casos de uso de documentos', () => {
         expect(finalizedUpload![3]).toBe(document.objectKey);
       });
 
-      it('marca SIGNED y consume las reservas biométricas en la misma transacción', async () => {
+      it('cierra el documento y consume las reservas biométricas en la misma transacción', async () => {
         const document = await signLastSigner();
 
         expect(documentRepository.manager.transaction).toHaveBeenCalled();
@@ -2673,7 +2688,9 @@ describe('casos de uso de documentos', () => {
           expect.anything(),
         );
         expect(documentRepository.save).toHaveBeenCalledWith(
-          expect.objectContaining({ status: DOCUMENT_STATUS_ENUM.SIGNED }),
+          expect.objectContaining({
+            status: DOCUMENT_STATUS_ENUM.CERTIFICATION_PENDING,
+          }),
         );
       });
 
@@ -2836,7 +2853,7 @@ describe('casos de uso de documentos', () => {
 
       it('el usuario descarga la versión finalizada, no la del bucket de firmados', async () => {
         documentRepository.findOne.mockResolvedValue(
-          mockDocument({ status: DOCUMENT_STATUS_ENUM.SIGNED }),
+          mockDocument({ status: DOCUMENT_STATUS_ENUM.COMPLETED }),
         );
 
         await service.getDocumentMinioURL('doc-1');
@@ -3111,7 +3128,7 @@ describe('casos de uso de documentos', () => {
       ).not.toHaveBeenCalled();
       // Sigue subiendo el PDF (sin cambios visuales) y marcando el documento como firmado.
       expect(minioService.uploadPdfAObject).toHaveBeenCalled();
-      expect(document.status).toBe(DOCUMENT_STATUS_ENUM.SIGNED);
+      expect(document.status).toBe(DOCUMENT_STATUS_ENUM.CERTIFICATION_PENDING);
     });
 
     it('rechaza si el documento no está en estatus PENDING', async () => {
@@ -3880,7 +3897,7 @@ describe('casos de uso de documentos', () => {
 
     it('rechaza con BadRequestException si el documento no está PENDING', async () => {
       documentRepository.findOne.mockResolvedValue(
-        mockDocument({ status: DOCUMENT_STATUS_ENUM.SIGNED }),
+        mockDocument({ status: DOCUMENT_STATUS_ENUM.COMPLETED }),
       );
 
       await expect(
@@ -4137,7 +4154,7 @@ describe('casos de uso de documentos', () => {
       return {
         id: 'doc-1',
         fileName: 'contrato.pdf',
-        status: DOCUMENT_STATUS_ENUM.SIGNED,
+        status: DOCUMENT_STATUS_ENUM.COMPLETED,
         createdBy: 'creator-1',
         ...overrides,
       } as DocumentEntity;
@@ -4293,7 +4310,7 @@ describe('casos de uso de documentos', () => {
 
     it('rechaza con BadRequestException si el documento no está en CANCELLATION_PENDING', async () => {
       documentRepository.findOne.mockResolvedValue(
-        mockDocument({ status: DOCUMENT_STATUS_ENUM.SIGNED }),
+        mockDocument({ status: DOCUMENT_STATUS_ENUM.COMPLETED }),
       );
 
       await expect(
@@ -4355,7 +4372,7 @@ describe('casos de uso de documentos', () => {
       return {
         id: 'doc-1',
         fileName: 'contrato.pdf',
-        status: DOCUMENT_STATUS_ENUM.SIGNED,
+        status: DOCUMENT_STATUS_ENUM.COMPLETED,
         objectKey: 'object-key-1',
         signedHash: 'hash-firmado',
         originalHash: 'hash-original',
@@ -4932,7 +4949,7 @@ describe('casos de uso de documentos', () => {
     beforeEach(() => {
       documentRepository.findOne.mockResolvedValue({
         id: 'doc-1',
-        status: DOCUMENT_STATUS_ENUM.SIGNED,
+        status: DOCUMENT_STATUS_ENUM.COMPLETED,
       });
       sealDocumentUseCase.findByDocumentId.mockResolvedValue(SEAL);
     });
@@ -5079,7 +5096,7 @@ describe('casos de uso de documentos', () => {
       documentRepository.findOne.mockResolvedValue({
         id: 'doc-1',
         fileName: 'contrato.pdf',
-        status: DOCUMENT_STATUS_ENUM.SIGNED,
+        status: DOCUMENT_STATUS_ENUM.COMPLETED,
         objectKey: 'object-key-1',
       });
     });
@@ -5171,7 +5188,7 @@ describe('casos de uso de documentos', () => {
   describe('bucket según el estatus en el resto de las rutas de lectura', () => {
     const detailBucketCases: Array<[DOCUMENT_STATUS_ENUM, BUCKET_TYPES_ENUM]> =
       [
-        [DOCUMENT_STATUS_ENUM.SIGNED, BUCKET_TYPES_ENUM.FINALIZED_DOCUMENTS],
+        [DOCUMENT_STATUS_ENUM.COMPLETED, BUCKET_TYPES_ENUM.FINALIZED_DOCUMENTS],
         [
           DOCUMENT_STATUS_ENUM.CANCELLATION_PENDING,
           BUCKET_TYPES_ENUM.FINALIZED_DOCUMENTS,
@@ -5231,7 +5248,7 @@ describe('casos de uso de documentos', () => {
             id: 'doc-firmado',
             fileName: 'firmado.pdf',
             objectKey: 'object-key-firmado',
-            status: DOCUMENT_STATUS_ENUM.SIGNED,
+            status: DOCUMENT_STATUS_ENUM.COMPLETED,
             requestedBy: { firstName: 'Creador', lastName: 'Uno' },
             collaborators: [],
           },
@@ -5690,7 +5707,7 @@ describe('casos de uso de documentos', () => {
       it('rechaza un documento que ya no esta en CREATED', async () => {
         documentRepository.findOne.mockResolvedValue({
           ...draft,
-          status: DOCUMENT_STATUS_ENUM.SIGNED,
+          status: DOCUMENT_STATUS_ENUM.COMPLETED,
         });
 
         await expect(

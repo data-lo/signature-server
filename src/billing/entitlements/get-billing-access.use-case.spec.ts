@@ -393,7 +393,7 @@ describe('GetBillingAccessUseCase', () => {
     it('suma el saldo utilizable del perfil', async () => {
       perfil();
       saldos({
-        [CREDIT_TYPE_ENUM.DOCUMENT_SIGNATURE]: { remaining: 18, reserved: 0 },
+        [CREDIT_TYPE_ENUM.DOCUMENT]: { remaining: 18, reserved: 0 },
       });
 
       await expect(execute()).resolves.toMatchObject({
@@ -405,8 +405,8 @@ describe('GetBillingAccessUseCase', () => {
     it('descuenta lo reservado y separa el saldo documental del biométrico', async () => {
       perfil();
       saldos({
-        [CREDIT_TYPE_ENUM.DOCUMENT_SIGNATURE]: { remaining: 18, reserved: 3 },
-        [CREDIT_TYPE_ENUM.BIOMETRIC_SIGNATURE]: { remaining: 10, reserved: 4 },
+        [CREDIT_TYPE_ENUM.DOCUMENT]: { remaining: 18, reserved: 3 },
+        [CREDIT_TYPE_ENUM.BIOMETRIC]: { remaining: 10, reserved: 4 },
       });
 
       await expect(execute()).resolves.toMatchObject({
@@ -428,13 +428,13 @@ describe('GetBillingAccessUseCase', () => {
         expect(creditLotRepository.sum).toHaveBeenCalledWith(column, [
           {
             billingProfileId: 'profile-1',
-            creditType: CREDIT_TYPE_ENUM.DOCUMENT_SIGNATURE,
+            creditType: CREDIT_TYPE_ENUM.DOCUMENT,
             remaining: MoreThan(0),
             expiresAt: IsNull(),
           },
           {
             billingProfileId: 'profile-1',
-            creditType: CREDIT_TYPE_ENUM.DOCUMENT_SIGNATURE,
+            creditType: CREDIT_TYPE_ENUM.DOCUMENT,
             remaining: MoreThan(0),
             expiresAt: MoreThan(expect.any(Date)),
           },
@@ -456,8 +456,8 @@ describe('GetBillingAccessUseCase', () => {
     it('creditsAvailable (obsoleto) refleja siempre credits.document.available', async () => {
       perfil();
       saldos({
-        [CREDIT_TYPE_ENUM.DOCUMENT_SIGNATURE]: { remaining: 9, reserved: 2 },
-        [CREDIT_TYPE_ENUM.BIOMETRIC_SIGNATURE]: { remaining: 5, reserved: 0 },
+        [CREDIT_TYPE_ENUM.DOCUMENT]: { remaining: 9, reserved: 2 },
+        [CREDIT_TYPE_ENUM.BIOMETRIC]: { remaining: 5, reserved: 0 },
       });
 
       const access = await execute();

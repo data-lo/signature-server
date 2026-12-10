@@ -14,7 +14,11 @@ import {
   Min,
 } from 'class-validator';
 
-import { DOCUMENT_STATUS_ENUM } from '../enum/document-status.enum';
+import {
+  DOCUMENT_STATUS_ENUM,
+  FULLY_SIGNED_DOCUMENT_STATUSES,
+  LEGACY_SIGNED_DOCUMENT_STATUS,
+} from '../enum/document-status.enum';
 import {
   DOCUMENT_SORT_FIELD_ENUM,
   SORT_DIRECTION_ENUM,
@@ -64,7 +68,7 @@ export class GetDocumentsQueryDto {
     enum: DOCUMENT_STATUS_ENUM,
     isArray: true,
     description:
-      'Uno o varios estatus del documento. Repetible (`?statuses=pending&statuses=signed`) o separado por comas.',
+      'Uno o varios estatus del documento. Repetible (`?statuses=PENDING_SIGNATURE&statuses=COMPLETED`) o separado por comas. `SIGNED` se acepta por compatibilidad y equivale a `CERTIFICATION_PENDING`, `CERTIFICATION_FAILED` y `COMPLETED` (obsoleto).',
   })
   @IsOptional()
   @IsArray()
@@ -74,17 +78,31 @@ export class GetDocumentsQueryDto {
    * que el parámetro era una lista de un elemento. Sin normalizarlo, `@IsArray` lo rechazaría y
    * filtrar por un único estado —el caso más común— respondería 400.
    */
+  /*
+   * `SIGNED` dejó de existir al partirse en los tres estados con todas las firmas; quien todavía
+   * lo manda (una integración, o la app anterior mientras se despliega la nueva) recibe esos tres
+   * en vez de un 400.
+   */
   @Transform(({ value }) => {
     if (value === undefined || value === null) return value;
     const raw = Array.isArray(value) ? value : String(value).split(',');
-    return raw.map((item) => String(item).trim()).filter(Boolean);
+    const statuses = raw
+      .map((item) => String(item).trim())
+      .filter(Boolean)
+      .flatMap((item) =>
+        item === LEGACY_SIGNED_DOCUMENT_STATUS
+          ? [...FULLY_SIGNED_DOCUMENT_STATUSES]
+          : [item],
+      );
+    return [...new Set(statuses)];
   })
   statuses?: DOCUMENT_STATUS_ENUM[];
 
   /**
    * Filtro "Archivados": invierte la exclusión del archivado en vez de sumarse a ella.
    *
-   * Archivar es una preferencia personal (`document_user_preferences.archived_at`), no un estatus
+   * Archivar es una preferencia de la cuenta activa (`document_user_preferences.archived_at`,
+   * por `account_id`), no un estatus
    * del documento, así que no cabe en `statuses`; y tampoco es un `view`, que es excluyente: como
    * filtro aparte se combina con cualquiera de ellos ("archivados que creé yo") y con la búsqueda,
    * las fechas, el orden y la paginación. Sin el parámetro —o en `false`— el listado sigue
@@ -92,13 +110,32 @@ export class GetDocumentsQueryDto {
    */
   @ApiPropertyOptional({
     description:
-      'Con `true`, lista SÓLO los documentos que el usuario autenticado archivó. Sin él (o en `false`), los excluye.',
+      'Con `true`, lista SÓLO los documentos archivados desde la cuenta activa (X-Account-Id). Sin él (o en `false`), los excluye.',
     default: false,
   })
   @IsOptional()
   @IsBoolean()
   @Transform(({ value }) => value === 'true' || value === true)
   archived?: boolean = false;
+
+  /**
+   * Filtro "Creados por mí": deja sólo lo que el usuario autenticado mandó a firmar
+   * (`documents.created_by`).
+   *
+   * Es la misma condición que `view=created_by_me`, pero como filtro aparte y no como vista: la
+   * bandeja usa `view` para sus pestañas (Todos, Pendientes de mi firma, En proceso, Completados)
+   * y, siendo excluyente, ocuparla con "creados por mí" impediría pedir "en proceso que creé yo".
+   * `view=created_by_me` sigue aceptándose para no romper enlaces ni clientes existentes.
+   */
+  @ApiPropertyOptional({
+    description:
+      'Con `true`, sólo los documentos que creó el usuario autenticado. Se combina con `view` y con el resto de los filtros.',
+    default: false,
+  })
+  @IsOptional()
+  @IsBoolean()
+  @Transform(({ value }) => value === 'true' || value === true)
+  createdByMe?: boolean = false;
 
   @ApiPropertyOptional({
     description:

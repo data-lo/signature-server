@@ -15,6 +15,7 @@ import { GuestAccessTokenService } from './guest/guest-access-token.service';
 import { GuestAccessGuard } from './guest/guest-access.guard';
 import { BiometricSignatureAttemptService } from './services/biometric-signature-attempt.service';
 import { BiometricSignerService } from './services/biometric-signer.service';
+import { BiometricLivenessImageService } from './services/biometric-liveness-image.service';
 import { BiometricSessionLauncherService } from './services/biometric-session-launcher.service';
 import { StartAccountBiometricSignatureUseCase } from './applications/start-account-biometric-signature.use-case';
 import { StartGuestBiometricSignatureUseCase } from './applications/start-guest-biometric-signature.use-case';
@@ -67,6 +68,7 @@ import { PublicBiometricSignatureController } from './public-biometric-signature
     GuestAccessGuard,
     BiometricSignatureAttemptService,
     BiometricSignerService,
+    BiometricLivenessImageService,
     BiometricSessionLauncherService,
     StartAccountBiometricSignatureUseCase,
     StartGuestBiometricSignatureUseCase,

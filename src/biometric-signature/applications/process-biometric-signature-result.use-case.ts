@@ -7,7 +7,7 @@ import { SignDocumentUseCase } from 'src/document/applications/sign-document.use
 import { CollaboratorEntity } from 'src/document/entities/collaborator.entity';
 import { DocumentEntity } from 'src/document/entities/document.entity';
 import { COLLABORATOR_STATUS_ENUM } from 'src/document/enum/collaborator-status.enum';
-import { DOCUMENT_STATUS_ENUM } from 'src/document/enum/document-status.enum';
+import { isFullySignedDocumentStatus } from 'src/document/enum/document-status.enum';
 
 import { BiometricSignatureAttemptEntity } from '../entities/biometric-signature-attempt.entity';
 import {
@@ -19,6 +19,7 @@ import {
   toBiometricDecisionEvidence,
 } from '../didit/biometric-decision-evidence.mapper';
 import { toBiometricVendorData } from '../didit/biometric-signature-didit.service';
+import { BiometricLivenessImageService } from '../services/biometric-liveness-image.service';
 
 /**
  * Vocabulario de Didit → estado del intento. Claves normalizadas (minúsculas, sin espacios ni
@@ -78,6 +79,7 @@ export class ProcessBiometricSignatureResultUseCase {
     private readonly documentRepository: Repository<DocumentEntity>,
     private readonly signDocument: SignDocumentUseCase,
     private readonly finalizeCredits: FinalizeBiometricSignatureCreditsUseCase,
+    private readonly livenessImage: BiometricLivenessImageService,
   ) {}
 
   /**
@@ -183,6 +185,7 @@ export class ProcessBiometricSignatureResultUseCase {
       return;
     }
 
+    const livenessImageKey = await this.livenessImage.store(attempt);
     const approval = await this.attemptRepository.update(
       {
         id: attempt.id,
@@ -191,6 +194,7 @@ export class ProcessBiometricSignatureResultUseCase {
       {
         status: BIOMETRIC_SIGNATURE_ATTEMPT_STATUS_ENUM.APPROVED,
         decision: evidence,
+        livenessImageKey,
         failureReason: null,
         completedAt: new Date(),
       },
@@ -344,7 +348,7 @@ export class ProcessBiometricSignatureResultUseCase {
    * Indica si el documento del intento ya quedó firmado por todos.
    *
    * @param attempt - Intento.
-   * @returns `true` si el documento está en `SIGNED`.
+   * @returns `true` si el documento ya tiene todas sus firmas (ver `FULLY_SIGNED_DOCUMENT_STATUSES`).
    *
    * @example
    * ```ts
@@ -358,7 +362,7 @@ export class ProcessBiometricSignatureResultUseCase {
       where: { id: attempt.documentId },
       select: { id: true, status: true },
     });
-    return document?.status === DOCUMENT_STATUS_ENUM.SIGNED;
+    return isFullySignedDocumentStatus(document?.status);
   }
 
   /**

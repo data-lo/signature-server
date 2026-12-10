@@ -27,7 +27,7 @@ function precioDeCreditos(overrides: Record<string, unknown> = {}) {
     catalogItem: {
       id: 'catalog-item-1',
       name: 'Documento adicional',
-      documentCreditPack: { documentsGranted: 1 },
+      creditPack: { quantity: 1 },
     },
     ...overrides,
   };
@@ -220,7 +220,7 @@ describe('CreateDocumentCreditCheckoutUseCase', () => {
 
     /**
      * Sin `stripe_price_id` no hay nada que cobrarle a Stripe. Es una oferta que
-     * `GetAvailableDocumentCreditOffersUseCase` ni siquiera lista.
+     * `GetAvailableCreditOffersUseCase` ni siquiera lista.
      */
     it('rechaza un paquete que no está publicado en Stripe', async () => {
       billingCatalogService.findSellableDocumentCreditPrice.mockResolvedValue(

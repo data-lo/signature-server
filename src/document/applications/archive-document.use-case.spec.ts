@@ -31,25 +31,30 @@ const SIGNER_ID = 'signer-1';
 
 /**
  * Repositorio de preferencias con la semántica real del `upsert` de Postgres: la fila se
- * identifica por el par (documento, usuario) y una segunda escritura del mismo par ACTUALIZA en
+ * identifica por el par (documento, cuenta) y una segunda escritura del mismo par ACTUALIZA en
  * vez de insertar. Sin esto, un `jest.fn()` pelado no distinguiría "archivé dos veces y hay una
  * fila" de "archivé dos veces y hay dos", que es justo lo que estas pruebas tienen que ver.
  */
 function createPreferenceRepository() {
   const rows = new Map<
     string,
-    { documentId: string; userId: string; archivedAt: Date }
+    { documentId: string; userId: string; accountId: string; archivedAt: Date }
   >();
 
   return {
     rows,
     upsert: jest.fn(
       async (
-        values: { documentId: string; userId: string; archivedAt: Date },
+        values: {
+          documentId: string;
+          userId: string;
+          accountId: string;
+          archivedAt: Date;
+        },
         options: { conflictPaths: string[] },
       ) => {
-        expect(options.conflictPaths).toEqual(['documentId', 'userId']);
-        rows.set(`${values.documentId}:${values.userId}`, { ...values });
+        expect(options.conflictPaths).toEqual(['documentId', 'accountId']);
+        rows.set(`${values.documentId}:${values.accountId}`, { ...values });
         return { identifiers: [], generatedMaps: [], raw: [] };
       },
     ),
@@ -71,7 +76,7 @@ function buildDocument(
 ): DocumentEntity {
   return Object.assign(new DocumentEntity(), {
     id: DOCUMENT_ID,
-    status: DOCUMENT_STATUS_ENUM.SIGNED,
+    status: DOCUMENT_STATUS_ENUM.COMPLETED,
     createdBy: CREATOR_ID,
     organizationId: ORGANIZATION_ID,
     collaborators: [signer(SIGNER_ID)],
@@ -167,7 +172,7 @@ describe('ArchiveCompletedDocumentUseCase', () => {
       });
 
       const stored = preferenceRepository.rows.get(
-        `${DOCUMENT_ID}:${CREATOR_ID}`,
+        `${DOCUMENT_ID}:account-${CREATOR_ID}`,
       );
       expect(stored?.archivedAt).toBeInstanceOf(Date);
       expect(response).toMatchObject({
@@ -193,8 +198,12 @@ describe('ArchiveCompletedDocumentUseCase', () => {
 
       expect(preferenceRepository.rows.size).toBe(1);
       expect(
-        preferenceRepository.rows.get(`${DOCUMENT_ID}:${ADMIN_ID}`),
-      ).toMatchObject({ documentId: DOCUMENT_ID, userId: ADMIN_ID });
+        preferenceRepository.rows.get(`${DOCUMENT_ID}:account-${ADMIN_ID}`),
+      ).toMatchObject({
+        documentId: DOCUMENT_ID,
+        userId: ADMIN_ID,
+        accountId: `account-${ADMIN_ID}`,
+      });
       expect(authorizationService.authorize).not.toHaveBeenCalled();
     });
 
@@ -204,9 +213,9 @@ describe('ArchiveCompletedDocumentUseCase', () => {
         authorization: authorizationFor(SIGNER_ID, OWN_ONLY),
       });
 
-      expect(preferenceRepository.rows.has(`${DOCUMENT_ID}:${SIGNER_ID}`)).toBe(
-        true,
-      );
+      expect(
+        preferenceRepository.rows.has(`${DOCUMENT_ID}:account-${SIGNER_ID}`),
+      ).toBe(true);
     });
 
     /**
@@ -229,9 +238,9 @@ describe('ArchiveCompletedDocumentUseCase', () => {
         authorization: authorizationFor(MEMBER_ID, OWN_ONLY),
       });
 
-      expect(preferenceRepository.rows.has(`${DOCUMENT_ID}:${MEMBER_ID}`)).toBe(
-        true,
-      );
+      expect(
+        preferenceRepository.rows.has(`${DOCUMENT_ID}:account-${MEMBER_ID}`),
+      ).toBe(true);
     });
 
     /**
@@ -286,6 +295,33 @@ describe('ArchiveCompletedDocumentUseCase', () => {
       ).rejects.toThrow(ForbiddenException);
       expect(preferenceRepository.upsert).not.toHaveBeenCalled();
     });
+  });
+
+  /**
+   * El bug "documentos visibles en dos cuentas y archivo compartido": el documento de la
+   * organización en el que la persona también firma está en su bandeja de la organización y en
+   * la personal. Archivarlo en una escribe la preferencia de ESA cuenta, y la otra no se toca.
+   */
+  it('archiva sólo en la cuenta activa: la otra cuenta del mismo usuario no se toca', async () => {
+    documentRepository.findOne.mockResolvedValue(
+      buildDocument({ createdBy: SIGNER_ID }),
+    );
+    const fromOrganization = {
+      ...authorizationFor(SIGNER_ID, OWN_ONLY),
+      accountId: 'org-membership-of-signer',
+    };
+
+    await useCase.execute({
+      documentId: DOCUMENT_ID,
+      authorization: fromOrganization,
+    });
+
+    expect([...preferenceRepository.rows.keys()]).toEqual([
+      `${DOCUMENT_ID}:org-membership-of-signer`,
+    ]);
+    expect(
+      preferenceRepository.rows.has(`${DOCUMENT_ID}:account-${SIGNER_ID}`),
+    ).toBe(false);
   });
 
   it('responde 404 si el documento no existe', async () => {

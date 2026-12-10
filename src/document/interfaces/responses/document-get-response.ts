@@ -52,6 +52,14 @@ export class DocumentGetData {
   signedAt: Date | null;
 
   @ApiProperty({
+    example: '2026-05-20T18:02:11.400Z',
+    nullable: true,
+    description:
+      'Último cambio registrado sobre el documento (`documents.updated_at`): alta, edición del borrador, cada firma, aprobación, rechazo o cambio de estado. Es el campo de `sortBy=lastActivityAt`.',
+  })
+  lastActivityAt: Date | null;
+
+  @ApiProperty({
     example:
       'http://31.97.132.137:9010/created-documents/a1b2c3d4-e5f6-7890-abcd-ef1234567890.pdf?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=...',
     description: 'URL segura y prefirmada para acceder al documento en MinIO',

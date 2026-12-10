@@ -62,7 +62,7 @@ describe('AssertBiometricCreditsAvailableUseCase', () => {
     expect(countAvailable).toHaveBeenCalledWith(
       defaultManager,
       'bp-1',
-      CREDIT_TYPE_ENUM.BIOMETRIC_SIGNATURE,
+      CREDIT_TYPE_ENUM.BIOMETRIC,
     );
   });
 
@@ -78,7 +78,7 @@ describe('AssertBiometricCreditsAvailableUseCase', () => {
     expect(countAvailable).toHaveBeenCalledWith(
       manager,
       'bp-1',
-      CREDIT_TYPE_ENUM.BIOMETRIC_SIGNATURE,
+      CREDIT_TYPE_ENUM.BIOMETRIC,
     );
   });
 

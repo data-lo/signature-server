@@ -168,10 +168,14 @@ describe('GetDocumentsUseCase — filtro "Archivados"', () => {
   });
 
   /**
-   * Archivar es personal: el usuario va en el `ON` del JOIN. Si estuviera en el `WHERE`, un
-   * documento archivado por OTRO participante aparecería entre MIS archivados.
+   * Archivar es de la cuenta activa: la cuenta va en el `ON` del JOIN. Si estuviera en el
+   * `WHERE`, un documento archivado por OTRO participante aparecería entre MIS archivados.
+   *
+   * Y es la cuenta, no el usuario: emparejar por `userId` hacía que un documento visible en la
+   * organización y en la cuenta personal de la misma persona desapareciera de las dos al
+   * archivarlo en una (bug "documentos visibles en dos cuentas y archivo compartido").
    */
-  it('sólo cuentan las preferencias del usuario que consulta', async () => {
+  it('sólo cuentan las preferencias de la cuenta activa, no las del usuario en otras cuentas', async () => {
     const { qb, response } = list({ archived: true });
     await response;
 
@@ -179,9 +183,9 @@ describe('GetDocumentsUseCase — filtro "Archivados"', () => {
     expect(entity).toBe(DocumentUserPreferenceEntity);
     expect(alias).toBe('myPreference');
     expect(condition).toBe(
-      'myPreference.documentId = document.id AND myPreference.userId = :preferenceUserId',
+      'myPreference.documentId = document.id AND myPreference.accountId = :preferenceAccountId',
     );
-    expect(parameters).toEqual({ preferenceUserId: 'user-1' });
+    expect(parameters).toEqual({ preferenceAccountId: 'account-1' });
   });
 
   /**
@@ -192,7 +196,7 @@ describe('GetDocumentsUseCase — filtro "Archivados"', () => {
     const { qb, response } = list({
       archived: true,
       view: DOCUMENT_VIEW_ENUM.CREATED_BY_ME,
-      statuses: [DOCUMENT_STATUS_ENUM.SIGNED],
+      statuses: [DOCUMENT_STATUS_ENUM.COMPLETED],
       page: 3,
       limit: 10,
     });

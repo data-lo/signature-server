@@ -335,11 +335,7 @@ describe('DocumentService', () => {
   });
 
   describe('resolveStampImage: firmante biométrico', () => {
-    /**
-     * Un firmante biométrico no sube rúbrica. Antes de esta salida caía en el camino de firma
-     * simple, que busca la rúbrica del perfil por `signatureId` y tumbaba la finalización.
-     */
-    it('no tiene nada que estampar y no busca ninguna rúbrica', async () => {
+    it('estampa un QR para la firma biométrica y no busca una rúbrica', async () => {
       const image = await service.resolveStampImage(
         { id: 'doc-1' } as never,
         {
@@ -350,10 +346,56 @@ describe('DocumentService', () => {
         } as never,
       );
 
-      expect(image).toBeNull();
+      expect(image).toEqual(Buffer.from('qr-png'));
+      expect(
+        signatureQrService.generateAdvancedSignaturePng,
+      ).toHaveBeenCalledWith(
+        service.toAdvancedSignatureQrData(
+          { id: 'doc-1' } as never,
+          { id: 'col-1' } as never,
+        ),
+      );
       expect(signatureService.findOne).not.toHaveBeenCalled();
       expect(minioService.getFileInBytesFormat).not.toHaveBeenCalled();
     });
+
+    it('no estampa un QR si el firmante todavía no ha firmado', async () => {
+      const image = await service.resolveStampImage(
+        { id: 'doc-1' } as never,
+        {
+          id: 'col-1',
+          signatureType: SIGNATURE_TYPE_ENUM.BIOMETRIC,
+          status: COLLABORATOR_STATUS_ENUM.PENDING,
+        } as never,
+      );
+      expect(image).toBeNull();
+      expect(
+        signatureQrService.generateAdvancedSignaturePng,
+      ).not.toHaveBeenCalled();
+    });
+  });
+
+  it('devuelve en la consulta pública los bytes de la captura biométrica en Base64', async () => {
+    const attemptRepo = {
+      findOne: jest.fn().mockResolvedValue({ livenessImageKey: 'live.jpg' }),
+    };
+    (documentRepository as any).manager = {
+      getRepository: jest.fn().mockReturnValue(attemptRepo),
+    };
+    const bytes = Buffer.from('captura');
+    minioService.getSensitiveObject = jest.fn().mockResolvedValue(bytes);
+    const result = await service.toCompletedPublicSigner('doc-1', {
+      id: 'col-1',
+      signatureType: SIGNATURE_TYPE_ENUM.BIOMETRIC,
+      ipAddress: '127.0.0.1',
+      resolvedAt: new Date('2026-01-01T00:00:00Z'),
+    } as never);
+    expect(result.signatureType).toBe(SIGNATURE_TYPE_ENUM.BIOMETRIC);
+    expect(result.electronicSignature).toBe(
+      Buffer.from('captura').toString('base64'),
+    );
+    expect(result.certificateSerialNumber).toBeNull();
+    expect([...bytes].every((byte) => byte === 0)).toBe(true);
   });
 
   describe('findOne', () => {
@@ -374,7 +416,7 @@ describe('DocumentService', () => {
     it.each([
       // Firmado y con cancelación en curso sirven la versión definitiva (documento + hoja de
       // firmas) desde `finalized_documents` — ver historia "Anexar hoja existente...".
-      [DOCUMENT_STATUS_ENUM.SIGNED, BUCKET_TYPES_ENUM.FINALIZED_DOCUMENTS],
+      [DOCUMENT_STATUS_ENUM.COMPLETED, BUCKET_TYPES_ENUM.FINALIZED_DOCUMENTS],
       [
         DOCUMENT_STATUS_ENUM.CANCELLATION_PENDING,
         BUCKET_TYPES_ENUM.FINALIZED_DOCUMENTS,
@@ -407,7 +449,7 @@ describe('DocumentService', () => {
       documentRepository.findOne.mockResolvedValue({
         id: 'doc-1',
         fileName: 'contrato.pdf',
-        status: DOCUMENT_STATUS_ENUM.SIGNED,
+        status: DOCUMENT_STATUS_ENUM.COMPLETED,
         objectKey: 'object-key-1',
       });
 
@@ -461,7 +503,7 @@ describe('DocumentService', () => {
         documentRepository.findOne.mockResolvedValue({
           id: 'doc-1',
           fileName: 'Contrato de servicios.pdf',
-          status: DOCUMENT_STATUS_ENUM.SIGNED,
+          status: DOCUMENT_STATUS_ENUM.COMPLETED,
           objectKey: 'object-key-1',
         });
       });
@@ -503,7 +545,7 @@ describe('DocumentService', () => {
     // La vista previa solo aplica mientras se está firmando: un documento ya firmado, rechazado o
     // cancelado tiene su propia versión definitiva y no debe caer nunca en el bucket de avance.
     it.each([
-      DOCUMENT_STATUS_ENUM.SIGNED,
+      DOCUMENT_STATUS_ENUM.COMPLETED,
       DOCUMENT_STATUS_ENUM.REJECTED,
       DOCUMENT_STATUS_ENUM.CANCELLED,
     ])('status=%s nunca sirve la vista previa del avance', async (status) => {
@@ -646,7 +688,7 @@ describe('DocumentService', () => {
       ['firma avanzada', SIGNATURE_TYPE_ENUM.FIEL],
       ['firma simple', SIGNATURE_TYPE_ENUM.SIMPLE],
     ])(
-      '%s: el cierre guarda el digest del PDF final junto con SIGNED, en la misma transacción',
+      '%s: el cierre guarda el digest del PDF final junto con CERTIFICATION_PENDING, en la misma transacción',
       async (_, signatureType) => {
         const saved = mockCloseTransaction();
         const document = signedDocumentEntity();
@@ -659,7 +701,7 @@ describe('DocumentService', () => {
         )?.value;
         expect(savedDocument).toEqual(
           expect.objectContaining({
-            status: DOCUMENT_STATUS_ENUM.SIGNED,
+            status: DOCUMENT_STATUS_ENUM.CERTIFICATION_PENDING,
             finalDocumentDigest: FINAL_DIGEST,
           }),
         );
@@ -677,6 +719,68 @@ describe('DocumentService', () => {
         ]);
       },
     );
+
+    /**
+     * Estado al recibir la última firma: depende de si el documento requiere certificación y de
+     * cómo nació su trabajo de sellado.
+     */
+    describe('estado al cerrar', () => {
+      it('con firma biométrica registra el trabajo y deja el documento pendiente de certificación', async () => {
+        const saved = mockCloseTransaction();
+        const last = signer(SIGNATURE_TYPE_ENUM.BIOMETRIC);
+        (service as any).sealingRequestSnapshots.freezeBiometricRequest = jest
+          .fn()
+          .mockResolvedValue({ objectKey: 'snapshot', hash: 'hash' });
+
+        await service.finalizeSignedDocument(
+          signedDocumentEntity(),
+          [last],
+          last,
+        );
+
+        expect(
+          (service as any).registerSealingJob.execute,
+        ).toHaveBeenCalledWith(
+          expect.objectContaining({
+            sealType: 'BIOMETRIC',
+            request: { objectKey: 'snapshot', hash: 'hash' },
+          }),
+          expect.anything(),
+        );
+        expect(
+          saved.find(({ entity }) => entity === DocumentEntity)?.value,
+        ).toEqual(
+          expect.objectContaining({
+            status: DOCUMENT_STATUS_ENUM.CERTIFICATION_PENDING,
+          }),
+        );
+      });
+
+      it.each([
+        ['RECONCILIATION_REQUIRED', DOCUMENT_STATUS_ENUM.CERTIFICATION_FAILED],
+        ['COMPLETED', DOCUMENT_STATUS_ENUM.COMPLETED],
+        ['RETRY_SCHEDULED', DOCUMENT_STATUS_ENUM.CERTIFICATION_PENDING],
+      ])(
+        'con un trabajo en %s, el documento queda en %s',
+        async (jobStatus, expected) => {
+          (service as any).registerSealingJob.execute.mockResolvedValue({
+            job: { status: jobStatus, requestObjectKey: null },
+          });
+          const saved = mockCloseTransaction();
+          const last = signer(SIGNATURE_TYPE_ENUM.FIEL);
+
+          await service.finalizeSignedDocument(
+            signedDocumentEntity(),
+            [last],
+            last,
+          );
+
+          expect(
+            saved.find(({ entity }) => entity === DocumentEntity)?.value.status,
+          ).toBe(expected);
+        },
+      );
+    });
 
     it('si la hoja o su digest no se generan, el documento no se cierra', async () => {
       const saved = mockCloseTransaction();

@@ -14,6 +14,7 @@ import {
   DirectoryContactsService,
   escapeLikePattern,
   normalizeContactEmail,
+  normalizeContactSearchTerm,
 } from './directory-contacts.service';
 import { DirectoryEntity } from './entities/directory.entity';
 import { DirectoryContactEntity } from './entities/directory-contact.entity';
@@ -40,8 +41,8 @@ function matches(row: Row, where: Row): boolean {
   });
 }
 
-/** `LIKE` con `\` como escape, traducido a una expresión regular. */
-function likeToRegExp(pattern: string): RegExp {
+/** `LIKE` (o `ILIKE` con `flags = 'i'`) con `\` como escape, traducido a una expresión regular. */
+function likeToRegExp(pattern: string, flags = ''): RegExp {
   let source = '';
   for (let i = 0; i < pattern.length; i += 1) {
     const character = pattern[i];
@@ -52,7 +53,7 @@ function likeToRegExp(pattern: string): RegExp {
     else if (character === '_') source += '.';
     else source += character.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   }
-  return new RegExp(`^${source}$`);
+  return new RegExp(`^${source}$`, flags);
 }
 
 function uniqueViolation(constraint: string): QueryFailedError {
@@ -180,13 +181,15 @@ function createStore() {
           return builder;
         },
         getMany: async () => {
-          const regExp = likeToRegExp(parameters.pattern as string);
+          // `(first_name || ' ' || last_name) ILIKE :pattern OR email_normalized ILIKE :pattern`
+          const regExp = likeToRegExp(parameters.pattern as string, 'i');
           return contacts
             .filter(
               (row) =>
                 row.directoryId === parameters.directoryId &&
                 row.archivedAt == null &&
-                regExp.test(row.emailNormalized as string),
+                (regExp.test(`${row.firstName} ${row.lastName}`) ||
+                  regExp.test(row.emailNormalized as string)),
             )
             .sort(
               (a, b) =>
@@ -312,7 +315,7 @@ describe('DirectoryContactsService', () => {
       ['que no es un UUID', 'no-es-uuid'],
     ])('responde 403 con una cuenta %s', async (_case, accountId) => {
       await expect(
-        service.searchContacts(ALICE, accountId, { email: 'a' }),
+        service.searchContacts(ALICE, accountId, { search: 'a' }),
       ).rejects.toThrow(ForbiddenException);
     });
   });
@@ -343,7 +346,7 @@ describe('DirectoryContactsService', () => {
       await service.createContact(ALICE, ALICE_PERSONAL, ANA);
 
       const { data } = await service.searchContacts(ALICE, ALICE_IN_ACME, {
-        email: 'ana',
+        search: 'ana',
       });
 
       expect(data).toEqual([]);
@@ -423,20 +426,23 @@ describe('DirectoryContactsService', () => {
       expect((foreign as Error).message).toBe((missing as Error).message);
     });
 
-    it('la búsqueda no devuelve contactos de otros directorios', async () => {
-      await service.createContact(BRUNO, BRUNO_IN_GLOBEX, {
-        ...ANA,
-        email: 'ana.globex@example.com',
-      });
+    it.each(['ana', 'García', 'ana garcía', 'example.com'])(
+      'la búsqueda de %p no devuelve contactos de otros directorios',
+      async (search) => {
+        await service.createContact(BRUNO, BRUNO_IN_GLOBEX, {
+          ...ANA,
+          email: 'ana.globex@example.com',
+        });
 
-      const { data } = await service.searchContacts(BRUNO, BRUNO_IN_GLOBEX, {
-        email: 'ana',
-      });
+        const { data } = await service.searchContacts(BRUNO, BRUNO_IN_GLOBEX, {
+          search,
+        });
 
-      expect(data!.map((contact) => contact.email)).toEqual([
-        'ana.globex@example.com',
-      ]);
-    });
+        expect(data!.map((contact) => contact.email)).toEqual([
+          'ana.globex@example.com',
+        ]);
+      },
+    );
 
     it('un contacto archivado responde 404 y no aparece en la búsqueda', async () => {
       store.contacts[0].archivedAt = new Date();
@@ -445,7 +451,7 @@ describe('DirectoryContactsService', () => {
         service.getContact(ALICE, ALICE_IN_ACME, acmeContactId),
       ).rejects.toThrow(NotFoundException);
       expect(
-        (await service.searchContacts(ALICE, ALICE_IN_ACME, { email: 'ana' }))
+        (await service.searchContacts(ALICE, ALICE_IN_ACME, { search: 'ana' }))
           .data,
       ).toEqual([]);
     });
@@ -543,7 +549,7 @@ describe('DirectoryContactsService', () => {
       const { data: found } = await service.searchContacts(
         ALICE,
         ALICE_PERSONAL,
-        { email: 'carla' },
+        { search: 'carla' },
       );
 
       expect(detail!.linkedUserId).toBe(CARLA);
@@ -619,37 +625,65 @@ describe('DirectoryContactsService', () => {
     });
   });
 
-  describe('búsqueda por correo', () => {
+  describe('búsqueda por nombre o correo', () => {
     beforeEach(async () => {
-      for (const [lastName, email] of [
-        ['García', 'ana.garcia@example.com'],
-        ['Soto', 'mariana@empresa.mx'],
-        ['Ruiz', 'luis_ruiz@example.com'],
-        ['Pérez', 'luisxruiz@example.com'],
+      for (const [firstName, lastName, email] of [
+        ['Ana', 'García López', 'ana.garcia@example.com'],
+        ['Mariana', 'Soto', 'msoto@empresa.mx'],
+        ['Luis', 'Ruiz', 'luis_ruiz@example.com'],
+        ['Luisa', 'Pérez', 'luisxruiz@example.com'],
+        ['Jorge', 'Ana Ibarra', 'jorge@otro.mx'],
       ]) {
         await service.createContact(ALICE, ALICE_PERSONAL, {
-          firstName: 'Contacto',
+          firstName,
           lastName,
           email,
         });
       }
     });
 
-    const search = async (email: string, limit?: number) =>
+    const search = async (term: string, limit?: number) =>
       (
-        await service.searchContacts(ALICE, ALICE_PERSONAL, { email, limit })
+        await service.searchContacts(ALICE, ALICE_PERSONAL, {
+          search: term,
+          limit,
+        })
       ).data!.map((contact) => contact.email);
 
     it('acepta coincidencias parciales en cualquier parte del correo', async () => {
-      expect(await search('ana')).toEqual([
-        'ana.garcia@example.com',
-        'mariana@empresa.mx',
-      ]);
-      expect(await search('empresa')).toEqual(['mariana@empresa.mx']);
+      expect(await search('empresa')).toEqual(['msoto@empresa.mx']);
+      expect(await search('xruiz')).toEqual(['luisxruiz@example.com']);
     });
 
-    it('no distingue mayúsculas', async () => {
-      expect(await search('GARCIA')).toEqual(['ana.garcia@example.com']);
+    it('encuentra por una parte del nombre', async () => {
+      expect(await search('arian')).toEqual(['msoto@empresa.mx']);
+    });
+
+    it('encuentra por una parte de los apellidos', async () => {
+      expect(await search('lópez')).toEqual(['ana.garcia@example.com']);
+      expect(await search('Ibarr')).toEqual(['jorge@otro.mx']);
+    });
+
+    it('encuentra por el nombre completo, aunque el texto traiga espacios de más', async () => {
+      expect(await search('ana garcía')).toEqual(['ana.garcia@example.com']);
+      expect(await search('  Ana   García  L ')).toEqual([
+        'ana.garcia@example.com',
+      ]);
+      expect(await search('jorge ana')).toEqual(['jorge@otro.mx']);
+    });
+
+    it('un mismo texto encuentra por nombre, apellido y correo, ordenado por apellido y nombre', async () => {
+      // "ana": Jorge Ana Ibarra (apellido), Ana García López (nombre y correo), Mariana Soto (nombre).
+      expect(await search('ana')).toEqual([
+        'jorge@otro.mx',
+        'ana.garcia@example.com',
+        'msoto@empresa.mx',
+      ]);
+    });
+
+    it('no distingue mayúsculas ni en el nombre ni en el correo', async () => {
+      expect(await search('GARCÍA LÓPEZ')).toEqual(['ana.garcia@example.com']);
+      expect(await search('mSoTo')).toEqual(['msoto@empresa.mx']);
     });
 
     it('trata `_` y `%` como texto, no como comodines', async () => {
@@ -657,13 +691,53 @@ describe('DirectoryContactsService', () => {
       expect(await search('%')).toEqual([]);
     });
 
+    it('no devuelve contactos archivados aunque coincidan por nombre', async () => {
+      store.contacts.find(
+        (contact) => contact.firstName === 'Mariana',
+      )!.archivedAt = new Date();
+
+      expect(await search('mariana')).toEqual([]);
+    });
+
     it('respeta el tope de resultados', async () => {
       expect(await search('example', 1)).toHaveLength(1);
     });
 
+    it('sin coincidencias responde una lista vacía', async () => {
+      expect(await search('zzz')).toEqual([]);
+    });
+
+    it('acepta `email` como alias obsoleto de `search`, también para nombres', async () => {
+      const viaAlias = async (email: string) =>
+        (
+          await service.searchContacts(ALICE, ALICE_PERSONAL, { email })
+        ).data!.map((contact) => contact.email);
+
+      expect(await viaAlias('empresa')).toEqual(['msoto@empresa.mx']);
+      expect(await viaAlias('lópez')).toEqual(['ana.garcia@example.com']);
+    });
+
+    it('si llegan `search` y `email`, manda `search`', async () => {
+      const { data } = await service.searchContacts(ALICE, ALICE_PERSONAL, {
+        search: 'ibarra',
+        email: 'empresa',
+      });
+
+      expect(data!.map((contact) => contact.email)).toEqual(['jorge@otro.mx']);
+    });
+
+    it.each([{}, { search: '   ' }, { email: '' }])(
+      'responde 400 sin texto que buscar (%p)',
+      async (query) => {
+        await expect(
+          service.searchContacts(ALICE, ALICE_PERSONAL, query),
+        ).rejects.toThrow(BadRequestException);
+      },
+    );
+
     it('sin directorio todavía, responde vacío sin crearlo', async () => {
       const { data } = await service.searchContacts(BRUNO, BRUNO_PERSONAL, {
-        email: 'ana',
+        search: 'ana',
       });
 
       expect(data).toEqual([]);
@@ -679,6 +753,16 @@ describe('DirectoryContactsService', () => {
 describe('normalizeContactEmail', () => {
   it('recorta y pasa a minúsculas', () => {
     expect(normalizeContactEmail('  Ana@Example.COM ')).toBe('ana@example.com');
+  });
+});
+
+describe('normalizeContactSearchTerm', () => {
+  it('recorta y reduce los espacios internos a uno, sin tocar mayúsculas ni acentos', () => {
+    expect(normalizeContactSearchTerm('  Ana \t  García  ')).toBe('Ana García');
+  });
+
+  it('un texto de sólo espacios queda vacío', () => {
+    expect(normalizeContactSearchTerm('   ')).toBe('');
   });
 });
 

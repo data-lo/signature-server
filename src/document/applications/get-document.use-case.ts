@@ -8,7 +8,10 @@ import { MinioService } from 'src/common/minio/minio.service';
 import { DocumentReadAccessService } from '../services/document-read-access.service';
 
 import { DocumentEntity } from '../entities/document.entity';
-import { DOCUMENT_STATUS_ENUM } from '../enum/document-status.enum';
+import {
+  DOCUMENT_STATUS_ENUM,
+  isFullySignedDocumentStatus,
+} from '../enum/document-status.enum';
 import { COLLABORATOR_STATUS_ENUM } from '../enum/collaborator-status.enum';
 import { COLABORATOR_TYPE_ENUM } from '../enum/colaborator-type.enum';
 import { VERIFICATION_EVENT_ENUM } from '../enum/verification-event.enum';
@@ -126,7 +129,7 @@ export class GetDocumentUseCase {
       myParticipant?.status === COLLABORATOR_STATUS_ENUM.PENDING;
 
     const canRequestCancellation =
-      isCreator && document.status === DOCUMENT_STATUS_ENUM.SIGNED;
+      isCreator && isFullySignedDocumentStatus(document.status);
 
     const canConfirmCancellation =
       document.status === DOCUMENT_STATUS_ENUM.CANCELLATION_PENDING &&
@@ -219,8 +222,8 @@ export class GetDocumentUseCase {
         // Avance de firmas en tiempo real (ver Registro de Transacciones / Document
         // Transaction): completedSignersCount se compara contra totalSigners para saber si al
         // documento le falta algún firmante. completedSignedAt es la fecha en la que se
-        // completó la última firma (document.signedAt solo se fija cuando el documento pasa a
-        // SIGNED, ver finalizeSignedDocument()).
+        // completó la última firma (document.signedAt solo se fija cuando firma el último, ver
+        // finalizeSignedDocument()).
         totalSigners: document.totalSigners,
         completedSignersCount: document.completedSignersCount,
         completedSignedAt: document.signedAt ?? null,

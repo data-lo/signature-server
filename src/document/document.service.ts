@@ -17,6 +17,8 @@ import { CloseBiometricReservationsUseCase } from 'src/billing/credits/close-bio
 import { DOCUMENT_CLOSURE_REASON_ENUM } from 'src/billing/enums/document-closure-reason.enum';
 import { CollaboratorEntity } from './entities/collaborator.entity';
 import { UserEntity } from 'src/user/entities/user.entity';
+import { BiometricSignatureAttemptEntity } from 'src/biometric-signature/entities/biometric-signature-attempt.entity';
+import { BIOMETRIC_SIGNATURE_ATTEMPT_STATUS_ENUM } from 'src/biometric-signature/enums/biometric-signature-attempt-status.enum';
 import { SIGNING_CREDENTIAL_STATUS_ENUM } from 'src/user/enums/signing-credential-status.enum';
 
 // DTOs
@@ -79,6 +81,7 @@ import { EfirmaService } from 'src/efirma/efirma.service';
 import type { SignatureResult } from 'src/efirma/interfaces/signature-result.interface';
 import { SealingRequestSnapshotService } from './seal/services/sealing-request-snapshot.service';
 import { RegisterDocumentSealingJobUseCase } from './seal/use-cases/register-document-sealing-job.use-case';
+import { documentStatusForSealingJob } from './seal/utils/document-status-for-sealing-job.util';
 import { toSealSignature } from './seal/mappers/advanced-signature-seal.mapper';
 import { resolveSealingType } from './seal/utils/resolve-sealing-type.util';
 import { SEALING_TYPE_ENUM } from './seal/enums/sealing-type.enum';
@@ -157,7 +160,13 @@ export class DocumentService {
     // de firmas— y no la copia de `signed_documents`, que existe solo como insumo interno del
     // `signedHash` (ver `attachSignaturesSheet`). CANCELLATION_PENDING es un estado posterior a la
     // firma, así que muestra esa misma versión mientras se resuelve la solicitud de cancelación.
-    [DOCUMENT_STATUS_ENUM.SIGNED]: BUCKET_TYPES_ENUM.FINALIZED_DOCUMENTS,
+    // Los tres estados con todas las firmas sirven el PDF final, termine o no la certificación:
+    // el worker sólo reemplaza esa versión por otra con la constancia impresa.
+    [DOCUMENT_STATUS_ENUM.CERTIFICATION_PENDING]:
+      BUCKET_TYPES_ENUM.FINALIZED_DOCUMENTS,
+    [DOCUMENT_STATUS_ENUM.CERTIFICATION_FAILED]:
+      BUCKET_TYPES_ENUM.FINALIZED_DOCUMENTS,
+    [DOCUMENT_STATUS_ENUM.COMPLETED]: BUCKET_TYPES_ENUM.FINALIZED_DOCUMENTS,
     [DOCUMENT_STATUS_ENUM.CANCELLATION_PENDING]:
       BUCKET_TYPES_ENUM.FINALIZED_DOCUMENTS,
     [DOCUMENT_STATUS_ENUM.PENDING_SIGNATURE]:
@@ -555,6 +564,43 @@ export class DocumentService {
     collaborator: CollaboratorEntity,
   ): Promise<PublicSignerData> {
     const advancedSignature = collaborator.advancedSignature;
+
+    if (collaborator.signatureType === SIGNATURE_TYPE_ENUM.BIOMETRIC) {
+      const attempt = await this.documentRepository.manager
+        .getRepository(BiometricSignatureAttemptEntity)
+        .findOne({
+          where: {
+            documentId,
+            collaboratorId: collaborator.id,
+            status: BIOMETRIC_SIGNATURE_ATTEMPT_STATUS_ENUM.APPROVED,
+          },
+          order: { completedAt: 'DESC' },
+        });
+      let imageBase64: string | null = null;
+      if (attempt?.livenessImageKey) {
+        const bytes = await this.minioService.getSensitiveObject(
+          BUCKET_TYPES_ENUM.IDENTITY_DOCUMENTS,
+          attempt.livenessImageKey,
+        );
+        try {
+          imageBase64 = bytes.toString('base64');
+        } finally {
+          bytes.fill(0);
+        }
+      }
+      return {
+        id: collaborator.id,
+        name: collaboratorDisplayName(collaborator),
+        signatureType: SIGNATURE_TYPE_ENUM.BIOMETRIC,
+        signatureTypeLabel: 'Firma biométrica',
+        legalBacking: SIMPLE_SIGNATURE_BACKING_LABEL,
+        ipAddress: collaborator.ipAddress,
+        signedAt: toIsoStringOrNull(collaborator.resolvedAt),
+        otpCode: null,
+        certificateSerialNumber: null,
+        electronicSignature: imageBase64,
+      };
+    }
 
     if (collaborator.signatureType === SIGNATURE_TYPE_ENUM.FIEL) {
       return {
@@ -972,11 +1018,10 @@ export class DocumentService {
    *
    *  - Firma simple: la rúbrica del firmante, tomada del snapshot inmutable del momento de firmar
    *    (ver `signatureSnapshotObjectKey`), no de su perfil en vivo.
-   *  - Firma avanzada (e.firma): un código QR que lleva a la verificación pública del documento
-   *    (ver `SignatureQrService`). Su evidencia es criptográfica y no produce ninguna imagen, así
-   *    que antes su espacio quedaba vacío.
+   *  - Firma avanzada y biométrica: un código QR que lleva a la verificación pública del
+   *    documento y señala al firmante (ver `SignatureQrService`).
    *
-   * El QR se genera únicamente cuando la firma avanzada YA se completó: mientras el firmante siga
+   * El QR se genera únicamente cuando la firma YA se completó: mientras el firmante siga
    * pendiente no hay firma que consultar, así que no se dibuja nada y su espacio sigue libre.
    */
   /**
@@ -1001,7 +1046,10 @@ export class DocumentService {
     document: DocumentEntity,
     collaborator: CollaboratorEntity,
   ): Promise<Buffer | null> {
-    if (collaborator.signatureType === SIGNATURE_TYPE_ENUM.FIEL) {
+    if (
+      collaborator.signatureType === SIGNATURE_TYPE_ENUM.FIEL ||
+      collaborator.signatureType === SIGNATURE_TYPE_ENUM.BIOMETRIC
+    ) {
       if (collaborator.status !== COLLABORATOR_STATUS_ENUM.SIGNED) {
         return null;
       }
@@ -1009,17 +1057,6 @@ export class DocumentService {
       return this.signatureQrService.generateAdvancedSignaturePng(
         this.toAdvancedSignatureQrData(document, collaborator),
       );
-    }
-
-    /**
-     * La firma biométrica no tiene rúbrica que estampar: el firmante no subió imagen de firma y no
-     * se le pide. Sin esta salida, el camino de firma simple de abajo buscaba la rúbrica del perfil
-     * (`signatureId` nulo) y tumbaba la finalización del documento entero. Qué marca visual debe
-     * llevar —si alguna— está por definirse; hasta entonces su evidencia vive en
-     * `biometric_signature_attempts` y en la hoja de firmas.
-     */
-    if (collaborator.signatureType === SIGNATURE_TYPE_ENUM.BIOMETRIC) {
-      return null;
     }
 
     // Los firmantes siempre tienen cuenta de plataforma (accountId no-nulo): solo watchers
@@ -1068,7 +1105,8 @@ export class DocumentService {
    * que guarda juntos:
    * - la evidencia definitiva del último firmante (geolocalización, IP y, en FIEL, su firma
    *   avanzada), para que el worker la encuentre en cuanto el trabajo exista;
-   * - el documento en `SIGNED`, con `signed_hash`, `final_document_digest` (SHA-256 del PDF final
+   * - el documento en `CERTIFICATION_PENDING` (o `CERTIFICATION_FAILED` si el trabajo nació
+   *   bloqueado) si requiere certificación, o en `COMPLETED` si no; con `signed_hash`, `final_document_digest` (SHA-256 del PDF final
    *   publicado), `signed_at` y la marca compatible
    *   `sealing_pending_at` mientras el trabajo esté pendiente;
    * - el consumo de las reservas biométricas;
@@ -1129,7 +1167,7 @@ export class DocumentService {
 
       // Hoja inicial, sin constancia: la imprime el worker cuando la obtiene. Se arma ANTES de la
       // transacción porque sube a MinIO, y si falla el documento no se cierra. Su SHA-256 se guarda
-      // en la misma transacción que pasa el documento a SIGNED: no hay documento cerrado sin la
+      // en la misma transacción que cierra el documento: no hay documento cerrado sin la
       // huella del PDF final que se publicó.
       document.finalDocumentDigest = await this.attachSignaturesSheet(
         document,
@@ -1143,9 +1181,17 @@ export class DocumentService {
       if (sealType === SEALING_TYPE_ENUM.SIMPLE) {
         ({ frozenRequest, blocker } =
           await this.freezeSimpleSealingRequest(document));
+      } else if (sealType === SEALING_TYPE_ENUM.BIOMETRIC) {
+        frozenRequest =
+          await this.sealingRequestSnapshots.freezeBiometricRequest(
+            {
+              documentId: document.id,
+              originalHash: document.originalHash,
+              signedHash: document.signedHash,
+            },
+            signerCollaborators,
+          );
       }
-
-      document.status = DOCUMENT_STATUS_ENUM.SIGNED;
 
       const job = await this.documentRepository.manager.transaction(
         async (manager) => {
@@ -1162,6 +1208,13 @@ export class DocumentService {
                 manager,
               )
             : null;
+
+          // Con la última firma, el estado depende de la certificación: sin contrato de sellado
+          // (por ejemplo, una mezcla de tipos) termina aquí; con él, sigue el trabajo —en proceso o, si nació
+          // bloqueado, requiere atención—.
+          document.status = registered
+            ? documentStatusForSealingJob(registered.job.status)
+            : DOCUMENT_STATUS_ENUM.COMPLETED;
 
           if (
             registered &&

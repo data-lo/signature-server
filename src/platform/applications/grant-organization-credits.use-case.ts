@@ -211,7 +211,7 @@ export class GrantOrganizationCreditsUseCase {
       lots.create({
         billingProfileId: profile.id,
         origin: CREDIT_LOT_ORIGIN_ENUM.ADD_ON,
-        creditType: CREDIT_TYPE_ENUM.DOCUMENT_SIGNATURE,
+        creditType: CREDIT_TYPE_ENUM.DOCUMENT,
         issued: dto.documentsGranted,
         remaining: dto.documentsGranted,
         reserved: 0,

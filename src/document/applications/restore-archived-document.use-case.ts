@@ -17,17 +17,18 @@ export interface RestoredDocumentData {
 }
 
 /**
- * `DELETE /document/:id/archive`: devuelve un documento archivado a la bandeja de quien lo archivó.
+ * `DELETE /document/:id/archive`: devuelve un documento archivado a la bandeja de la cuenta activa.
  *
  * Es el inverso exacto de `ArchiveCompletedDocumentUseCase` y por eso comparte sus reglas:
  *
- * - **Es una decisión personal.** Sólo limpia `archived_at` en la preferencia del par
- *   documento-usuario de quien llama. El documento no cambia, y lo que otros hayan archivado sigue
- *   archivado para ellos.
+ * - **Es una decisión personal y de una sola cuenta.** Sólo limpia `archived_at` en la
+ *   preferencia del par documento-cuenta activa. El documento no cambia, lo que otros hayan
+ *   archivado sigue archivado para ellos, y lo que la misma persona archivó desde otra de sus
+ *   cuentas sigue archivado allá.
  * - **Se autoriza igual que el detalle y que archivar:** `DOCUMENT + READ` confrontado con ESTE
  *   documento por `DocumentReadAccessService`. Quien ya no puede ver el documento tampoco lo ve
  *   entre sus archivados (el listado aplica la misma Policy), así que no tiene nada que recuperar.
- * - **No mira el estatus.** Archivar exige `SIGNED` para no esconder algo pendiente; recuperar no
+ * - **No mira el estatus.** Archivar exige todas las firmas para no esconder algo pendiente; recuperar no
  *   esconde nada, así que no hay estatus desde el que no tenga sentido.
  *
  * **Idempotente.** Recuperar un documento que no estaba archivado —o que nunca tuvo preferencia—
@@ -47,16 +48,17 @@ export class RestoreArchivedDocumentUseCase {
   ) {}
 
   /**
-   * Saca un documento de los archivados del usuario que llama.
+   * Saca un documento de los archivados de la cuenta activa del usuario que llama.
    *
    * Primero autoriza y después escribe: a quien no puede ver el documento no se le confirma que
    * exista una preferencia suya sobre él.
    *
    * @param params.documentId - Documento pedido en la ruta.
-   * @param params.userId - Usuario del token (`JwtPayload.sub`): dueño de la preferencia que se
-   *   limpia y participante que se busca entre los colaboradores.
-   * @param params.authorization - Contexto que dejó `PermissionsGuard` para `DOCUMENT + READ`;
-   *   sólo lo usa la Policy para decidir si los alcances concedidos cubren este documento.
+   * @param params.userId - Usuario del token (`JwtPayload.sub`): participante que se busca entre
+   *   los colaboradores.
+   * @param params.authorization - Contexto que dejó `PermissionsGuard` para `DOCUMENT + READ`: la
+   *   Policy decide con sus alcances si cubren este documento, y su `accountId` es la bandeja
+   *   cuya preferencia se limpia.
    * @returns El documento y `archived: false`.
    *
    * @throws {NotFoundException} (404) Si el documento no existe.
@@ -103,10 +105,10 @@ export class RestoreArchivedDocumentUseCase {
       participant: participant ?? null,
     });
 
-    // `update` sobre el par (documento, usuario): sin fila no afecta nada, que es justo el
+    // `update` sobre el par (documento, cuenta activa): sin fila no afecta nada, que es justo el
     // resultado pedido. No hace falta leer antes, ni hay carrera que resolver.
     await this.preferenceRepository.update(
-      { documentId, userId },
+      { documentId, accountId: authorization.accountId },
       { archivedAt: null },
     );
 

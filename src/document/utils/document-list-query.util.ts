@@ -27,6 +27,7 @@ export const DOCUMENT_SORT_COLUMNS: Record<DOCUMENT_SORT_FIELD_ENUM, string> = {
   [DOCUMENT_SORT_FIELD_ENUM.SIGNED_AT]: 'document.signedAt',
   [DOCUMENT_SORT_FIELD_ENUM.FILE_NAME]: 'document.fileName',
   [DOCUMENT_SORT_FIELD_ENUM.STATUS]: 'document.status',
+  [DOCUMENT_SORT_FIELD_ENUM.LAST_ACTIVITY]: 'document.updatedAt',
 };
 
 /** Filtros por estatus y rangos de fecha (ISO 8601), todos opcionales. */
@@ -111,7 +112,7 @@ export function assertValidDocumentDateRanges(
  *
  * @example
  * ```ts
- * applyDocumentStatusAndDateFilters(qb, { statuses: [DOCUMENT_STATUS_ENUM.SIGNED] });
+ * applyDocumentStatusAndDateFilters(qb, { statuses: [DOCUMENT_STATUS_ENUM.COMPLETED] });
  * ```
  */
 export function applyDocumentStatusAndDateFilters(

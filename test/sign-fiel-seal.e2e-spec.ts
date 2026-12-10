@@ -478,7 +478,7 @@ describe('Firma con e.firma (FIEL) y registro del sellado (e2e)', () => {
       );
 
       // 3. El documento quedó firmado, con su trabajo de sellado avanzado registrado.
-      expect(document.status).toBe(DOCUMENT_STATUS_ENUM.SIGNED);
+      expect(document.status).toBe(DOCUMENT_STATUS_ENUM.CERTIFICATION_PENDING);
       expect(registerSealingJob.execute).toHaveBeenCalledWith(
         expect.objectContaining({
           documentId: DOCUMENT_ID,
@@ -529,7 +529,7 @@ describe('Firma con e.firma (FIEL) y registro del sellado (e2e)', () => {
       const response = await withEfirmaFiles(signRequest()).expect(200);
 
       expect(response.body.success).toBe(true);
-      expect(document.status).toBe(DOCUMENT_STATUS_ENUM.SIGNED);
+      expect(document.status).toBe(DOCUMENT_STATUS_ENUM.CERTIFICATION_PENDING);
       expect(registerSealingJob.execute).toHaveBeenCalledTimes(1);
     });
   });

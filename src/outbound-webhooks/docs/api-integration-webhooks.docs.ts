@@ -124,7 +124,7 @@ const PAYLOAD_EXAMPLES: Record<OUTBOUND_WEBHOOK_EVENT_TYPE_ENUM, unknown> = {
     data: {
       document: {
         id: '8f25e9d5-8998-4ec5-9a0e-1421ad48f743',
-        status: 'SIGNED',
+        status: 'CERTIFICATION_PENDING',
       },
     },
   },
@@ -163,9 +163,9 @@ const PAYLOAD_EXAMPLES: Record<OUTBOUND_WEBHOOK_EVENT_TYPE_ENUM, unknown> = {
 /** Cuándo ocurre cada evento. */
 const EVENT_SUMMARIES: Record<OUTBOUND_WEBHOOK_EVENT_TYPE_ENUM, string> = {
   [OUTBOUND_WEBHOOK_EVENT_TYPE_ENUM.DOCUMENT_COLLABORATOR_SIGNED]:
-    'Un participante registró su firma. Si es la última, `data.document.status` ya es `SIGNED` y llega además `document.signed`.',
+    'Un participante registró su firma. Si es la última, `data.document.status` ya es `CERTIFICATION_PENDING` (el documento requiere certificación) o `COMPLETED` (no la requiere), y llega además `document.signed`.',
   [OUTBOUND_WEBHOOK_EVENT_TYPE_ENUM.DOCUMENT_SIGNED]:
-    'Todos los firmantes completaron el documento.',
+    'Todos los firmantes completaron el documento. `data.document.status` es `CERTIFICATION_PENDING` si falta la certificación, o `COMPLETED`.',
   [OUTBOUND_WEBHOOK_EVENT_TYPE_ENUM.DOCUMENT_REJECTED]:
     'Un firmante rechazó el documento durante la firma. El motivo escrito no se publica.',
   [OUTBOUND_WEBHOOK_EVENT_TYPE_ENUM.DOCUMENT_CANCELLED]:

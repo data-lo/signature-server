@@ -2,52 +2,53 @@ openapi: 3.0.0
 info:
   title: Firmalo Integration API
   description: |-
-    API para que tu sistema cree documentos PDF con su flujo de firmas, consulte su estado y gestione el acceso de los firmantes en Firmalo.
+    Crea documentos PDF para firma, consulta su estado y da acceso a los firmantes desde tu sistema.
 
-    **Autenticación.** Todas las rutas usan la API key de tu organización en el header `X-API-Key`, con formato `fma_live_<publicId>_<secret>`. Pégala en «Authorize» para probar desde esta página. Ejemplo (no es una llave real):
-
-    `X-API-Key: fma_live_0123456789abcdef_EjemploNoRealEjemploNoRealEjemploNoReal1234`
-
-    **Idempotencia.** `POST /integration/documents` exige `Idempotency-Key`: repetir la petición con la misma clave y el mismo contenido devuelve el documento original, sin crear ni cobrar otro. Ejemplo:
-
-    `Idempotency-Key: erp-contrato-2026-000184`
-
-    **Errores.** Todos tienen la forma `{ "success": false, "error": { "code", "message", "details" } }`, con un `code` estable para decidir qué hacer sin depender del texto.
+    - **Autenticación.** Envía la API key de tu organización en `X-API-Key` en cada petición.
+    - **Correlación.** Cada respuesta, también las de error, trae `X-Request-Id`. Envía el tuyo para rastrear la petición en tus logs (por ejemplo, `X-Request-Id: erp-20261114-7f3c2a9d`) e indícalo al reportar un problema.
+    - **Errores.** Todos tienen la forma `{ "success": false, "error": { "code", "message", "details" } }`. Decide qué hacer según `code`; `message` puede cambiar.
   version: 1.0.0
+servers:
+  - url: https://api.firmalo.example
 tags:
   - name: Integration Documents
-    description: Documentos, firmantes y accesos de firma de tu organización
+    description: Crea documentos para firma, consulta su estado y da acceso a los firmantes.
   - name: Organización
-    description: La organización de la API key, su saldo de documentos, su plan y su ciclo de facturación
+    description: Consulta tu organización, su saldo de documentos y su plan.
   - name: Webhooks
     description: |-
-      Firmalo envía un `POST` firmado a la URL de tu organización cuando cambia el estado de firma de un documento creado por la API de integración. Configura la URL y los eventos con estos endpoints; los cuerpos de cada evento están en la pestaña **Callbacks** de `PUT /api/v1/integration/webhooks/endpoint`.
+      Firmalo envía un `POST` firmado a tu URL cuando cambia el estado de firma de un documento creado con la API. Configura la URL y los eventos con estos endpoints; el cuerpo de cada evento está en **Callbacks** de `PUT /api/v1/integration/webhooks/endpoint`. La guía **Webhooks** incluye ejemplos de verificación en Node.js y Python.
 
-      **Eventos.** `document.collaborator_signed` (un participante firmó), `document.signed` (todos los firmantes completaron el documento), `document.rejected` (un firmante rechazó) y `document.cancelled` (se confirmó la cancelación). La última firma genera `document.collaborator_signed` y `document.signed` como dos eventos independientes; el orden de llegada no está garantizado.
+      **Eventos.** `document.collaborator_signed` (firmó un participante), `document.signed` (firmaron todos), `document.rejected` (un firmante rechazó) y `document.cancelled` (se canceló el documento). Llegan en `X-Signature-Event` y en `type`. La última firma genera `document.collaborator_signed` y `document.signed`, en cualquier orden.
 
-      **Headers.** `X-Signature-Webhook-Id` (identificador de la entrega, igual en todos sus reintentos), `X-Signature-Event` (el `type` del evento), `X-Signature-Timestamp` (segundos Unix del momento en que se firmó ese intento) y `X-Signature-Hmac` (firma en hexadecimal minúsculo, 64 caracteres). También `Content-Type: application/json` y `User-Agent: Firmalo-Webhooks/1.0`.
+      **Verifica cada entrega.** Calcula `hex(HMAC-SHA256(secret, timestamp + "." + rawBody))` sobre el cuerpo **crudo**, antes de parsear el JSON, con el valor de `X-Signature-Timestamp` como `timestamp`. Compáralo en tiempo constante con `X-Signature-Hmac` y rechaza la entrega si el timestamp difiere más de 5 minutos de tu reloj.
 
-      **Firma.** `X-Signature-Hmac = hex(HMAC-SHA256(secret, timestamp + "." + rawBody))`, con el secreto completo (`whsec_` incluido) en UTF-8, el texto exacto de `X-Signature-Timestamp` y los bytes exactos del cuerpo recibido. Para verificar: lee el cuerpo **crudo** antes de parsear el JSON; rechaza si falta un header o si el timestamp difiere más de 5 minutos de tu reloj; calcula la firma y compárala en tiempo constante.
+      **Responde rápido.** Un `2xx` en menos de 10 s confirma la entrega. Si no, Firmalo reintenta hasta completar 8 intentos en algo más de 24 horas. Una entrega puede llegar repetida o fuera de orden: descarta duplicados por el `id` del cuerpo o por `X-Signature-Webhook-Id`.
 
-      **Entrega y reintentos.** Cualquier `2xx` confirma la entrega; las redirecciones no se siguen y cuentan como fallo. Cada intento espera 10 s. Ante un error de red, un timeout o una respuesta distinta de `2xx` se reintenta: 8 intentos en total (inmediato y a 1 min, 5 min, 30 min, 2 h, 5 h, 10 h y 10 h, algo más de 24 h). Cada reintento lleva un timestamp y una firma nuevos. Agotados, la entrega queda fallida.
+      **Secreto.** Se muestra sólo al crear el endpoint y al rotarlo.
 
-      **Al menos una vez.** Una entrega puede llegar repetida o fuera de orden. Deduplica por `id` del payload (mismo evento) o por `X-Signature-Webhook-Id` (misma entrega). Responde `2xx` rápido y procesa después.
-
-      **Secreto.** Se entrega sólo al crear el endpoint y al rotarlo; ninguna consulta lo vuelve a mostrar. Tras rotar, las entregas ya registradas se siguen firmando con el secreto anterior hasta terminar: acepta ambos durante 24 h.
-
-      **Datos que nunca viajan.** PDF ni su contenido, URLs del archivo, API keys, tokens de firma o invitación, certificados, contraseñas, IP, geolocalización, imágenes o evidencia de firma, datos biométricos, nombre del archivo, motivos escritos de rechazo o cancelación, datos de otros participantes ni datos de pago.
+      El cuerpo nunca incluye el PDF, URLs, tokens, certificados ni evidencia de firma.
 security:
   - integration-api-key: []
 paths:
   /api/v1/integration/documents:
     get:
-      description: Devuelve una página (de 1 a 100, 25 por omisión) de documentos de la organización de la API key. Con `creatorEmail`, devuelve sólo los documentos creados por ese miembro. Filtrable por estatus y fechas. No incluye la URL del archivo ni datos de colaboradores.
+      description: |-
+        Devuelve una página con el estado de los documentos de tu organización; por omisión, los más recientes primero. Filtra por `statuses` y por fechas de creación o de firma; con `creatorEmail`, sólo los que creó ese miembro.
+
+        Cada documento trae su `id`, nombre de archivo, estado, `allSigned`, tipo de firma y fechas; no incluye el PDF ni los participantes.
+
+        **Estados con todas las firmas.** Al firmar el último firmante, el documento pasa a `CERTIFICATION_PENDING` si requiere certificación NOM-151 (firma simple o avanzada) o a `COMPLETED` si no la requiere (biométrica). La certificación lo lleva después a `COMPLETED`, o a `CERTIFICATION_FAILED` si se detiene y requiere atención; los reintentos automáticos lo mantienen en `CERTIFICATION_PENDING`. `allSigned` vale `true` en los tres.
+
+        **Compatibilidad con `SIGNED`.** `SIGNED` ya no se devuelve. Como filtro se sigue aceptando (`?statuses=SIGNED`) y equivale a `CERTIFICATION_PENDING`, `CERTIFICATION_FAILED` y `COMPLETED`; está obsoleto.
+
+        **Permiso:** `DOCUMENT.READ` con alcance `ORGANIZATION`. Con alcance `OWN` sólo puedes pedir tus propios documentos, enviando tu correo en `creatorEmail`.
       operationId: IntegrationDocumentsController_listOrganizationDocuments
       parameters:
         - name: statuses
           required: false
           in: query
-          description: Uno o varios estatus del documento. Repetible (`?statuses=pending&statuses=signed`) o separado por comas.
+          description: Sólo documentos en estos estados. Repite el parámetro (`?statuses=PENDING_SIGNATURE&statuses=COMPLETED`) o sepáralos con comas. `SIGNED` (obsoleto) equivale a `CERTIFICATION_PENDING`, `CERTIFICATION_FAILED` y `COMPLETED`.
           schema:
             type: array
             items:
@@ -56,7 +57,9 @@ paths:
                 - CREATED
                 - PENDING_APPROVAL
                 - PENDING_SIGNATURE
-                - SIGNED
+                - CERTIFICATION_PENDING
+                - CERTIFICATION_FAILED
+                - COMPLETED
                 - REJECTED
                 - EXPIRED
                 - CANCELLATION_PENDING
@@ -64,35 +67,35 @@ paths:
         - name: createdFrom
           required: false
           in: query
-          description: Creados desde (ISO 8601)
+          description: Creados a partir de esta fecha (ISO 8601, por ejemplo `2026-01-01`).
           schema:
             example: '2026-01-01'
             type: string
         - name: createdTo
           required: false
           in: query
-          description: Creados hasta (ISO 8601)
+          description: Creados hasta esta fecha (ISO 8601).
           schema:
             example: '2026-12-31'
             type: string
         - name: signedFrom
           required: false
           in: query
-          description: Firmados desde (ISO 8601)
+          description: Firmados a partir de esta fecha (ISO 8601). Excluye los que aún no se firman.
           schema:
             example: '2026-01-01'
             type: string
         - name: signedTo
           required: false
           in: query
-          description: Firmados hasta (ISO 8601)
+          description: Firmados hasta esta fecha (ISO 8601).
           schema:
             example: '2026-12-31'
             type: string
         - name: sortBy
           required: false
           in: query
-          description: Campo por el que se ordena. Lista cerrada, no un nombre de columna.
+          description: Campo por el que se ordena.
           schema:
             default: createdAt
             enum:
@@ -104,6 +107,7 @@ paths:
         - name: sortDirection
           required: false
           in: query
+          description: '`DESC` (por omisión) o `ASC`.'
           schema:
             default: DESC
             enum:
@@ -113,7 +117,7 @@ paths:
         - name: page
           required: false
           in: query
-          description: Página
+          description: Número de página, desde 1.
           schema:
             minimum: 1
             default: 1
@@ -121,7 +125,7 @@ paths:
         - name: limit
           required: false
           in: query
-          description: Resultados por página
+          description: Documentos por página, de 1 a 100.
           schema:
             minimum: 1
             maximum: 100
@@ -130,13 +134,22 @@ paths:
         - name: creatorEmail
           required: false
           in: query
-          description: Correo del creador. Sólo documentos que creó ese miembro de la organización de la API key.
+          description: Opcional. Sólo los documentos que creó el miembro de tu organización con este correo.
           schema:
-            example: ana@acme.mx
+            example: ana.lopez@cliente.example
             type: string
+        - name: X-Request-Id
+          in: header
+          required: false
+          description: 'Opcional. Tu identificador para rastrear la petición: de 1 a 128 caracteres entre letras ASCII, dígitos, `-`, `_`, `.` y `:`. Si falta o no cumple el formato, Firmalo genera un UUID.'
+          schema:
+            type: string
+            maxLength: 128
+            pattern: ^[A-Za-z0-9._:-]{1,128}$
+          example: erp-20261114-7f3c2a9d
       responses:
         '200':
-          description: Página de documentos
+          description: Página de documentos y datos de paginación.
           content:
             application/json:
               schema:
@@ -149,16 +162,39 @@ paths:
                     - id: 7d1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b
                       fileName: contrato.pdf
                       status: PENDING_SIGNATURE
+                      allSigned: false
                       signatureType: SIMPLE
                       createdAt: '2026-10-26T12:00:00.000Z'
                       signedAt: null
+                    - id: 3e8c1a2b-5d6f-4a7b-9c8d-1e2f3a4b5c6d
+                      fileName: convenio.pdf
+                      status: CERTIFICATION_PENDING
+                      allSigned: true
+                      signatureType: FIEL
+                      createdAt: '2026-10-25T09:00:00.000Z'
+                      signedAt: '2026-10-26T15:40:00.000Z'
+                    - id: 9a0b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d
+                      fileName: anexo.pdf
+                      status: COMPLETED
+                      allSigned: true
+                      signatureType: SIMPLE
+                      createdAt: '2026-10-20T10:00:00.000Z'
+                      signedAt: '2026-10-21T11:15:00.000Z'
                   pagination:
                     page: 1
                     limit: 25
-                    total: 1
+                    total: 3
                     totalPages: 1
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '400':
-          description: '`INTEGRATION_TENANT_OVERRIDE_NOT_ALLOWED`: la petición trae `organizationId`, `taxId` (fuera de un participante), `userId`, `accountId`, `createdBy`, `createdByUserId`, `permissionIds`, `X-Account-Id` o `X-Organization-Id` (la organización y el autor salen de la llave). `taxId` sí se admite dentro de un participante, como RFC del firmante de firma avanzada.'
+          description: '`INTEGRATION_TENANT_OVERRIDE_NOT_ALLOWED`: quita de la petición `organizationId`, `userId`, `accountId`, `createdBy`, `createdByUserId`, `permissionIds`, `taxId` fuera de un participante y los headers `X-Account-Id` y `X-Organization-Id`. La organización y el autor salen de la API key.'
           content:
             application/json:
               schema:
@@ -171,8 +207,16 @@ paths:
                     error:
                       code: INTEGRATION_TENANT_OVERRIDE_NOT_ALLOWED
                       message: 'La organización, la cuenta y el autor salen de la API key; no se aceptan: organizationId'
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '401':
-          description: '`API_KEY_INVALID` (falta, formato incorrecto, secreto que no coincide o llave revocada) o `API_KEY_EXPIRED`.'
+          description: '`API_KEY_INVALID`: falta `X-API-Key`, no tiene el formato correcto, no coincide o la llave fue revocada. `API_KEY_EXPIRED`: la llave venció; emite una nueva en **Integraciones**.'
           content:
             application/json:
               schema:
@@ -192,8 +236,16 @@ paths:
                     error:
                       code: API_KEY_EXPIRED
                       message: La API key venció. Genera una nueva desde Integraciones.
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '403':
-          description: '`API_KEY_PERMISSION_DENIED` (la llave no está autorizada para la operación), `API_KEY_ORGANIZATION_INACTIVE` o `API_KEY_ACTOR_INACTIVE` (quien emitió la llave ya no es miembro activo). También puede devolver `INTEGRATION_SCOPE_DENIED` si la llave no tiene acceso a los documentos solicitados.'
+          description: '`API_KEY_PERMISSION_DENIED`: la llave no tiene el permiso de esta operación; concédeselo en **Integraciones**. `INTEGRATION_DISABLED`: un administrador desactivó la integración; la llave vuelve a servir cuando la reactive. `API_KEY_ORGANIZATION_INACTIVE`: la organización está desactivada. `API_KEY_ACTOR_INACTIVE`: quien emitió la llave ya no es miembro activo de la organización; emite otra. `INTEGRATION_SCOPE_DENIED`: la llave tiene alcance `OWN` y `creatorEmail` no es el de quien la emitió.'
           content:
             application/json:
               schema:
@@ -213,6 +265,13 @@ paths:
                     error:
                       code: API_KEY_ORGANIZATION_INACTIVE
                       message: La organización de esta API key está desactivada
+                integrationDisabled:
+                  summary: Integración desactivada
+                  value:
+                    success: false
+                    error:
+                      code: INTEGRATION_DISABLED
+                      message: La integración de la organización de esta API key está desactivada
                 scopeDenied:
                   summary: Alcance insuficiente
                   value:
@@ -220,8 +279,16 @@ paths:
                     error:
                       code: INTEGRATION_SCOPE_DENIED
                       message: La API key sólo puede consultar los documentos de su propio usuario
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '404':
-          description: '`INTEGRATION_USER_NOT_FOUND`: `creatorEmail` no es de un miembro activo de la organización'
+          description: '`INTEGRATION_USER_NOT_FOUND`: `creatorEmail` no es de un miembro activo de la organización. Revisa el correo.'
           content:
             application/json:
               schema:
@@ -234,8 +301,16 @@ paths:
                     error:
                       code: INTEGRATION_USER_NOT_FOUND
                       message: El usuario no existe en la organización
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '409':
-          description: '`INTEGRATION_AMBIGUOUS_USER`: `creatorEmail` corresponde a más de un miembro de la organización'
+          description: '`INTEGRATION_AMBIGUOUS_USER`: `creatorEmail` corresponde a más de un miembro de la organización. Pide a un administrador que corrija los correos duplicados.'
           content:
             application/json:
               schema:
@@ -248,8 +323,16 @@ paths:
                     error:
                       code: INTEGRATION_AMBIGUOUS_USER
                       message: El correo corresponde a más de un usuario de la organización
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '422':
-          description: '`INVALID_REQUEST`: algún filtro es inválido (`page`, `limit` mayor que 100, estatus o fechas).'
+          description: '`INVALID_REQUEST`: algún parámetro no es válido, por ejemplo `limit` mayor que 100, un estado que no existe o una fecha que no es ISO 8601. `details.errors` lista cada problema.'
           content:
             application/json:
               schema:
@@ -265,6 +348,14 @@ paths:
                       details:
                         errors:
                           - limit must not be greater than 100
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
       security:
         - integration-api-key: []
       summary: Listar los documentos de la organización
@@ -272,29 +363,16 @@ paths:
         - Integration Documents
     post:
       description: |-
-        Es `multipart/form-data` con dos campos: `file` (el PDF, binario) y `payload` (texto con un JSON con `creator`, `document` y `participants`; su estructura es `IntegrationDocumentPayloadDto`).
+        Crea un documento a partir de un PDF, invita por correo a sus participantes y devuelve el `id` para consultar su estado. Cada documento consume un crédito de la organización.
 
-        La organización sale de la API key. El creador se identifica por su correo: si es miembro de la organización se usa su cuenta; si existe sin membresía, se le crea una con el rol `INTEGRATION_DOCUMENT_CREATOR`; si no existe, se crea como usuario provisional (sin contraseña). Sus datos nunca se sobrescriben.
+        Envía `multipart/form-data` con dos campos: el PDF en `file` y los datos del documento en `payload`, como texto JSON con `creator`, `document` y `participants`.
 
-        Cada documento creado consume un crédito de la organización. Los participantes se invitan por correo.
+        - **Creador.** Se identifica por `creator.email`. Si no es miembro de la organización, se le agrega; si no tiene cuenta, se le crea una provisional. Nunca se cambian los datos de un usuario existente.
+        - **Orden de firma.** Con `document.isSequential` en `true` (o sin enviarlo), cada `SIGNER` lleva `order` y firman uno a la vez. Con `false`, firman en cualquier orden y `order` no hace falta.
+        - **Firma avanzada.** Con `document.signatureType: ADVANCED`, cada firmante firma con su e.firma. Envía su RFC en `taxId` para exigir que el certificado sea de ese RFC; sin `taxId`, se compara su nombre con el del certificado.
+        - **Firma biométrica.** `BIOMETRIC` requiere que el plan la incluya y un crédito biométrico por firmante.
 
-        **Orden de firma.** `document.isSequential` decide si `participants[].order` es obligatorio:
-
-        | `document.isSequential` | `SIGNER` | `WITNESS` |
-        | --- | --- | --- |
-        | `true` o se omite | `order` obligatorio: firman uno a la vez | No requiere `order` ni participa en él |
-        | `false` | `order` no es obligatorio: firman en cualquier momento | No requiere `order` ni participa en él |
-
-        En un documento secuencial, `order` es un entero que inicia en `1` y debe ser único y consecutivo entre firmantes (`1`, `2`, `3`…). Es este valor, no la posición en `participants`, lo que define el orden. Si no se cumple, la respuesta es `422` con `INVALID_SIGNING_ORDER` o `DUPLICATE_SIGNING_ORDER`.
-
-        **RFC del firmante (`participants[].taxId`).** Sólo aplica a un `SIGNER` de un documento con `document.signatureType: ADVANCED` y es opcional:
-
-        - Formato: RFC mexicano de 13 caracteres (persona física) o 12 (persona moral): 3 o 4 letras, fecha `AAMMDD` y homoclave de 3, p. ej. `MAGL800101AB1`. Se recortan los espacios y se pasa a mayúsculas.
-        - Si viene, el titular del certificado de la e.firma con que firme tiene que tener exactamente ese RFC; si no viene, se compara el nombre del participante con el del certificado.
-        - En un `WITNESS` o en un documento `SIMPLE` o `BIOMETRIC` se rechaza con `422 PARTICIPANT_TAX_ID_NOT_ALLOWED`; con un formato inválido, `422 INVALID_PARTICIPANT_TAX_ID`.
-        - El campo anterior, `rfc`, ya no forma parte del contrato: enviarlo responde `422 UNSUPPORTED_PARTICIPANT_FIELD`.
-
-        **Ejemplo de `payload`: flujo secuencial** (dos firmantes y un testigo):
+        **Ejemplo de `payload`** (flujo secuencial con dos firmantes y un testigo):
 
         ```json
         {
@@ -351,147 +429,25 @@ paths:
         }
         ```
 
-        **Ejemplo de `payload`: flujo no secuencial** (sin `order`):
-
-        ```json
-        {
-          "creator": {
-            "email": "ana.lopez@cliente.example",
-            "firstName": "Ana",
-            "lastName": "López"
-          },
-          "document": {
-            "signatureType": "SIMPLE",
-            "isSequential": false,
-            "isIndexable": true
-          },
-          "participants": [
-            {
-              "role": "SIGNER",
-              "firstName": "Luis",
-              "lastName": "Martínez",
-              "email": "luis.martinez@correo.example",
-              "signaturePositions": [
-                {
-                  "page": 1,
-                  "xRatio": 0.1,
-                  "yRatio": 0.8,
-                  "widthRatio": 0.25,
-                  "heightRatio": 0.08
-                }
-              ]
-            },
-            {
-              "role": "SIGNER",
-              "firstName": "Marta",
-              "lastName": "Gómez",
-              "email": "marta.gomez@correo.example",
-              "signaturePositions": [
-                {
-                  "page": 1,
-                  "xRatio": 0.55,
-                  "yRatio": 0.8,
-                  "widthRatio": 0.25,
-                  "heightRatio": 0.08
-                }
-              ]
-            },
-            {
-              "role": "WITNESS",
-              "firstName": "Eva",
-              "lastName": "Ruiz",
-              "email": "eva.ruiz@correo.example"
-            }
-          ]
-        }
-        ```
-
-        **Ejemplo de `payload`: firma avanzada** (el primer firmante con `taxId`):
-
-        ```json
-        {
-          "creator": {
-            "email": "ana.lopez@cliente.example",
-            "firstName": "Ana",
-            "lastName": "López"
-          },
-          "document": {
-            "signatureType": "ADVANCED",
-            "isSequential": true,
-            "isIndexable": true
-          },
-          "participants": [
-            {
-              "role": "SIGNER",
-              "firstName": "Luis",
-              "lastName": "Martínez",
-              "email": "luis.martinez@correo.example",
-              "order": 1,
-              "signaturePositions": [
-                {
-                  "page": 1,
-                  "xRatio": 0.1,
-                  "yRatio": 0.8,
-                  "widthRatio": 0.25,
-                  "heightRatio": 0.08
-                }
-              ],
-              "taxId": "MAGL800101AB1"
-            },
-            {
-              "role": "SIGNER",
-              "firstName": "Marta",
-              "lastName": "Gómez",
-              "email": "marta.gomez@correo.example",
-              "order": 2,
-              "signaturePositions": [
-                {
-                  "page": 1,
-                  "xRatio": 0.55,
-                  "yRatio": 0.8,
-                  "widthRatio": 0.25,
-                  "heightRatio": 0.08
-                }
-              ]
-            },
-            {
-              "role": "WITNESS",
-              "firstName": "Eva",
-              "lastName": "Ruiz",
-              "email": "eva.ruiz@correo.example"
-            }
-          ]
-        }
-        ```
-
-        Ejemplo con curl:
-
-        ```bash
-        curl -X POST https://<host>/api/v1/integration/documents \
-          -H "X-API-Key: $FIRMALO_API_KEY" \
-          -H "Idempotency-Key: erp-contrato-2026-000184" \
-          -F "file=@contrato.pdf;type=application/pdf" \
-          -F 'payload={"creator":{"email":"ana.lopez@cliente.example","firstName":"Ana","lastName":"López"},"document":{"signatureType":"SIMPLE","isSequential":true},"participants":[{"role":"SIGNER","firstName":"Luis","lastName":"Martínez","email":"luis.martinez@correo.example","order":1,"signaturePositions":[{"page":1,"xRatio":0.1,"yRatio":0.8,"widthRatio":0.25,"heightRatio":0.08}]}]}'
-        ```
-
-        Ejemplo con curl, firma avanzada con el RFC del firmante:
-
-        ```bash
-        curl -X POST https://<host>/api/v1/integration/documents \
-          -H "X-API-Key: $FIRMALO_API_KEY" \
-          -H "Idempotency-Key: erp-contrato-2026-000185" \
-          -F "file=@contrato.pdf;type=application/pdf" \
-          -F 'payload={"creator":{"email":"ana.lopez@cliente.example","firstName":"Ana","lastName":"López"},"document":{"signatureType":"ADVANCED","isSequential":true},"participants":[{"role":"SIGNER","firstName":"Luis","lastName":"Martínez","email":"luis.martinez@correo.example","order":1,"taxId":"MAGL800101AB1","signaturePositions":[{"page":1,"xRatio":0.1,"yRatio":0.8,"widthRatio":0.25,"heightRatio":0.08}]}]}'
-        ```
+        Para un flujo sin orden, envía `isSequential: false` y quita `order`. Para firma avanzada, cambia `signatureType` a `ADVANCED` y agrega `taxId` al firmante que corresponda.
       operationId: IntegrationDocumentsController_createDocument
       parameters:
         - name: Idempotency-Key
           in: header
-          description: Valor único elegido por ti para este documento (1 a 255 caracteres ASCII visibles), por API key, durante 24 horas. Repetir la petición con la misma clave y el mismo contenido devuelve el documento original sin subir, crear, cobrar ni notificar nada.
+          description: Usa una clave nueva por documento, como el folio de tu sistema (1 a 255 caracteres ASCII visibles). Repetir la misma clave con el mismo contenido en las siguientes 24 horas devuelve el documento original sin crear ni cobrar otro.
           required: true
           schema:
             type: string
             example: erp-contrato-2026-000184
+        - name: X-Request-Id
+          in: header
+          required: false
+          description: 'Opcional. Tu identificador para rastrear la petición: de 1 a 128 caracteres entre letras ASCII, dígitos, `-`, `_`, `.` y `:`. Si falta o no cumple el formato, Firmalo genera un UUID.'
+          schema:
+            type: string
+            maxLength: 128
+            pattern: ^[A-Za-z0-9._:-]{1,128}$
+          example: erp-20261114-7f3c2a9d
       requestBody:
         required: true
         content:
@@ -500,7 +456,7 @@ paths:
               $ref: '#/components/schemas/CreateIntegrationDocumentDto'
             examples:
               sequential:
-                summary: 'Flujo secuencial: dos firmantes y un testigo'
+                summary: 'Secuencial: dos firmantes y un testigo'
                 value:
                   payload:
                     creator:
@@ -539,7 +495,7 @@ paths:
                         lastName: Ruiz
                         email: eva.ruiz@correo.example
               nonSequential:
-                summary: 'Flujo no secuencial: sin `order`'
+                summary: Sin orden de firma
                 value:
                   payload:
                     creator:
@@ -576,7 +532,7 @@ paths:
                         lastName: Ruiz
                         email: eva.ruiz@correo.example
               advanced:
-                summary: 'Firma avanzada: RFC del firmante en `taxId`'
+                summary: Firma avanzada con el RFC del firmante
                 value:
                   payload:
                     creator:
@@ -617,13 +573,20 @@ paths:
                         email: eva.ruiz@correo.example
       responses:
         '200':
-          description: 'Repetición de una petición anterior con el mismo `Idempotency-Key`: el documento original (`Idempotent-Replayed: true`)'
+          description: 'Ya existía un documento con esta `Idempotency-Key` y el mismo contenido: se devuelve el original, con `Idempotent-Replayed: true`.'
           headers:
             Idempotent-Replayed:
-              description: '`false` si se creó el documento; `true` si es la respuesta de una petición anterior con el mismo `Idempotency-Key`'
+              description: '`true` si la respuesta es la de una petición anterior con la misma `Idempotency-Key`; `false` si se acaba de crear el documento.'
               schema:
                 type: boolean
                 example: false
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
           content:
             application/json:
               schema:
@@ -634,12 +597,13 @@ paths:
                 data:
                   id: 2be3b9d7-4c5d-4e6f-8a9b-0c1d2e3f4a5b
                   status: PENDING_SIGNATURE
+                  allSigned: false
                   signatureType: SIMPLE
                   fileName: contrato.pdf
                   createdAt: '2026-10-26T12:00:00.000Z'
                   creator:
                     email: ana.lopez@cliente.example
-                  participantsCount: 2
+                  participantsCount: 3
                   publicUrl: https://app.firmalo.com/public/documents/2be3b9d7-4c5d-4e6f-8a9b-0c1d2e3f4a5b
                   participants:
                     - email: luis.martinez@correo.example
@@ -647,14 +611,26 @@ paths:
                       signatureType: SIMPLE
                       order: 1
                       taxId: null
+                    - email: marta.gomez@correo.example
+                      status: WAITING_FOR_PREVIOUS_SIGNER
+                      signatureType: SIMPLE
+                      order: 2
+                      taxId: null
         '201':
-          description: Documento creado, con su URL pública de consulta
+          description: Documento creado. Guarda `data.id` para consultarlo; `publicUrl` es la página pública de consulta.
           headers:
             Idempotent-Replayed:
-              description: '`false` si se creó el documento; `true` si es la respuesta de una petición anterior con el mismo `Idempotency-Key`'
+              description: '`true` si la respuesta es la de una petición anterior con la misma `Idempotency-Key`; `false` si se acaba de crear el documento.'
               schema:
                 type: boolean
                 example: false
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
           content:
             application/json:
               schema:
@@ -665,12 +641,13 @@ paths:
                 data:
                   id: 2be3b9d7-4c5d-4e6f-8a9b-0c1d2e3f4a5b
                   status: PENDING_SIGNATURE
+                  allSigned: false
                   signatureType: SIMPLE
                   fileName: contrato.pdf
                   createdAt: '2026-10-26T12:00:00.000Z'
                   creator:
                     email: ana.lopez@cliente.example
-                  participantsCount: 2
+                  participantsCount: 3
                   publicUrl: https://app.firmalo.com/public/documents/2be3b9d7-4c5d-4e6f-8a9b-0c1d2e3f4a5b
                   participants:
                     - email: luis.martinez@correo.example
@@ -678,8 +655,13 @@ paths:
                       signatureType: SIMPLE
                       order: 1
                       taxId: null
+                    - email: marta.gomez@correo.example
+                      status: WAITING_FOR_PREVIOUS_SIGNER
+                      signatureType: SIMPLE
+                      order: 2
+                      taxId: null
         '400':
-          description: '`INTEGRATION_TENANT_OVERRIDE_NOT_ALLOWED`: la petición trae `organizationId`, `taxId` (fuera de un participante), `userId`, `accountId`, `createdBy`, `createdByUserId`, `permissionIds`, `X-Account-Id` o `X-Organization-Id` (la organización y el autor salen de la llave). `taxId` sí se admite dentro de un participante, como RFC del firmante de firma avanzada.'
+          description: '`INTEGRATION_TENANT_OVERRIDE_NOT_ALLOWED`: quita de la petición `organizationId`, `userId`, `accountId`, `createdBy`, `createdByUserId`, `permissionIds`, `taxId` fuera de un participante y los headers `X-Account-Id` y `X-Organization-Id`. La organización y el autor salen de la API key.'
           content:
             application/json:
               schema:
@@ -706,8 +688,16 @@ paths:
                     error:
                       code: INTEGRATION_APPROVAL_NOT_SUPPORTED
                       message: 'La API de integración todavía no admite documentos con aprobación previa (requiresApproval: true)'
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '401':
-          description: '`API_KEY_INVALID` (falta, formato incorrecto, secreto que no coincide o llave revocada) o `API_KEY_EXPIRED`.'
+          description: '`API_KEY_INVALID`: falta `X-API-Key`, no tiene el formato correcto, no coincide o la llave fue revocada. `API_KEY_EXPIRED`: la llave venció; emite una nueva en **Integraciones**.'
           content:
             application/json:
               schema:
@@ -727,22 +717,49 @@ paths:
                     error:
                       code: API_KEY_EXPIRED
                       message: La API key venció. Genera una nueva desde Integraciones.
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '402':
-          description: '`INSUFFICIENT_DOCUMENT_CREDITS`: la organización no tiene créditos de documento disponibles. No se crea nada y la `Idempotency-Key` queda libre para reintentar.'
+          description: '`INSUFFICIENT_DOCUMENT_CREDITS`: la organización no tiene créditos de documento. `INSUFFICIENT_BIOMETRIC_CREDITS`: faltan créditos biométricos para todos los firmantes; `details` dice cuántos se necesitan (`required`) y cuántos hay (`available`). No se crea nada: recarga saldo y reintenta con la misma `Idempotency-Key`.'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/IntegrationErrorResponseDto'
               examples:
                 noCredits:
-                  summary: Sin créditos
+                  summary: Sin créditos de documento
                   value:
                     success: false
                     error:
                       code: INSUFFICIENT_DOCUMENT_CREDITS
                       message: No tienes documentos disponibles. Compra más o espera a tu próximo periodo.
+                noBiometricCredits:
+                  summary: Sin créditos biométricos suficientes
+                  value:
+                    success: false
+                    error:
+                      code: INSUFFICIENT_BIOMETRIC_CREDITS
+                      message: Saldo insuficiente para firmas biométricas.
+                      details:
+                        required: 2
+                        available: 1
+                        biometricSigners: 2
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '403':
-          description: '`API_KEY_PERMISSION_DENIED` (la llave no está autorizada para la operación), `API_KEY_ORGANIZATION_INACTIVE` o `API_KEY_ACTOR_INACTIVE` (quien emitió la llave ya no es miembro activo).'
+          description: '`API_KEY_PERMISSION_DENIED`: la llave no tiene el permiso de esta operación; concédeselo en **Integraciones**. `INTEGRATION_DISABLED`: un administrador desactivó la integración; la llave vuelve a servir cuando la reactive. `API_KEY_ORGANIZATION_INACTIVE`: la organización está desactivada. `API_KEY_ACTOR_INACTIVE`: quien emitió la llave ya no es miembro activo de la organización; emite otra. `FORBIDDEN`: el plan no incluye firma biométrica (`signatureType: BIOMETRIC`).'
           content:
             application/json:
               schema:
@@ -762,8 +779,30 @@ paths:
                     error:
                       code: API_KEY_ORGANIZATION_INACTIVE
                       message: La organización de esta API key está desactivada
+                integrationDisabled:
+                  summary: Integración desactivada
+                  value:
+                    success: false
+                    error:
+                      code: INTEGRATION_DISABLED
+                      message: La integración de la organización de esta API key está desactivada
+                biometricNotIncluded:
+                  summary: Plan sin firma biométrica
+                  value:
+                    success: false
+                    error:
+                      code: FORBIDDEN
+                      message: Tu plan actual no incluye esta funcionalidad.
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '409':
-          description: '`INTEGRATION_IDEMPOTENCY_KEY_MISMATCH` (la clave ya se usó con otro archivo o datos) o `INTEGRATION_IDEMPOTENCY_KEY_IN_PROGRESS` (otra petición con la misma clave sigue en curso).'
+          description: '`INTEGRATION_IDEMPOTENCY_KEY_MISMATCH`: la clave ya se usó con otro PDF u otro `payload`; usa una clave nueva. `INTEGRATION_IDEMPOTENCY_KEY_IN_PROGRESS`: otra petición con la misma clave sigue en curso; espera unos segundos y repite.'
           content:
             application/json:
               schema:
@@ -783,8 +822,24 @@ paths:
                     error:
                       code: INTEGRATION_IDEMPOTENCY_KEY_IN_PROGRESS
                       message: Ya hay una petición en curso con este Idempotency-Key. Vuelve a intentarlo en unos segundos.
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '422':
-          description: 'Validación del payload o del archivo, con `error.details.field` apuntando al campo (p. ej. `participants[2].email`). Se valida antes de subir el archivo, aprovisionar al creador o reservar la `Idempotency-Key`: `INVALID_PAYLOAD`, `INVALID_CREATOR`, `INVALID_DOCUMENT_OPTIONS`, `INVALID_DOCUMENT_FILE` (no es un PDF legible o pesa de más); `PARTICIPANTS_REQUIRED`, `SIGNER_REQUIRED`, `MAX_PARTICIPANTS_EXCEEDED` (50 por omisión), `INVALID_PARTICIPANT_ROLE`, `INVALID_PARTICIPANT_NAME`, `INVALID_PARTICIPANT_EMAIL`, `DUPLICATE_PARTICIPANT_EMAIL` (sin espacios y en minúsculas, aunque cambie el rol); `SIGNER_SIGNATURE_POSITION_REQUIRED`, `WITNESS_SIGNATURE_POSITION_NOT_ALLOWED`, `MAX_SIGNATURE_POSITIONS_EXCEEDED`, `INVALID_SIGNING_ORDER` / `DUPLICATE_SIGNING_ORDER` (con `isSequential`, `order` único y consecutivo desde 1 entre firmantes); `INVALID_SIGNATURE_POSITION`, `SIGNATURE_POSITION_PAGE_OUT_OF_RANGE`, `SIGNATURE_POSITION_OVERLAP`; `INVALID_PARTICIPANT_TAX_ID` (`taxId` no es un RFC de 12 o 13 caracteres), `PARTICIPANT_TAX_ID_NOT_ALLOWED` (`taxId` fuera de un `SIGNER` de un documento `ADVANCED`), `UNSUPPORTED_PARTICIPANT_FIELD` (un campo retirado del contrato, como `rfc`; `details.replacedBy` dice cuál usar); y `INTEGRATION_CREATOR_UNAVAILABLE` / `INTEGRATION_CREATOR_MEMBERSHIP_REVOKED` para el creador.'
+          description: |-
+            El PDF o el `payload` no son válidos. `error.details.field` señala el campo que debes corregir (por ejemplo, `participants[2].email`). Ninguno de estos errores consume la `Idempotency-Key`.
+
+            - Archivo y estructura: `INVALID_DOCUMENT_FILE` (no es un PDF legible o pesa más de 20 MB), `INVALID_PAYLOAD`, `INVALID_CREATOR`, `INVALID_DOCUMENT_OPTIONS`.
+            - Participantes: `PARTICIPANTS_REQUIRED`, `SIGNER_REQUIRED`, `MAX_PARTICIPANTS_EXCEEDED` (50 por omisión), `INVALID_PARTICIPANT_ROLE`, `INVALID_PARTICIPANT_NAME`, `INVALID_PARTICIPANT_EMAIL`, `DUPLICATE_PARTICIPANT_EMAIL`.
+            - Orden: `INVALID_SIGNING_ORDER`, `DUPLICATE_SIGNING_ORDER`.
+            - Posiciones de firma: `SIGNER_SIGNATURE_POSITION_REQUIRED`, `WITNESS_SIGNATURE_POSITION_NOT_ALLOWED`, `MAX_SIGNATURE_POSITIONS_EXCEEDED`, `INVALID_SIGNATURE_POSITION`, `SIGNATURE_POSITION_PAGE_OUT_OF_RANGE`, `SIGNATURE_POSITION_OVERLAP`.
+            - RFC: `INVALID_PARTICIPANT_TAX_ID`, `PARTICIPANT_TAX_ID_NOT_ALLOWED`, `UNSUPPORTED_PARTICIPANT_FIELD` (envías `rfc`; `details.replacedBy` indica el campo nuevo).
+            - Creador: `INTEGRATION_CREATOR_UNAVAILABLE`, `INTEGRATION_CREATOR_MEMBERSHIP_REVOKED`.
           content:
             application/json:
               schema:
@@ -849,20 +904,33 @@ paths:
                       details:
                         errors:
                           - limit must not be greater than 100
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
       security:
         - integration-api-key: []
-      summary: Crear un documento PDF con su flujo de firmas
+      summary: Crear un documento para firma
       tags:
         - Integration Documents
   /api/v1/integration/users/documents:
     get:
-      description: Devuelve una página de documentos creados por el usuario con ese `email`, obligatorio. Admite la misma paginación y filtros por estatus y fechas que el listado de la organización. Reemplaza a `GET /users/{userId}/documents`, que ahora responde `410 INTEGRATION_ENDPOINT_RETIRED`.
+      description: |-
+        Devuelve una página con los documentos que creó el miembro de tu organización con ese `email`. Acepta la misma paginación y los mismos filtros que `GET /api/v1/integration/documents`.
+
+        **Permiso:** `DOCUMENT.READ` con alcance `ORGANIZATION`, o `OWN` si `email` es el de quien emitió la llave.
+
+        Sustituye a `GET /users/{userId}/documents`, que ahora responde `410 INTEGRATION_ENDPOINT_RETIRED`.
       operationId: IntegrationDocumentsController_listUserDocuments
       parameters:
         - name: statuses
           required: false
           in: query
-          description: Uno o varios estatus del documento. Repetible (`?statuses=pending&statuses=signed`) o separado por comas.
+          description: Sólo documentos en estos estados. Repite el parámetro (`?statuses=PENDING_SIGNATURE&statuses=COMPLETED`) o sepáralos con comas. `SIGNED` (obsoleto) equivale a `CERTIFICATION_PENDING`, `CERTIFICATION_FAILED` y `COMPLETED`.
           schema:
             type: array
             items:
@@ -871,7 +939,9 @@ paths:
                 - CREATED
                 - PENDING_APPROVAL
                 - PENDING_SIGNATURE
-                - SIGNED
+                - CERTIFICATION_PENDING
+                - CERTIFICATION_FAILED
+                - COMPLETED
                 - REJECTED
                 - EXPIRED
                 - CANCELLATION_PENDING
@@ -879,35 +949,35 @@ paths:
         - name: createdFrom
           required: false
           in: query
-          description: Creados desde (ISO 8601)
+          description: Creados a partir de esta fecha (ISO 8601, por ejemplo `2026-01-01`).
           schema:
             example: '2026-01-01'
             type: string
         - name: createdTo
           required: false
           in: query
-          description: Creados hasta (ISO 8601)
+          description: Creados hasta esta fecha (ISO 8601).
           schema:
             example: '2026-12-31'
             type: string
         - name: signedFrom
           required: false
           in: query
-          description: Firmados desde (ISO 8601)
+          description: Firmados a partir de esta fecha (ISO 8601). Excluye los que aún no se firman.
           schema:
             example: '2026-01-01'
             type: string
         - name: signedTo
           required: false
           in: query
-          description: Firmados hasta (ISO 8601)
+          description: Firmados hasta esta fecha (ISO 8601).
           schema:
             example: '2026-12-31'
             type: string
         - name: sortBy
           required: false
           in: query
-          description: Campo por el que se ordena. Lista cerrada, no un nombre de columna.
+          description: Campo por el que se ordena.
           schema:
             default: createdAt
             enum:
@@ -919,6 +989,7 @@ paths:
         - name: sortDirection
           required: false
           in: query
+          description: '`DESC` (por omisión) o `ASC`.'
           schema:
             default: DESC
             enum:
@@ -928,7 +999,7 @@ paths:
         - name: page
           required: false
           in: query
-          description: Página
+          description: Número de página, desde 1.
           schema:
             minimum: 1
             default: 1
@@ -936,7 +1007,7 @@ paths:
         - name: limit
           required: false
           in: query
-          description: Resultados por página
+          description: Documentos por página, de 1 a 100.
           schema:
             minimum: 1
             maximum: 100
@@ -945,13 +1016,22 @@ paths:
         - name: email
           required: true
           in: query
-          description: Correo del usuario, miembro activo de la organización de la API key. No distingue mayúsculas.
+          description: Correo del miembro de tu organización cuyos documentos quieres ver. No distingue mayúsculas.
           schema:
-            example: ana@acme.mx
+            example: ana.lopez@cliente.example
             type: string
+        - name: X-Request-Id
+          in: header
+          required: false
+          description: 'Opcional. Tu identificador para rastrear la petición: de 1 a 128 caracteres entre letras ASCII, dígitos, `-`, `_`, `.` y `:`. Si falta o no cumple el formato, Firmalo genera un UUID.'
+          schema:
+            type: string
+            maxLength: 128
+            pattern: ^[A-Za-z0-9._:-]{1,128}$
+          example: erp-20261114-7f3c2a9d
       responses:
         '200':
-          description: Página de documentos del usuario
+          description: Página de documentos y datos de paginación.
           content:
             application/json:
               schema:
@@ -964,16 +1044,39 @@ paths:
                     - id: 7d1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b
                       fileName: contrato.pdf
                       status: PENDING_SIGNATURE
+                      allSigned: false
                       signatureType: SIMPLE
                       createdAt: '2026-10-26T12:00:00.000Z'
                       signedAt: null
+                    - id: 3e8c1a2b-5d6f-4a7b-9c8d-1e2f3a4b5c6d
+                      fileName: convenio.pdf
+                      status: CERTIFICATION_PENDING
+                      allSigned: true
+                      signatureType: FIEL
+                      createdAt: '2026-10-25T09:00:00.000Z'
+                      signedAt: '2026-10-26T15:40:00.000Z'
+                    - id: 9a0b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d
+                      fileName: anexo.pdf
+                      status: COMPLETED
+                      allSigned: true
+                      signatureType: SIMPLE
+                      createdAt: '2026-10-20T10:00:00.000Z'
+                      signedAt: '2026-10-21T11:15:00.000Z'
                   pagination:
                     page: 1
                     limit: 25
-                    total: 1
+                    total: 3
                     totalPages: 1
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '400':
-          description: '`INTEGRATION_TENANT_OVERRIDE_NOT_ALLOWED`: la petición trae `organizationId`, `taxId` (fuera de un participante), `userId`, `accountId`, `createdBy`, `createdByUserId`, `permissionIds`, `X-Account-Id` o `X-Organization-Id` (la organización y el autor salen de la llave). `taxId` sí se admite dentro de un participante, como RFC del firmante de firma avanzada.'
+          description: '`INTEGRATION_TENANT_OVERRIDE_NOT_ALLOWED`: quita de la petición `organizationId`, `userId`, `accountId`, `createdBy`, `createdByUserId`, `permissionIds`, `taxId` fuera de un participante y los headers `X-Account-Id` y `X-Organization-Id`. La organización y el autor salen de la API key.'
           content:
             application/json:
               schema:
@@ -986,8 +1089,16 @@ paths:
                     error:
                       code: INTEGRATION_TENANT_OVERRIDE_NOT_ALLOWED
                       message: 'La organización, la cuenta y el autor salen de la API key; no se aceptan: organizationId'
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '401':
-          description: '`API_KEY_INVALID` (falta, formato incorrecto, secreto que no coincide o llave revocada) o `API_KEY_EXPIRED`.'
+          description: '`API_KEY_INVALID`: falta `X-API-Key`, no tiene el formato correcto, no coincide o la llave fue revocada. `API_KEY_EXPIRED`: la llave venció; emite una nueva en **Integraciones**.'
           content:
             application/json:
               schema:
@@ -1007,8 +1118,16 @@ paths:
                     error:
                       code: API_KEY_EXPIRED
                       message: La API key venció. Genera una nueva desde Integraciones.
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '403':
-          description: '`API_KEY_PERMISSION_DENIED` (la llave no está autorizada para la operación), `API_KEY_ORGANIZATION_INACTIVE` o `API_KEY_ACTOR_INACTIVE` (quien emitió la llave ya no es miembro activo). Puede devolver `INTEGRATION_SCOPE_DENIED` si la llave no tiene acceso a los documentos solicitados.'
+          description: '`API_KEY_PERMISSION_DENIED`: la llave no tiene el permiso de esta operación; concédeselo en **Integraciones**. `INTEGRATION_DISABLED`: un administrador desactivó la integración; la llave vuelve a servir cuando la reactive. `API_KEY_ORGANIZATION_INACTIVE`: la organización está desactivada. `API_KEY_ACTOR_INACTIVE`: quien emitió la llave ya no es miembro activo de la organización; emite otra. `INTEGRATION_SCOPE_DENIED`: la llave tiene alcance `OWN` y `email` no es el de quien la emitió.'
           content:
             application/json:
               schema:
@@ -1028,6 +1147,13 @@ paths:
                     error:
                       code: API_KEY_ORGANIZATION_INACTIVE
                       message: La organización de esta API key está desactivada
+                integrationDisabled:
+                  summary: Integración desactivada
+                  value:
+                    success: false
+                    error:
+                      code: INTEGRATION_DISABLED
+                      message: La integración de la organización de esta API key está desactivada
                 scopeDenied:
                   summary: Alcance insuficiente
                   value:
@@ -1035,8 +1161,16 @@ paths:
                     error:
                       code: INTEGRATION_SCOPE_DENIED
                       message: La API key sólo puede consultar los documentos de su propio usuario
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '404':
-          description: '`INTEGRATION_USER_NOT_FOUND`: el correo no es de un miembro activo de la organización de la llave'
+          description: '`INTEGRATION_USER_NOT_FOUND`: `email` no es de un miembro activo de la organización. Revisa el correo.'
           content:
             application/json:
               schema:
@@ -1049,8 +1183,16 @@ paths:
                     error:
                       code: INTEGRATION_USER_NOT_FOUND
                       message: El usuario no existe en la organización
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '409':
-          description: '`INTEGRATION_AMBIGUOUS_USER`: el correo corresponde a más de un miembro de la organización'
+          description: '`INTEGRATION_AMBIGUOUS_USER`: `email` corresponde a más de un miembro de la organización. Pide a un administrador que corrija los correos duplicados.'
           content:
             application/json:
               schema:
@@ -1063,8 +1205,16 @@ paths:
                     error:
                       code: INTEGRATION_AMBIGUOUS_USER
                       message: El correo corresponde a más de un usuario de la organización
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '422':
-          description: '`INVALID_REQUEST`: falta `email` o no es un correo válido, o algún filtro es inválido (`page`, `limit` mayor que 100, estatus o fechas).'
+          description: '`INVALID_REQUEST`: falta `email`, no es un correo válido o algún filtro no es válido. `details.errors` lista cada problema.'
           content:
             application/json:
               schema:
@@ -1080,23 +1230,48 @@ paths:
                       details:
                         errors:
                           - limit must not be greater than 100
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
       security:
         - integration-api-key: []
-      summary: Listar los documentos creados por un usuario de la organización
+      summary: Listar los documentos que creó un miembro
       tags:
         - Integration Documents
   /api/v1/integration/documents/{documentId}/collaborators/resend-invitation:
     post:
-      description: Emite una invitación nueva (`/sign/:token`) y la envía al correo del firmante; la anterior deja de servir. El enlace nunca se devuelve. A lo sumo una cada 10 minutos y diez por día por firmante. El correo sólo localiza al firmante dentro del documento. Reemplaza a `POST /documents/{documentId}/collaborators/{collaboratorId}/resend-invitation`, que ahora responde `410 INTEGRATION_ENDPOINT_RETIRED`.
+      description: |-
+        Envía un enlace de firma nuevo al correo del firmante con ese `email`. El enlace anterior deja de servir. La respuesta no incluye el enlace.
+
+        Puedes reenviar una vez cada 10 minutos y hasta diez veces al día por firmante.
+
+        **Permiso:** `DOCUMENT.CREATE` con alcance `ORGANIZATION`.
+
+        Sustituye a `POST /documents/{documentId}/collaborators/{collaboratorId}/resend-invitation`, que ahora responde `410 INTEGRATION_ENDPOINT_RETIRED`.
       operationId: IntegrationDocumentsController_resendInvitation
       parameters:
         - name: documentId
           required: true
           in: path
+          description: El `id` que devolvió `POST /api/v1/integration/documents`.
           schema:
             format: uuid
             example: 2be3b9d7-4c5d-4e6f-8a9b-0c1d2e3f4a5b
             type: string
+        - name: X-Request-Id
+          in: header
+          required: false
+          description: 'Opcional. Tu identificador para rastrear la petición: de 1 a 128 caracteres entre letras ASCII, dígitos, `-`, `_`, `.` y `:`. Si falta o no cumple el formato, Firmalo genera un UUID.'
+          schema:
+            type: string
+            maxLength: 128
+            pattern: ^[A-Za-z0-9._:-]{1,128}$
+          example: erp-20261114-7f3c2a9d
       requestBody:
         required: true
         content:
@@ -1105,13 +1280,28 @@ paths:
               $ref: '#/components/schemas/ResendIntegrationSigningInvitationDto'
       responses:
         '200':
-          description: 'Invitación emitida. Con `emailDelivered: false` la invitación existe pero el correo no salió; se puede reintentar.'
+          description: 'Invitación nueva emitida. Si `emailDelivered` es `false`, el correo no salió: vuelve a intentarlo pasados 10 minutos.'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/IntegrationResentInvitationResponse'
+              example:
+                success: true
+                message: Invitación reenviada al correo del firmante
+                data:
+                  email: luis.martinez@correo.example
+                  invitationExpiresAt: '2026-11-02T12:00:00.000Z'
+                  emailDelivered: true
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '400':
-          description: '`INTEGRATION_TENANT_OVERRIDE_NOT_ALLOWED`: la petición trae `organizationId`, `taxId` (fuera de un participante), `userId`, `accountId`, `createdBy`, `createdByUserId`, `permissionIds`, `X-Account-Id` o `X-Organization-Id` (la organización y el autor salen de la llave). `taxId` sí se admite dentro de un participante, como RFC del firmante de firma avanzada.'
+          description: '`INTEGRATION_TENANT_OVERRIDE_NOT_ALLOWED`: quita de la petición `organizationId`, `userId`, `accountId`, `createdBy`, `createdByUserId`, `permissionIds`, `taxId` fuera de un participante y los headers `X-Account-Id` y `X-Organization-Id`. La organización y el autor salen de la API key.'
           content:
             application/json:
               schema:
@@ -1124,8 +1314,16 @@ paths:
                     error:
                       code: INTEGRATION_TENANT_OVERRIDE_NOT_ALLOWED
                       message: 'La organización, la cuenta y el autor salen de la API key; no se aceptan: organizationId'
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '401':
-          description: '`API_KEY_INVALID` (falta, formato incorrecto, secreto que no coincide o llave revocada) o `API_KEY_EXPIRED`.'
+          description: '`API_KEY_INVALID`: falta `X-API-Key`, no tiene el formato correcto, no coincide o la llave fue revocada. `API_KEY_EXPIRED`: la llave venció; emite una nueva en **Integraciones**.'
           content:
             application/json:
               schema:
@@ -1145,8 +1343,16 @@ paths:
                     error:
                       code: API_KEY_EXPIRED
                       message: La API key venció. Genera una nueva desde Integraciones.
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '403':
-          description: '`API_KEY_PERMISSION_DENIED` (la llave no está autorizada para la operación), `API_KEY_ORGANIZATION_INACTIVE` o `API_KEY_ACTOR_INACTIVE` (quien emitió la llave ya no es miembro activo).'
+          description: '`API_KEY_PERMISSION_DENIED`: la llave no tiene el permiso de esta operación; concédeselo en **Integraciones**. `INTEGRATION_DISABLED`: un administrador desactivó la integración; la llave vuelve a servir cuando la reactive. `API_KEY_ORGANIZATION_INACTIVE`: la organización está desactivada. `API_KEY_ACTOR_INACTIVE`: quien emitió la llave ya no es miembro activo de la organización; emite otra.'
           content:
             application/json:
               schema:
@@ -1166,8 +1372,23 @@ paths:
                     error:
                       code: API_KEY_ORGANIZATION_INACTIVE
                       message: La organización de esta API key está desactivada
+                integrationDisabled:
+                  summary: Integración desactivada
+                  value:
+                    success: false
+                    error:
+                      code: INTEGRATION_DISABLED
+                      message: La integración de la organización de esta API key está desactivada
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '404':
-          description: '`INTEGRATION_SIGNER_NOT_FOUND`: el documento no es de la organización o ningún firmante tiene ese correo'
+          description: '`INTEGRATION_SIGNER_NOT_FOUND`: el documento no es de tu organización o no tiene un firmante con ese correo.'
           content:
             application/json:
               schema:
@@ -1180,8 +1401,16 @@ paths:
                     error:
                       code: INTEGRATION_SIGNER_NOT_FOUND
                       message: No existe ese firmante en un documento de la organización
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '409':
-          description: '`INTEGRATION_AMBIGUOUS_SIGNER` (más de un firmante con ese correo) o `INTEGRATION_INVITATION_NOT_RESENDABLE` (el documento ya no espera esa firma, no es su turno o firma desde su cuenta)'
+          description: '`INTEGRATION_INVITATION_NOT_RESENDABLE`: el firmante ya firmó o rechazó, el documento ya no espera firmas, todavía no es su turno o firma desde su cuenta de Firmalo. `INTEGRATION_AMBIGUOUS_SIGNER`: más de un firmante tiene ese correo.'
           content:
             application/json:
               schema:
@@ -1208,6 +1437,14 @@ paths:
                     error:
                       code: INTEGRATION_INVITATION_NOT_RESENDABLE
                       message: Todavía no es el turno de este firmante
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '422':
           description: '`INVALID_REQUEST`: falta `email` o no es un correo válido.'
           content:
@@ -1225,8 +1462,16 @@ paths:
                       details:
                         errors:
                           - email debe ser un correo válido
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '429':
-          description: '`TOO_MANY_REQUESTS`: ya se reenvió en los últimos 10 minutos o se alcanzaron diez reenvíos en el día.'
+          description: '`TOO_MANY_REQUESTS`: ya reenviaste la invitación en los últimos 10 minutos o llegaste a diez reenvíos en el día. Espera antes de volver a intentarlo.'
           content:
             application/json:
               schema:
@@ -1239,23 +1484,48 @@ paths:
                     error:
                       code: TOO_MANY_REQUESTS
                       message: Demasiados intentos. Espera unos minutos antes de volver a intentarlo.
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
       security:
         - integration-api-key: []
-      summary: Reenviar la invitación de firma a un firmante
+      summary: Reenviar la invitación a un firmante
       tags:
         - Integration Documents
   /api/v1/integration/documents/{documentId}/signing-access:
     post:
-      description: 'Llamar desde el backend del tercero, nunca desde el navegador. Devuelve una URL `/sign/launch/:token` de un solo uso que vence en 5 minutos. El correo sólo localiza al firmante: al abrir la URL, la plataforma le envía un código a ese correo y no muestra el documento ni permite firmar sin validarlo. Diez accesos cada 10 minutos por firmante.'
+      description: |-
+        Devuelve una URL de un solo uso para que el firmante con ese `email` firme desde tu portal. Redirige al firmante a esa URL en cuanto la recibas: vence en 5 minutos.
+
+        Al abrirla, Firmalo envía un código al correo del firmante y no muestra el documento hasta que lo valida.
+
+        Puedes pedir hasta diez enlaces cada 10 minutos por firmante.
+
+        **Permiso:** `DOCUMENT.CREATE` con alcance `ORGANIZATION`.
       operationId: IntegrationDocumentsController_createSigningAccess
       parameters:
         - name: documentId
           required: true
           in: path
+          description: El `id` que devolvió `POST /api/v1/integration/documents`.
           schema:
             format: uuid
             example: 2be3b9d7-4c5d-4e6f-8a9b-0c1d2e3f4a5b
             type: string
+        - name: X-Request-Id
+          in: header
+          required: false
+          description: 'Opcional. Tu identificador para rastrear la petición: de 1 a 128 caracteres entre letras ASCII, dígitos, `-`, `_`, `.` y `:`. Si falta o no cumple el formato, Firmalo genera un UUID.'
+          schema:
+            type: string
+            maxLength: 128
+            pattern: ^[A-Za-z0-9._:-]{1,128}$
+          example: erp-20261114-7f3c2a9d
       requestBody:
         required: true
         content:
@@ -1264,13 +1534,27 @@ paths:
               $ref: '#/components/schemas/CreateIntegrationSigningAccessDto'
       responses:
         '200':
-          description: Acceso temporal emitido
+          description: Enlace generado, con su vencimiento.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/IntegrationSigningAccessResponse'
+              example:
+                success: true
+                message: Acceso temporal de firma generado
+                data:
+                  url: https://app.firmalo.com/sign/launch/EjemploDeTokenNoReal
+                  expiresAt: '2026-10-26T12:05:00.000Z'
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '400':
-          description: '`INTEGRATION_TENANT_OVERRIDE_NOT_ALLOWED`: la petición trae `organizationId`, `taxId` (fuera de un participante), `userId`, `accountId`, `createdBy`, `createdByUserId`, `permissionIds`, `X-Account-Id` o `X-Organization-Id` (la organización y el autor salen de la llave). `taxId` sí se admite dentro de un participante, como RFC del firmante de firma avanzada.'
+          description: '`INTEGRATION_TENANT_OVERRIDE_NOT_ALLOWED`: quita de la petición `organizationId`, `userId`, `accountId`, `createdBy`, `createdByUserId`, `permissionIds`, `taxId` fuera de un participante y los headers `X-Account-Id` y `X-Organization-Id`. La organización y el autor salen de la API key.'
           content:
             application/json:
               schema:
@@ -1283,8 +1567,16 @@ paths:
                     error:
                       code: INTEGRATION_TENANT_OVERRIDE_NOT_ALLOWED
                       message: 'La organización, la cuenta y el autor salen de la API key; no se aceptan: organizationId'
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '401':
-          description: '`API_KEY_INVALID` (falta, formato incorrecto, secreto que no coincide o llave revocada) o `API_KEY_EXPIRED`.'
+          description: '`API_KEY_INVALID`: falta `X-API-Key`, no tiene el formato correcto, no coincide o la llave fue revocada. `API_KEY_EXPIRED`: la llave venció; emite una nueva en **Integraciones**.'
           content:
             application/json:
               schema:
@@ -1304,8 +1596,16 @@ paths:
                     error:
                       code: API_KEY_EXPIRED
                       message: La API key venció. Genera una nueva desde Integraciones.
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '403':
-          description: '`API_KEY_PERMISSION_DENIED` (la llave no está autorizada para la operación), `API_KEY_ORGANIZATION_INACTIVE` o `API_KEY_ACTOR_INACTIVE` (quien emitió la llave ya no es miembro activo).'
+          description: '`API_KEY_PERMISSION_DENIED`: la llave no tiene el permiso de esta operación; concédeselo en **Integraciones**. `INTEGRATION_DISABLED`: un administrador desactivó la integración; la llave vuelve a servir cuando la reactive. `API_KEY_ORGANIZATION_INACTIVE`: la organización está desactivada. `API_KEY_ACTOR_INACTIVE`: quien emitió la llave ya no es miembro activo de la organización; emite otra.'
           content:
             application/json:
               schema:
@@ -1325,8 +1625,23 @@ paths:
                     error:
                       code: API_KEY_ORGANIZATION_INACTIVE
                       message: La organización de esta API key está desactivada
+                integrationDisabled:
+                  summary: Integración desactivada
+                  value:
+                    success: false
+                    error:
+                      code: INTEGRATION_DISABLED
+                      message: La integración de la organización de esta API key está desactivada
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '404':
-          description: '`INTEGRATION_SIGNER_NOT_FOUND`: el documento no es de la organización o ningún firmante tiene ese correo'
+          description: '`INTEGRATION_SIGNER_NOT_FOUND`: el documento no es de tu organización o no tiene un firmante con ese correo.'
           content:
             application/json:
               schema:
@@ -1339,8 +1654,16 @@ paths:
                     error:
                       code: INTEGRATION_SIGNER_NOT_FOUND
                       message: No existe ese firmante en un documento de la organización
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '409':
-          description: '`WAITING_FOR_PREVIOUS_SIGNER` (no es su turno), `INTEGRATION_AMBIGUOUS_SIGNER` (más de un firmante con ese correo) o `INTEGRATION_INVITATION_NOT_RESENDABLE` (ya no espera esa firma o firma desde su cuenta)'
+          description: '`WAITING_FOR_PREVIOUS_SIGNER`: el documento es secuencial y falta la firma de un firmante anterior; pide el enlace cuando sea su turno. `INTEGRATION_INVITATION_NOT_RESENDABLE`: el firmante ya firmó o rechazó, el documento ya no espera firmas, o el firmante firma desde su cuenta de Firmalo. `INTEGRATION_AMBIGUOUS_SIGNER`: más de un firmante tiene ese correo.'
           content:
             application/json:
               schema:
@@ -1367,8 +1690,16 @@ paths:
                     error:
                       code: INTEGRATION_INVITATION_NOT_RESENDABLE
                       message: El documento ya no espera la firma de este firmante
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '422':
-          description: '`INVALID_REQUEST`: `email` no es un correo válido.'
+          description: '`INVALID_REQUEST`: falta `email` o no es un correo válido.'
           content:
             application/json:
               schema:
@@ -1384,8 +1715,16 @@ paths:
                       details:
                         errors:
                           - email debe ser un correo válido
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '429':
-          description: '`TOO_MANY_REQUESTS`: se superaron los diez accesos en 10 minutos para ese firmante.'
+          description: '`TOO_MANY_REQUESTS`: ya pediste diez enlaces para ese firmante en los últimos 10 minutos. Espera antes de pedir otro.'
           content:
             application/json:
               schema:
@@ -1398,28 +1737,41 @@ paths:
                     error:
                       code: TOO_MANY_REQUESTS
                       message: Demasiados intentos. Espera unos minutos antes de volver a intentarlo.
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
       security:
         - integration-api-key: []
-      summary: Generar un acceso temporal de firma para un firmante
+      summary: Generar un enlace de firma para tu portal
       tags:
         - Integration Documents
   /api/v1/integration/organization/context:
     get:
       description: |-
-        Devuelve la organización de la API key, su saldo de documentos (`signatureQuota.documentsRemaining`), los documentos firmados en el periodo (`signatureQuota.documentsSigned`), el límite del plan (`signatureQuota.planLimit`), el periodo vigente y un resumen de su plan y ciclo de facturación.
+        Devuelve tu organización, cuántos documentos puedes crear todavía (`signatureQuota.documentsRemaining`) y un resumen de su plan. Consúltalo antes de crear documentos en lote para no recibir `402`.
 
-        La organización se resuelve exclusivamente desde la API key: no se envía ningún identificador.
+        No recibe parámetros: la organización es la de la API key. No incluye datos de pago.
 
-        **Autenticación:** `X-API-Key`.
-
-        **Permiso requerido:** `DOCUMENT.READ` con alcance `ORGANIZATION`. Una llave con alcance `OWN` responde `403 API_KEY_PERMISSION_DENIED`.
-
-        Nunca incluye datos de tarjeta, tokens de pago, facturas ni datos bancarios.
+        **Permiso:** `DOCUMENT.READ` con alcance `ORGANIZATION`. Una llave con alcance `OWN` recibe `403 API_KEY_PERMISSION_DENIED`.
       operationId: IntegrationOrganizationController_getContext
-      parameters: []
+      parameters:
+        - name: X-Request-Id
+          in: header
+          required: false
+          description: 'Opcional. Tu identificador para rastrear la petición: de 1 a 128 caracteres entre letras ASCII, dígitos, `-`, `_`, `.` y `:`. Si falta o no cumple el formato, Firmalo genera un UUID.'
+          schema:
+            type: string
+            maxLength: 128
+            pattern: ^[A-Za-z0-9._:-]{1,128}$
+          example: erp-20261114-7f3c2a9d
       responses:
         '200':
-          description: Contexto de la organización. Sin plan ni facturación, los contadores van en `0` y los datos del plan en `null`.
+          description: Organización, saldo y plan. Si la organización no tiene plan, los contadores valen `0` y los datos del plan, `null`.
           content:
             application/json:
               schema:
@@ -1444,8 +1796,16 @@ paths:
                     billingCycle: monthly
                     nextBillingDate: '2026-12-01'
                     paymentStatus: paid
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '400':
-          description: '`INTEGRATION_TENANT_OVERRIDE_NOT_ALLOWED`: la petición trae `organizationId`, `taxId` (fuera de un participante), `userId`, `accountId`, `createdBy`, `createdByUserId`, `permissionIds`, `X-Account-Id` o `X-Organization-Id` (la organización y el autor salen de la llave). `taxId` sí se admite dentro de un participante, como RFC del firmante de firma avanzada.'
+          description: '`INTEGRATION_TENANT_OVERRIDE_NOT_ALLOWED`: quita de la petición `organizationId`, `userId`, `accountId`, `createdBy`, `createdByUserId`, `permissionIds`, `taxId` fuera de un participante y los headers `X-Account-Id` y `X-Organization-Id`. La organización y el autor salen de la API key.'
           content:
             application/json:
               schema:
@@ -1458,8 +1818,16 @@ paths:
                     error:
                       code: INTEGRATION_TENANT_OVERRIDE_NOT_ALLOWED
                       message: 'La organización, la cuenta y el autor salen de la API key; no se aceptan: organizationId'
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '401':
-          description: '`API_KEY_INVALID` (falta, formato incorrecto, secreto que no coincide o llave revocada) o `API_KEY_EXPIRED`.'
+          description: '`API_KEY_INVALID`: falta `X-API-Key`, no tiene el formato correcto, no coincide o la llave fue revocada. `API_KEY_EXPIRED`: la llave venció; emite una nueva en **Integraciones**.'
           content:
             application/json:
               schema:
@@ -1479,8 +1847,16 @@ paths:
                     error:
                       code: API_KEY_EXPIRED
                       message: La API key venció. Genera una nueva desde Integraciones.
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '403':
-          description: '`API_KEY_PERMISSION_DENIED` (la llave no está autorizada para la operación), `API_KEY_ORGANIZATION_INACTIVE` o `API_KEY_ACTOR_INACTIVE` (quien emitió la llave ya no es miembro activo). Este endpoint exige `DOCUMENT.READ` con alcance `ORGANIZATION`; con alcance `OWN` responde `API_KEY_PERMISSION_DENIED`.'
+          description: '`API_KEY_PERMISSION_DENIED`: la llave no tiene el permiso de esta operación; concédeselo en **Integraciones**. `INTEGRATION_DISABLED`: un administrador desactivó la integración; la llave vuelve a servir cuando la reactive. `API_KEY_ORGANIZATION_INACTIVE`: la organización está desactivada. `API_KEY_ACTOR_INACTIVE`: quien emitió la llave ya no es miembro activo de la organización; emite otra.'
           content:
             application/json:
               schema:
@@ -1500,30 +1876,367 @@ paths:
                     error:
                       code: API_KEY_ORGANIZATION_INACTIVE
                       message: La organización de esta API key está desactivada
+                integrationDisabled:
+                  summary: Integración desactivada
+                  value:
+                    success: false
+                    error:
+                      code: INTEGRATION_DISABLED
+                      message: La integración de la organización de esta API key está desactivada
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
       security:
         - integration-api-key: []
-      summary: Consultar la organización, su saldo de documentos y su plan
+      summary: Consultar la organización y su saldo
       tags:
         - Organización
+  /api/v1/integration/settings:
+    get:
+      description: |-
+        Devuelve la configuración de la integración de tu organización. Hoy sólo incluye `webhooksEnabled`, que vale `false` hasta que lo cambies.
+
+        **Permiso:** `INTEGRATION_SETTINGS.READ`.
+      operationId: IntegrationApiSettingsController_find
+      parameters:
+        - name: X-Request-Id
+          in: header
+          required: false
+          description: 'Opcional. Tu identificador para rastrear la petición: de 1 a 128 caracteres entre letras ASCII, dígitos, `-`, `_`, `.` y `:`. Si falta o no cumple el formato, Firmalo genera un UUID.'
+          schema:
+            type: string
+            maxLength: 128
+            pattern: ^[A-Za-z0-9._:-]{1,128}$
+          example: erp-20261114-7f3c2a9d
+      responses:
+        '200':
+          description: Configuración actual.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IntegrationApiSettingsResponse'
+              example:
+                success: true
+                data:
+                  webhooksEnabled: false
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
+        '400':
+          description: '`INTEGRATION_TENANT_OVERRIDE_NOT_ALLOWED`: quita de la petición `organizationId`, `userId`, `accountId`, `createdBy`, `createdByUserId`, `permissionIds`, `taxId` fuera de un participante y los headers `X-Account-Id` y `X-Organization-Id`. La organización y el autor salen de la API key.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IntegrationErrorResponseDto'
+              examples:
+                tenantOverride:
+                  summary: Campo de organización o autor no permitido
+                  value:
+                    success: false
+                    error:
+                      code: INTEGRATION_TENANT_OVERRIDE_NOT_ALLOWED
+                      message: 'La organización, la cuenta y el autor salen de la API key; no se aceptan: organizationId'
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
+        '401':
+          description: '`API_KEY_INVALID`: falta `X-API-Key`, no tiene el formato correcto, no coincide o la llave fue revocada. `API_KEY_EXPIRED`: la llave venció; emite una nueva en **Integraciones**.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IntegrationErrorResponseDto'
+              examples:
+                invalid:
+                  summary: Llave ausente, inválida o revocada
+                  value:
+                    success: false
+                    error:
+                      code: API_KEY_INVALID
+                      message: API key inválida o revocada
+                expired:
+                  summary: Llave vencida
+                  value:
+                    success: false
+                    error:
+                      code: API_KEY_EXPIRED
+                      message: La API key venció. Genera una nueva desde Integraciones.
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
+        '403':
+          description: '`API_KEY_PERMISSION_DENIED`: la llave no tiene el permiso de esta operación; concédeselo en **Integraciones**. `INTEGRATION_DISABLED`: un administrador desactivó la integración; la llave vuelve a servir cuando la reactive. `API_KEY_ORGANIZATION_INACTIVE`: la organización está desactivada. `API_KEY_ACTOR_INACTIVE`: quien emitió la llave ya no es miembro activo de la organización; emite otra.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IntegrationErrorResponseDto'
+              examples:
+                permissionDenied:
+                  summary: Llave sin el permiso de configuración
+                  value:
+                    success: false
+                    error:
+                      code: API_KEY_PERMISSION_DENIED
+                      message: 'La API key no tiene el permiso requerido: INTEGRATION_SETTINGS.READ'
+                organizationInactive:
+                  summary: Organización desactivada
+                  value:
+                    success: false
+                    error:
+                      code: API_KEY_ORGANIZATION_INACTIVE
+                      message: La organización de esta API key está desactivada
+                integrationDisabled:
+                  summary: Integración desactivada
+                  value:
+                    success: false
+                    error:
+                      code: INTEGRATION_DISABLED
+                      message: La integración de la organización de esta API key está desactivada
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
+      security:
+        - integration-api-key: []
+      summary: Consultar la configuración de la integración
+      tags:
+        - Integration Documents
+    patch:
+      description: |-
+        Guarda `webhooksEnabled` para toda la organización. Enviar el mismo valor otra vez no cambia nada, y rotar o revocar la API key no lo modifica.
+
+        Todavía no cambia qué eventos recibes: el envío de webhooks se está habilitando. La URL y los eventos se configuran con `PUT /api/v1/integration/webhooks/endpoint`.
+
+        **Permiso:** `INTEGRATION_SETTINGS.UPDATE`.
+      operationId: IntegrationApiSettingsController_update
+      parameters:
+        - name: X-Request-Id
+          in: header
+          required: false
+          description: 'Opcional. Tu identificador para rastrear la petición: de 1 a 128 caracteres entre letras ASCII, dígitos, `-`, `_`, `.` y `:`. Si falta o no cumple el formato, Firmalo genera un UUID.'
+          schema:
+            type: string
+            maxLength: 128
+            pattern: ^[A-Za-z0-9._:-]{1,128}$
+          example: erp-20261114-7f3c2a9d
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateIntegrationApiSettingsDto'
+            examples:
+              enable:
+                summary: Activar
+                value:
+                  webhooksEnabled: true
+              disable:
+                summary: Desactivar
+                value:
+                  webhooksEnabled: false
+      responses:
+        '200':
+          description: Configuración guardada.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IntegrationApiSettingsResponse'
+              example:
+                success: true
+                data:
+                  webhooksEnabled: true
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
+        '400':
+          description: '`INTEGRATION_TENANT_OVERRIDE_NOT_ALLOWED`: quita de la petición `organizationId`, `userId`, `accountId`, `createdBy`, `createdByUserId`, `permissionIds`, `taxId` fuera de un participante y los headers `X-Account-Id` y `X-Organization-Id`. La organización y el autor salen de la API key.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IntegrationErrorResponseDto'
+              examples:
+                tenantOverride:
+                  summary: Campo de organización o autor no permitido
+                  value:
+                    success: false
+                    error:
+                      code: INTEGRATION_TENANT_OVERRIDE_NOT_ALLOWED
+                      message: 'La organización, la cuenta y el autor salen de la API key; no se aceptan: organizationId'
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
+        '401':
+          description: '`API_KEY_INVALID`: falta `X-API-Key`, no tiene el formato correcto, no coincide o la llave fue revocada. `API_KEY_EXPIRED`: la llave venció; emite una nueva en **Integraciones**.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IntegrationErrorResponseDto'
+              examples:
+                invalid:
+                  summary: Llave ausente, inválida o revocada
+                  value:
+                    success: false
+                    error:
+                      code: API_KEY_INVALID
+                      message: API key inválida o revocada
+                expired:
+                  summary: Llave vencida
+                  value:
+                    success: false
+                    error:
+                      code: API_KEY_EXPIRED
+                      message: La API key venció. Genera una nueva desde Integraciones.
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
+        '403':
+          description: '`API_KEY_PERMISSION_DENIED`: la llave no tiene el permiso de esta operación; concédeselo en **Integraciones**. `INTEGRATION_DISABLED`: un administrador desactivó la integración; la llave vuelve a servir cuando la reactive. `API_KEY_ORGANIZATION_INACTIVE`: la organización está desactivada. `API_KEY_ACTOR_INACTIVE`: quien emitió la llave ya no es miembro activo de la organización; emite otra.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IntegrationErrorResponseDto'
+              examples:
+                permissionDenied:
+                  summary: Llave sin el permiso de configuración
+                  value:
+                    success: false
+                    error:
+                      code: API_KEY_PERMISSION_DENIED
+                      message: 'La API key no tiene el permiso requerido: INTEGRATION_SETTINGS.UPDATE'
+                organizationInactive:
+                  summary: Organización desactivada
+                  value:
+                    success: false
+                    error:
+                      code: API_KEY_ORGANIZATION_INACTIVE
+                      message: La organización de esta API key está desactivada
+                integrationDisabled:
+                  summary: Integración desactivada
+                  value:
+                    success: false
+                    error:
+                      code: INTEGRATION_DISABLED
+                      message: La integración de la organización de esta API key está desactivada
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
+        '422':
+          description: '`INVALID_REQUEST`: falta `webhooksEnabled`, no es `true` ni `false`, o el cuerpo trae otros campos. Envía sólo `{ "webhooksEnabled": true }` o `false`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IntegrationErrorResponseDto'
+              examples:
+                invalid:
+                  summary: Valor inválido
+                  value:
+                    success: false
+                    error:
+                      code: INVALID_REQUEST
+                      message: La petición tiene campos inválidos.
+                      details:
+                        errors:
+                          - webhooksEnabled debe ser true o false
+                unknownField:
+                  summary: Campo no admitido
+                  value:
+                    success: false
+                    error:
+                      code: INVALID_REQUEST
+                      message: La petición tiene campos inválidos.
+                      details:
+                        errors:
+                          - El campo url no se admite
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
+      security:
+        - integration-api-key: []
+      summary: Guardar la preferencia de webhooks
+      tags:
+        - Integration Documents
   /api/v1/integration/webhooks/endpoint:
     get:
       description: |-
-        Devuelve la URL, el estado, los eventos suscritos y la versión del secreto activo. **Nunca devuelve el secreto.**
+        Devuelve la URL, el estado, los eventos suscritos y la versión del secreto activo de tu endpoint. No devuelve el secreto.
 
-        **Permiso requerido:** `WEBHOOK.READ`.
-
-        La organización sale de la API key (`X-API-Key`): no se envía ningún identificador.
+        **Permiso:** `WEBHOOK.READ`.
       operationId: IntegrationWebhookEndpointController_get
-      parameters: []
+      parameters:
+        - name: X-Request-Id
+          in: header
+          required: false
+          description: 'Opcional. Tu identificador para rastrear la petición: de 1 a 128 caracteres entre letras ASCII, dígitos, `-`, `_`, `.` y `:`. Si falta o no cumple el formato, Firmalo genera un UUID.'
+          schema:
+            type: string
+            maxLength: 128
+            pattern: ^[A-Za-z0-9._:-]{1,128}$
+          example: erp-20261114-7f3c2a9d
       responses:
         '200':
-          description: Configuración del endpoint, sin secreto.
+          description: Configuración del endpoint.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/IntegrationWebhookEndpointResponse'
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '400':
-          description: '`INTEGRATION_TENANT_OVERRIDE_NOT_ALLOWED`: la petición trae `organizationId`, `taxId` (fuera de un participante), `userId`, `accountId`, `createdBy`, `createdByUserId`, `permissionIds`, `X-Account-Id` o `X-Organization-Id` (la organización y el autor salen de la llave). `taxId` sí se admite dentro de un participante, como RFC del firmante de firma avanzada.'
+          description: '`INTEGRATION_TENANT_OVERRIDE_NOT_ALLOWED`: quita de la petición `organizationId`, `userId`, `accountId`, `createdBy`, `createdByUserId`, `permissionIds`, `taxId` fuera de un participante y los headers `X-Account-Id` y `X-Organization-Id`. La organización y el autor salen de la API key.'
           content:
             application/json:
               schema:
@@ -1536,8 +2249,16 @@ paths:
                     error:
                       code: INTEGRATION_TENANT_OVERRIDE_NOT_ALLOWED
                       message: 'La organización, la cuenta y el autor salen de la API key; no se aceptan: organizationId'
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '401':
-          description: '`API_KEY_INVALID` (falta, formato incorrecto, secreto que no coincide o llave revocada) o `API_KEY_EXPIRED`.'
+          description: '`API_KEY_INVALID`: falta `X-API-Key`, no tiene el formato correcto, no coincide o la llave fue revocada. `API_KEY_EXPIRED`: la llave venció; emite una nueva en **Integraciones**.'
           content:
             application/json:
               schema:
@@ -1557,8 +2278,16 @@ paths:
                     error:
                       code: API_KEY_EXPIRED
                       message: La API key venció. Genera una nueva desde Integraciones.
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '403':
-          description: '`API_KEY_PERMISSION_DENIED` (la llave no está autorizada para la operación), `API_KEY_ORGANIZATION_INACTIVE` o `API_KEY_ACTOR_INACTIVE` (quien emitió la llave ya no es miembro activo).'
+          description: '`API_KEY_PERMISSION_DENIED`: la llave no tiene el permiso de esta operación; concédeselo en **Integraciones**. `INTEGRATION_DISABLED`: un administrador desactivó la integración; la llave vuelve a servir cuando la reactive. `API_KEY_ORGANIZATION_INACTIVE`: la organización está desactivada. `API_KEY_ACTOR_INACTIVE`: quien emitió la llave ya no es miembro activo de la organización; emite otra.'
           content:
             application/json:
               schema:
@@ -1578,8 +2307,23 @@ paths:
                     error:
                       code: API_KEY_ORGANIZATION_INACTIVE
                       message: La organización de esta API key está desactivada
+                integrationDisabled:
+                  summary: Integración desactivada
+                  value:
+                    success: false
+                    error:
+                      code: INTEGRATION_DISABLED
+                      message: La integración de la organización de esta API key está desactivada
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '404':
-          description: '`WEBHOOK_ENDPOINT_NOT_FOUND`: la organización no tiene un endpoint configurado. Créalo con `PUT`.'
+          description: '`WEBHOOK_ENDPOINT_NOT_FOUND`: tu organización no tiene un endpoint configurado. Créalo con `PUT /api/v1/integration/webhooks/endpoint`.'
           content:
             application/json:
               schema:
@@ -1592,6 +2336,14 @@ paths:
                     error:
                       code: WEBHOOK_ENDPOINT_NOT_FOUND
                       message: La organización no tiene un endpoint de webhooks configurado
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
       security:
         - integration-api-key: []
       summary: Consultar el endpoint de webhooks
@@ -1603,12 +2355,12 @@ paths:
           '{$request.body#/url}':
             post:
               summary: document.collaborator_signed
-              description: Un participante registró su firma. Si es la última, `data.document.status` ya es `SIGNED` y llega además `document.signed`.
+              description: Un participante registró su firma. Si es la última, `data.document.status` ya es `CERTIFICATION_PENDING` (el documento requiere certificación) o `COMPLETED` (no la requiere), y llega además `document.signed`.
               parameters:
                 - name: X-Signature-Webhook-Id
                   in: header
                   required: true
-                  description: 'Identificador de la entrega. **No cambia entre reintentos**: deduplica con él o con `id` del payload.'
+                  description: 'Identificador de la entrega. Es el mismo en todos sus reintentos: úsalo, o el `id` del cuerpo, para descartar duplicados.'
                   schema:
                     type: string
                     format: uuid
@@ -1616,7 +2368,7 @@ paths:
                 - name: X-Signature-Event
                   in: header
                   required: true
-                  description: Tipo de evento; repite `type` para enrutar sin parsear el cuerpo.
+                  description: Tipo de evento, igual a `type` del cuerpo. Sirve para enrutar la entrega sin leer el JSON.
                   schema:
                     type: string
                     enum:
@@ -1627,7 +2379,7 @@ paths:
                 - name: X-Signature-Timestamp
                   in: header
                   required: true
-                  description: Segundos Unix, en decimal, del momento en que se firmó este intento. Rechaza la entrega si difiere más de 300 s de tu reloj.
+                  description: Segundos Unix del momento en que se firmó este intento. Rechaza la entrega si difiere más de 300 s de tu reloj.
                   schema:
                     type: string
                     pattern: ^[0-9]+$
@@ -1635,7 +2387,7 @@ paths:
                 - name: X-Signature-Hmac
                   in: header
                   required: true
-                  description: '`hex(HMAC-SHA256(secret, timestamp + "." + rawBody))` en hexadecimal minúsculo. Calcúlalo sobre los bytes exactos del cuerpo y compáralo en tiempo constante.'
+                  description: '`hex(HMAC-SHA256(secret, timestamp + "." + rawBody))`, en hexadecimal minúsculo. Calcúlalo sobre los bytes exactos del cuerpo y compáralo en tiempo constante.'
                   schema:
                     type: string
                     pattern: ^[0-9a-f]{64}$
@@ -1656,24 +2408,24 @@ paths:
                           status: PENDING_SIGNATURE
                         participant:
                           id: 77f85c29-0104-4823-8b32-4bc567e88c6a
-                          email: firmante@empresa.com
+                          email: luis.martinez@correo.example
                           status: SIGNED
                           signedAt: '2026-11-11T18:30:00.000Z'
               responses:
                 2XX:
-                  description: Entrega confirmada. El cuerpo de la respuesta se ignora.
+                  description: Confirma la entrega. Firmalo ignora el cuerpo de tu respuesta.
                 default:
-                  description: 'Cualquier otra respuesta (incluidas las `3xx`), un error de red o 10 s sin respuesta: se reintenta con el mismo `X-Signature-Webhook-Id`.'
+                  description: 'Cualquier otra respuesta (también una `3xx`), un error de red o 10 s sin respuesta: Firmalo reintenta con el mismo `X-Signature-Webhook-Id`.'
         document.signed:
           '{$request.body#/url}':
             post:
               summary: document.signed
-              description: Todos los firmantes completaron el documento.
+              description: Todos los firmantes completaron el documento. `data.document.status` es `CERTIFICATION_PENDING` si falta la certificación, o `COMPLETED`.
               parameters:
                 - name: X-Signature-Webhook-Id
                   in: header
                   required: true
-                  description: 'Identificador de la entrega. **No cambia entre reintentos**: deduplica con él o con `id` del payload.'
+                  description: 'Identificador de la entrega. Es el mismo en todos sus reintentos: úsalo, o el `id` del cuerpo, para descartar duplicados.'
                   schema:
                     type: string
                     format: uuid
@@ -1681,7 +2433,7 @@ paths:
                 - name: X-Signature-Event
                   in: header
                   required: true
-                  description: Tipo de evento; repite `type` para enrutar sin parsear el cuerpo.
+                  description: Tipo de evento, igual a `type` del cuerpo. Sirve para enrutar la entrega sin leer el JSON.
                   schema:
                     type: string
                     enum:
@@ -1692,7 +2444,7 @@ paths:
                 - name: X-Signature-Timestamp
                   in: header
                   required: true
-                  description: Segundos Unix, en decimal, del momento en que se firmó este intento. Rechaza la entrega si difiere más de 300 s de tu reloj.
+                  description: Segundos Unix del momento en que se firmó este intento. Rechaza la entrega si difiere más de 300 s de tu reloj.
                   schema:
                     type: string
                     pattern: ^[0-9]+$
@@ -1700,7 +2452,7 @@ paths:
                 - name: X-Signature-Hmac
                   in: header
                   required: true
-                  description: '`hex(HMAC-SHA256(secret, timestamp + "." + rawBody))` en hexadecimal minúsculo. Calcúlalo sobre los bytes exactos del cuerpo y compáralo en tiempo constante.'
+                  description: '`hex(HMAC-SHA256(secret, timestamp + "." + rawBody))`, en hexadecimal minúsculo. Calcúlalo sobre los bytes exactos del cuerpo y compáralo en tiempo constante.'
                   schema:
                     type: string
                     pattern: ^[0-9a-f]{64}$
@@ -1718,12 +2470,12 @@ paths:
                       data:
                         document:
                           id: 8f25e9d5-8998-4ec5-9a0e-1421ad48f743
-                          status: SIGNED
+                          status: CERTIFICATION_PENDING
               responses:
                 2XX:
-                  description: Entrega confirmada. El cuerpo de la respuesta se ignora.
+                  description: Confirma la entrega. Firmalo ignora el cuerpo de tu respuesta.
                 default:
-                  description: 'Cualquier otra respuesta (incluidas las `3xx`), un error de red o 10 s sin respuesta: se reintenta con el mismo `X-Signature-Webhook-Id`.'
+                  description: 'Cualquier otra respuesta (también una `3xx`), un error de red o 10 s sin respuesta: Firmalo reintenta con el mismo `X-Signature-Webhook-Id`.'
         document.rejected:
           '{$request.body#/url}':
             post:
@@ -1733,7 +2485,7 @@ paths:
                 - name: X-Signature-Webhook-Id
                   in: header
                   required: true
-                  description: 'Identificador de la entrega. **No cambia entre reintentos**: deduplica con él o con `id` del payload.'
+                  description: 'Identificador de la entrega. Es el mismo en todos sus reintentos: úsalo, o el `id` del cuerpo, para descartar duplicados.'
                   schema:
                     type: string
                     format: uuid
@@ -1741,7 +2493,7 @@ paths:
                 - name: X-Signature-Event
                   in: header
                   required: true
-                  description: Tipo de evento; repite `type` para enrutar sin parsear el cuerpo.
+                  description: Tipo de evento, igual a `type` del cuerpo. Sirve para enrutar la entrega sin leer el JSON.
                   schema:
                     type: string
                     enum:
@@ -1752,7 +2504,7 @@ paths:
                 - name: X-Signature-Timestamp
                   in: header
                   required: true
-                  description: Segundos Unix, en decimal, del momento en que se firmó este intento. Rechaza la entrega si difiere más de 300 s de tu reloj.
+                  description: Segundos Unix del momento en que se firmó este intento. Rechaza la entrega si difiere más de 300 s de tu reloj.
                   schema:
                     type: string
                     pattern: ^[0-9]+$
@@ -1760,7 +2512,7 @@ paths:
                 - name: X-Signature-Hmac
                   in: header
                   required: true
-                  description: '`hex(HMAC-SHA256(secret, timestamp + "." + rawBody))` en hexadecimal minúsculo. Calcúlalo sobre los bytes exactos del cuerpo y compáralo en tiempo constante.'
+                  description: '`hex(HMAC-SHA256(secret, timestamp + "." + rawBody))`, en hexadecimal minúsculo. Calcúlalo sobre los bytes exactos del cuerpo y compáralo en tiempo constante.'
                   schema:
                     type: string
                     pattern: ^[0-9a-f]{64}$
@@ -1781,14 +2533,14 @@ paths:
                           status: REJECTED
                         participant:
                           id: 77f85c29-0104-4823-8b32-4bc567e88c6a
-                          email: firmante@empresa.com
+                          email: luis.martinez@correo.example
                           status: REJECTED
                           rejectedAt: '2026-11-11T19:05:00.000Z'
               responses:
                 2XX:
-                  description: Entrega confirmada. El cuerpo de la respuesta se ignora.
+                  description: Confirma la entrega. Firmalo ignora el cuerpo de tu respuesta.
                 default:
-                  description: 'Cualquier otra respuesta (incluidas las `3xx`), un error de red o 10 s sin respuesta: se reintenta con el mismo `X-Signature-Webhook-Id`.'
+                  description: 'Cualquier otra respuesta (también una `3xx`), un error de red o 10 s sin respuesta: Firmalo reintenta con el mismo `X-Signature-Webhook-Id`.'
         document.cancelled:
           '{$request.body#/url}':
             post:
@@ -1798,7 +2550,7 @@ paths:
                 - name: X-Signature-Webhook-Id
                   in: header
                   required: true
-                  description: 'Identificador de la entrega. **No cambia entre reintentos**: deduplica con él o con `id` del payload.'
+                  description: 'Identificador de la entrega. Es el mismo en todos sus reintentos: úsalo, o el `id` del cuerpo, para descartar duplicados.'
                   schema:
                     type: string
                     format: uuid
@@ -1806,7 +2558,7 @@ paths:
                 - name: X-Signature-Event
                   in: header
                   required: true
-                  description: Tipo de evento; repite `type` para enrutar sin parsear el cuerpo.
+                  description: Tipo de evento, igual a `type` del cuerpo. Sirve para enrutar la entrega sin leer el JSON.
                   schema:
                     type: string
                     enum:
@@ -1817,7 +2569,7 @@ paths:
                 - name: X-Signature-Timestamp
                   in: header
                   required: true
-                  description: Segundos Unix, en decimal, del momento en que se firmó este intento. Rechaza la entrega si difiere más de 300 s de tu reloj.
+                  description: Segundos Unix del momento en que se firmó este intento. Rechaza la entrega si difiere más de 300 s de tu reloj.
                   schema:
                     type: string
                     pattern: ^[0-9]+$
@@ -1825,7 +2577,7 @@ paths:
                 - name: X-Signature-Hmac
                   in: header
                   required: true
-                  description: '`hex(HMAC-SHA256(secret, timestamp + "." + rawBody))` en hexadecimal minúsculo. Calcúlalo sobre los bytes exactos del cuerpo y compáralo en tiempo constante.'
+                  description: '`hex(HMAC-SHA256(secret, timestamp + "." + rawBody))`, en hexadecimal minúsculo. Calcúlalo sobre los bytes exactos del cuerpo y compáralo en tiempo constante.'
                   schema:
                     type: string
                     pattern: ^[0-9a-f]{64}$
@@ -1846,21 +2598,28 @@ paths:
                           status: CANCELLED
               responses:
                 2XX:
-                  description: Entrega confirmada. El cuerpo de la respuesta se ignora.
+                  description: Confirma la entrega. Firmalo ignora el cuerpo de tu respuesta.
                 default:
-                  description: 'Cualquier otra respuesta (incluidas las `3xx`), un error de red o 10 s sin respuesta: se reintenta con el mismo `X-Signature-Webhook-Id`.'
+                  description: 'Cualquier otra respuesta (también una `3xx`), un error de red o 10 s sin respuesta: Firmalo reintenta con el mismo `X-Signature-Webhook-Id`.'
       description: |-
-        Si la organización no tiene endpoint, lo crea activo y responde `201` con el **secreto**, que sólo se muestra esta vez. Si ya tiene uno, cambia la URL y los eventos, lo reactiva si estaba desactivado y responde `200` sin secreto: el secreto se conserva.
+        Configura la URL que recibe los eventos de firma y qué eventos quieres recibir.
 
-        Las entregas ya registradas conservan la URL con la que se registraron.
+        La primera vez crea el endpoint activo y responde `201` con el secreto para verificar las firmas; guárdalo, porque no se vuelve a mostrar. Después, cambia la URL y los eventos, reactiva el endpoint si estaba desactivado y responde `200` con el mismo secreto, sin incluirlo.
 
-        Los cuerpos de cada evento están en la pestaña **Callbacks**.
+        Los cuerpos de cada evento están en **Callbacks**.
 
-        **Permiso requerido:** `WEBHOOK.MANAGE`.
-
-        La organización sale de la API key (`X-API-Key`): no se envía ningún identificador.
+        **Permiso:** `WEBHOOK.MANAGE`.
       operationId: IntegrationWebhookEndpointController_upsert
-      parameters: []
+      parameters:
+        - name: X-Request-Id
+          in: header
+          required: false
+          description: 'Opcional. Tu identificador para rastrear la petición: de 1 a 128 caracteres entre letras ASCII, dígitos, `-`, `_`, `.` y `:`. Si falta o no cumple el formato, Firmalo genera un UUID.'
+          schema:
+            type: string
+            maxLength: 128
+            pattern: ^[A-Za-z0-9._:-]{1,128}$
+          example: erp-20261114-7f3c2a9d
       requestBody:
         required: true
         content:
@@ -1869,19 +2628,35 @@ paths:
               $ref: '#/components/schemas/UpsertWebhookEndpointDto'
       responses:
         '200':
-          description: Endpoint actualizado. No incluye el secreto.
+          description: Endpoint actualizado. El secreto no cambia.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/IntegrationWebhookEndpointResponse'
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '201':
-          description: Endpoint creado. `data.secret` es el secreto HMAC; guárdalo ahora.
+          description: Endpoint creado. Guarda `data.secret` en el gestor de secretos de tu backend.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/IntegrationWebhookEndpointWithSecretResponse'
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '400':
-          description: '`INTEGRATION_TENANT_OVERRIDE_NOT_ALLOWED`: la petición trae `organizationId`, `taxId` (fuera de un participante), `userId`, `accountId`, `createdBy`, `createdByUserId`, `permissionIds`, `X-Account-Id` o `X-Organization-Id` (la organización y el autor salen de la llave). `taxId` sí se admite dentro de un participante, como RFC del firmante de firma avanzada.'
+          description: '`INTEGRATION_TENANT_OVERRIDE_NOT_ALLOWED`: quita de la petición `organizationId`, `userId`, `accountId`, `createdBy`, `createdByUserId`, `permissionIds`, `taxId` fuera de un participante y los headers `X-Account-Id` y `X-Organization-Id`. La organización y el autor salen de la API key.'
           content:
             application/json:
               schema:
@@ -1894,8 +2669,16 @@ paths:
                     error:
                       code: INTEGRATION_TENANT_OVERRIDE_NOT_ALLOWED
                       message: 'La organización, la cuenta y el autor salen de la API key; no se aceptan: organizationId'
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '401':
-          description: '`API_KEY_INVALID` (falta, formato incorrecto, secreto que no coincide o llave revocada) o `API_KEY_EXPIRED`.'
+          description: '`API_KEY_INVALID`: falta `X-API-Key`, no tiene el formato correcto, no coincide o la llave fue revocada. `API_KEY_EXPIRED`: la llave venció; emite una nueva en **Integraciones**.'
           content:
             application/json:
               schema:
@@ -1915,8 +2698,16 @@ paths:
                     error:
                       code: API_KEY_EXPIRED
                       message: La API key venció. Genera una nueva desde Integraciones.
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '403':
-          description: '`API_KEY_PERMISSION_DENIED` (la llave no está autorizada para la operación), `API_KEY_ORGANIZATION_INACTIVE` o `API_KEY_ACTOR_INACTIVE` (quien emitió la llave ya no es miembro activo).'
+          description: '`API_KEY_PERMISSION_DENIED`: la llave no tiene el permiso de esta operación; concédeselo en **Integraciones**. `INTEGRATION_DISABLED`: un administrador desactivó la integración; la llave vuelve a servir cuando la reactive. `API_KEY_ORGANIZATION_INACTIVE`: la organización está desactivada. `API_KEY_ACTOR_INACTIVE`: quien emitió la llave ya no es miembro activo de la organización; emite otra.'
           content:
             application/json:
               schema:
@@ -1936,8 +2727,23 @@ paths:
                     error:
                       code: API_KEY_ORGANIZATION_INACTIVE
                       message: La organización de esta API key está desactivada
+                integrationDisabled:
+                  summary: Integración desactivada
+                  value:
+                    success: false
+                    error:
+                      code: INTEGRATION_DISABLED
+                      message: La integración de la organización de esta API key está desactivada
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '422':
-          description: '`WEBHOOK_URL_NOT_ALLOWED` (la URL no es `https://` en el puerto 443, lleva credenciales o apunta a un host privado, reservado o que no resuelve; el motivo va en `details.reason`) o `INVALID_REQUEST` (falta `url`, `events` está vacío, repite un evento o trae uno desconocido).'
+          description: '`WEBHOOK_URL_NOT_ALLOWED`: usa una URL `https://` pública, en el puerto 443 y sin usuario ni contraseña; `details.reason` dice qué falla. `INVALID_REQUEST`: falta `url`, `events` está vacío, repite un evento o trae uno que no existe.'
           content:
             application/json:
               schema:
@@ -1953,8 +2759,16 @@ paths:
                       details:
                         field: url
                         reason: HTTPS_REQUIRED
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '503':
-          description: '`WEBHOOK_SECRET_ENCRYPTION_UNAVAILABLE`: el servidor no puede generar secretos por ahora. Reintenta más tarde; no se guardó nada.'
+          description: '`WEBHOOK_SECRET_ENCRYPTION_UNAVAILABLE`: Firmalo no puede generar el secreto en este momento. No se guardó nada; reintenta más tarde.'
           content:
             application/json:
               schema:
@@ -1967,6 +2781,14 @@ paths:
                     error:
                       code: WEBHOOK_SECRET_ENCRYPTION_UNAVAILABLE
                       message: La configuración de webhooks no está disponible por ahora. Vuelve a intentarlo más tarde.
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
       security:
         - integration-api-key: []
       summary: Crear o actualizar el endpoint de webhooks
@@ -1974,22 +2796,37 @@ paths:
         - Webhooks
     delete:
       description: |-
-        Deja de registrar entregas nuevas. Las ya registradas se siguen enviando. No borra la configuración ni el secreto: `PUT` lo reactiva. Repetirlo no cambia nada.
+        Deja de generar entregas nuevas; las pendientes se siguen enviando. Conserva la URL, los eventos y el secreto: un `PUT` reactiva el endpoint. Repetirlo no cambia nada.
 
-        **Permiso requerido:** `WEBHOOK.MANAGE`.
-
-        La organización sale de la API key (`X-API-Key`): no se envía ningún identificador.
+        **Permiso:** `WEBHOOK.MANAGE`.
       operationId: IntegrationWebhookEndpointController_disable
-      parameters: []
+      parameters:
+        - name: X-Request-Id
+          in: header
+          required: false
+          description: 'Opcional. Tu identificador para rastrear la petición: de 1 a 128 caracteres entre letras ASCII, dígitos, `-`, `_`, `.` y `:`. Si falta o no cumple el formato, Firmalo genera un UUID.'
+          schema:
+            type: string
+            maxLength: 128
+            pattern: ^[A-Za-z0-9._:-]{1,128}$
+          example: erp-20261114-7f3c2a9d
       responses:
         '200':
-          description: 'Endpoint desactivado (`status: DISABLED`).'
+          description: 'Endpoint desactivado, con `status: DISABLED`.'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/IntegrationWebhookEndpointResponse'
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '400':
-          description: '`INTEGRATION_TENANT_OVERRIDE_NOT_ALLOWED`: la petición trae `organizationId`, `taxId` (fuera de un participante), `userId`, `accountId`, `createdBy`, `createdByUserId`, `permissionIds`, `X-Account-Id` o `X-Organization-Id` (la organización y el autor salen de la llave). `taxId` sí se admite dentro de un participante, como RFC del firmante de firma avanzada.'
+          description: '`INTEGRATION_TENANT_OVERRIDE_NOT_ALLOWED`: quita de la petición `organizationId`, `userId`, `accountId`, `createdBy`, `createdByUserId`, `permissionIds`, `taxId` fuera de un participante y los headers `X-Account-Id` y `X-Organization-Id`. La organización y el autor salen de la API key.'
           content:
             application/json:
               schema:
@@ -2002,8 +2839,16 @@ paths:
                     error:
                       code: INTEGRATION_TENANT_OVERRIDE_NOT_ALLOWED
                       message: 'La organización, la cuenta y el autor salen de la API key; no se aceptan: organizationId'
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '401':
-          description: '`API_KEY_INVALID` (falta, formato incorrecto, secreto que no coincide o llave revocada) o `API_KEY_EXPIRED`.'
+          description: '`API_KEY_INVALID`: falta `X-API-Key`, no tiene el formato correcto, no coincide o la llave fue revocada. `API_KEY_EXPIRED`: la llave venció; emite una nueva en **Integraciones**.'
           content:
             application/json:
               schema:
@@ -2023,8 +2868,16 @@ paths:
                     error:
                       code: API_KEY_EXPIRED
                       message: La API key venció. Genera una nueva desde Integraciones.
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '403':
-          description: '`API_KEY_PERMISSION_DENIED` (la llave no está autorizada para la operación), `API_KEY_ORGANIZATION_INACTIVE` o `API_KEY_ACTOR_INACTIVE` (quien emitió la llave ya no es miembro activo).'
+          description: '`API_KEY_PERMISSION_DENIED`: la llave no tiene el permiso de esta operación; concédeselo en **Integraciones**. `INTEGRATION_DISABLED`: un administrador desactivó la integración; la llave vuelve a servir cuando la reactive. `API_KEY_ORGANIZATION_INACTIVE`: la organización está desactivada. `API_KEY_ACTOR_INACTIVE`: quien emitió la llave ya no es miembro activo de la organización; emite otra.'
           content:
             application/json:
               schema:
@@ -2044,8 +2897,23 @@ paths:
                     error:
                       code: API_KEY_ORGANIZATION_INACTIVE
                       message: La organización de esta API key está desactivada
+                integrationDisabled:
+                  summary: Integración desactivada
+                  value:
+                    success: false
+                    error:
+                      code: INTEGRATION_DISABLED
+                      message: La integración de la organización de esta API key está desactivada
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '404':
-          description: '`WEBHOOK_ENDPOINT_NOT_FOUND`: la organización no tiene un endpoint configurado. Créalo con `PUT`.'
+          description: '`WEBHOOK_ENDPOINT_NOT_FOUND`: tu organización no tiene un endpoint configurado. Créalo con `PUT /api/v1/integration/webhooks/endpoint`.'
           content:
             application/json:
               schema:
@@ -2058,6 +2926,14 @@ paths:
                     error:
                       code: WEBHOOK_ENDPOINT_NOT_FOUND
                       message: La organización no tiene un endpoint de webhooks configurado
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
       security:
         - integration-api-key: []
       summary: Desactivar el endpoint de webhooks
@@ -2066,22 +2942,37 @@ paths:
   /api/v1/integration/webhooks/endpoint/rotate-secret:
     post:
       description: |-
-        Retira el secreto activo y genera el siguiente, que se devuelve **sólo en esta respuesta**. Las entregas nuevas se firman con él; las ya registradas se siguen firmando con el anterior hasta terminar, así que acepta ambos durante 24 h.
+        Genera un secreto nuevo y lo devuelve sólo en esta respuesta. Las entregas nuevas se firman con él; las que ya estaban pendientes se siguen firmando con el anterior. Acepta los dos durante 24 horas.
 
-        **Permiso requerido:** `WEBHOOK.MANAGE`.
-
-        La organización sale de la API key (`X-API-Key`): no se envía ningún identificador.
+        **Permiso:** `WEBHOOK.MANAGE`.
       operationId: IntegrationWebhookEndpointController_rotateSecret
-      parameters: []
+      parameters:
+        - name: X-Request-Id
+          in: header
+          required: false
+          description: 'Opcional. Tu identificador para rastrear la petición: de 1 a 128 caracteres entre letras ASCII, dígitos, `-`, `_`, `.` y `:`. Si falta o no cumple el formato, Firmalo genera un UUID.'
+          schema:
+            type: string
+            maxLength: 128
+            pattern: ^[A-Za-z0-9._:-]{1,128}$
+          example: erp-20261114-7f3c2a9d
       responses:
         '200':
-          description: Secreto rotado. `data.secret` es el secreto nuevo.
+          description: Secreto rotado. Guarda `data.secret`; `secretVersion` sube en 1.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/IntegrationWebhookEndpointWithSecretResponse'
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '400':
-          description: '`INTEGRATION_TENANT_OVERRIDE_NOT_ALLOWED`: la petición trae `organizationId`, `taxId` (fuera de un participante), `userId`, `accountId`, `createdBy`, `createdByUserId`, `permissionIds`, `X-Account-Id` o `X-Organization-Id` (la organización y el autor salen de la llave). `taxId` sí se admite dentro de un participante, como RFC del firmante de firma avanzada.'
+          description: '`INTEGRATION_TENANT_OVERRIDE_NOT_ALLOWED`: quita de la petición `organizationId`, `userId`, `accountId`, `createdBy`, `createdByUserId`, `permissionIds`, `taxId` fuera de un participante y los headers `X-Account-Id` y `X-Organization-Id`. La organización y el autor salen de la API key.'
           content:
             application/json:
               schema:
@@ -2094,8 +2985,16 @@ paths:
                     error:
                       code: INTEGRATION_TENANT_OVERRIDE_NOT_ALLOWED
                       message: 'La organización, la cuenta y el autor salen de la API key; no se aceptan: organizationId'
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '401':
-          description: '`API_KEY_INVALID` (falta, formato incorrecto, secreto que no coincide o llave revocada) o `API_KEY_EXPIRED`.'
+          description: '`API_KEY_INVALID`: falta `X-API-Key`, no tiene el formato correcto, no coincide o la llave fue revocada. `API_KEY_EXPIRED`: la llave venció; emite una nueva en **Integraciones**.'
           content:
             application/json:
               schema:
@@ -2115,8 +3014,16 @@ paths:
                     error:
                       code: API_KEY_EXPIRED
                       message: La API key venció. Genera una nueva desde Integraciones.
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '403':
-          description: '`API_KEY_PERMISSION_DENIED` (la llave no está autorizada para la operación), `API_KEY_ORGANIZATION_INACTIVE` o `API_KEY_ACTOR_INACTIVE` (quien emitió la llave ya no es miembro activo).'
+          description: '`API_KEY_PERMISSION_DENIED`: la llave no tiene el permiso de esta operación; concédeselo en **Integraciones**. `INTEGRATION_DISABLED`: un administrador desactivó la integración; la llave vuelve a servir cuando la reactive. `API_KEY_ORGANIZATION_INACTIVE`: la organización está desactivada. `API_KEY_ACTOR_INACTIVE`: quien emitió la llave ya no es miembro activo de la organización; emite otra.'
           content:
             application/json:
               schema:
@@ -2136,8 +3043,23 @@ paths:
                     error:
                       code: API_KEY_ORGANIZATION_INACTIVE
                       message: La organización de esta API key está desactivada
+                integrationDisabled:
+                  summary: Integración desactivada
+                  value:
+                    success: false
+                    error:
+                      code: INTEGRATION_DISABLED
+                      message: La integración de la organización de esta API key está desactivada
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '404':
-          description: '`WEBHOOK_ENDPOINT_NOT_FOUND`: la organización no tiene un endpoint configurado. Créalo con `PUT`.'
+          description: '`WEBHOOK_ENDPOINT_NOT_FOUND`: tu organización no tiene un endpoint configurado. Créalo con `PUT /api/v1/integration/webhooks/endpoint`.'
           content:
             application/json:
               schema:
@@ -2150,8 +3072,16 @@ paths:
                     error:
                       code: WEBHOOK_ENDPOINT_NOT_FOUND
                       message: La organización no tiene un endpoint de webhooks configurado
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
         '503':
-          description: '`WEBHOOK_SECRET_ENCRYPTION_UNAVAILABLE`: el servidor no puede generar secretos por ahora. Reintenta más tarde; no se guardó nada.'
+          description: '`WEBHOOK_SECRET_ENCRYPTION_UNAVAILABLE`: Firmalo no puede generar el secreto en este momento. No se guardó nada; reintenta más tarde.'
           content:
             application/json:
               schema:
@@ -2164,6 +3094,14 @@ paths:
                     error:
                       code: WEBHOOK_SECRET_ENCRYPTION_UNAVAILABLE
                       message: La configuración de webhooks no está disponible por ahora. Vuelve a intentarlo más tarde.
+          headers:
+            X-Request-Id:
+              description: El `X-Request-Id` que enviaste, o el que generó Firmalo. Indícalo al reportar un problema.
+              schema:
+                type: string
+                maxLength: 128
+                pattern: ^[A-Za-z0-9._:-]{1,128}$
+              example: erp-20261114-7f3c2a9d
       security:
         - integration-api-key: []
       summary: Rotar el secreto del webhook
@@ -2176,17 +3114,15 @@ components:
       in: header
       name: X-API-Key
       description: |-
-        API key de tu organización, con formato `fma_live_<publicId>_<secret>`. Se emite (y se rota o revoca) desde **Integraciones** en Firmalo; el secreto completo sólo se muestra al emitirla.
+        API key de tu organización, con formato `fma_live_<publicId>_<secret>`. Emítela en **Integraciones** de Firmalo y úsala sólo desde tu backend.
 
         Ejemplo (no es una llave real): `fma_live_0123456789abcdef_EjemploNoRealEjemploNoRealEjemploNoReal1234`
-
-        La organización y el contexto de acceso salen de la llave: no se usan JWT, `X-Account-Id` ni `X-Organization-Id`. Llama a la API sólo desde tu backend; nunca expongas la llave en un navegador o una app móvil.
   schemas:
     CreateIntegrationDocumentDto:
       type: object
       properties:
         payload:
-          description: Campo de texto con un JSON con `creator`, `document` y `participants`.
+          description: 'Datos del documento como texto JSON: `creator`, `document` y `participants`. Si reintentas, envía el mismo texto exacto (ver `Idempotency-Key`).'
           example:
             creator:
               email: ana.lopez@cliente.example
@@ -2228,7 +3164,7 @@ components:
         file:
           type: string
           format: binary
-          description: PDF del documento a firmar, como archivo binario.
+          description: PDF que se va a firmar, de hasta 20 MB.
       required:
         - payload
         - file
@@ -2237,8 +3173,8 @@ components:
       properties:
         email:
           type: string
-          example: ana@correo.com
-          description: Correo del firmante
+          example: luis.martinez@correo.example
+          description: Correo del firmante, tal como lo enviaste en `participants[].email`. No distingue mayúsculas.
       required:
         - email
     DocumentCancelledWebhookPayload:
@@ -2369,6 +3305,26 @@ components:
         - occurredAt
         - type
         - data
+    IntegrationApiSettingsData:
+      type: object
+      properties:
+        webhooksEnabled:
+          type: boolean
+          example: false
+          description: Tu preferencia de envío de webhooks. Vale `false` hasta que la cambies.
+      required:
+        - webhooksEnabled
+    IntegrationApiSettingsResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          $ref: '#/components/schemas/IntegrationApiSettingsData'
+      required:
+        - success
+        - data
     IntegrationBillingSummaryData:
       type: object
       properties:
@@ -2431,12 +3387,19 @@ components:
             - CREATED
             - PENDING_APPROVAL
             - PENDING_SIGNATURE
-            - SIGNED
+            - CERTIFICATION_PENDING
+            - CERTIFICATION_FAILED
+            - COMPLETED
             - REJECTED
             - EXPIRED
             - CANCELLATION_PENDING
             - CANCELLED
           example: PENDING_SIGNATURE
+          description: 'Estado general del documento. `CREATED`: creado. `PENDING_APPROVAL`: espera al aprobador. `PENDING_SIGNATURE`: falta al menos una firma. `CERTIFICATION_PENDING`: firmaron todos y la certificación NOM-151 está en proceso o espera un reintento automático. `CERTIFICATION_FAILED`: firmaron todos, pero la certificación se detuvo y requiere atención. `COMPLETED`: firmaron todos y la certificación terminó, o el documento no la requiere (estado final exitoso). `REJECTED`, `EXPIRED`, `CANCELLATION_PENDING`, `CANCELLED`. `SIGNED` ya no se devuelve: usa `allSigned` o los tres estados con todas las firmas.'
+        allSigned:
+          type: boolean
+          example: false
+          description: '`true` cuando ya firmaron todos: `CERTIFICATION_PENDING`, `CERTIFICATION_FAILED` o `COMPLETED`. Reemplaza a la comprobación `status === "SIGNED"` y no cambia cuando avanza la certificación.'
         signatureType:
           type: string
           enum:
@@ -2445,7 +3408,7 @@ components:
             - BIOMETRIC
           nullable: true
           example: SIMPLE
-          description: '`FIEL` es la firma avanzada'
+          description: Tipo de firma. `FIEL` corresponde a `ADVANCED` en la petición.
         fileName:
           type: string
           example: contrato.pdf
@@ -2458,19 +3421,20 @@ components:
         participantsCount:
           type: number
           example: 1
-          description: Firmantes y testigos del documento
+          description: Total de firmantes y testigos.
         publicUrl:
           type: string
           example: https://app.firmalo.com/public/documents/2be3b9d7-4c5d-4e6f-8a9b-0c1d2e3f4a5b
-          description: URL pública de consulta del documento (`PUBLIC_WEB_APP_URL`)
+          description: Página pública de consulta del documento.
         participants:
-          description: 'Firmantes en orden de firma. No incluye URLs de firma: cada uno recibe su invitación por correo, y el portal pide un acceso temporal con `POST /integration/documents/:documentId/signing-access`.'
+          description: Sólo los firmantes, en orden de firma; los testigos no aparecen. Cada uno recibe su invitación por correo. Para que firme desde tu portal, pide un enlace con `POST /api/v1/integration/documents/{documentId}/signing-access`.
           type: array
           items:
             $ref: '#/components/schemas/IntegrationDocumentParticipantData'
       required:
         - id
         - status
+        - allSigned
         - signatureType
         - fileName
         - createdAt
@@ -2511,12 +3475,12 @@ components:
       properties:
         email:
           type: string
-          example: ana@cliente.com
-          description: Correo del creador. Si no existe en la plataforma, se le da de alta como usuario provisional y miembro de la organización.
+          example: ana.lopez@cliente.example
+          description: Correo de quien crea el documento. Si no tiene cuenta en Firmalo, se le crea una provisional dentro de tu organización.
         firstName:
           type: string
           example: Ana
-          description: Sólo se usa si el usuario no existe; nunca sobrescribe datos de uno existente.
+          description: Se usa sólo si hay que crear la cuenta del creador; no cambia los datos de una cuenta existente. Igual con `lastName`.
         lastName:
           type: string
           example: López
@@ -2529,7 +3493,8 @@ components:
       properties:
         email:
           type: string
-          example: ana@cliente.com
+          example: ana.lopez@cliente.example
+          description: El `creator.email` que enviaste.
       required:
         - email
     IntegrationDocumentData:
@@ -2548,12 +3513,19 @@ components:
             - CREATED
             - PENDING_APPROVAL
             - PENDING_SIGNATURE
-            - SIGNED
+            - CERTIFICATION_PENDING
+            - CERTIFICATION_FAILED
+            - COMPLETED
             - REJECTED
             - EXPIRED
             - CANCELLATION_PENDING
             - CANCELLED
           example: PENDING_SIGNATURE
+          description: 'Estado general del documento. `CREATED`: creado. `PENDING_APPROVAL`: espera al aprobador. `PENDING_SIGNATURE`: falta al menos una firma. `CERTIFICATION_PENDING`: firmaron todos y la certificación NOM-151 está en proceso o espera un reintento automático. `CERTIFICATION_FAILED`: firmaron todos, pero la certificación se detuvo y requiere atención. `COMPLETED`: firmaron todos y la certificación terminó, o el documento no la requiere (estado final exitoso). `REJECTED`, `EXPIRED`, `CANCELLATION_PENDING`, `CANCELLED`. `SIGNED` ya no se devuelve: usa `allSigned` o los tres estados con todas las firmas.'
+        allSigned:
+          type: boolean
+          example: false
+          description: '`true` cuando ya firmaron todos: `CERTIFICATION_PENDING`, `CERTIFICATION_FAILED` o `COMPLETED`. Reemplaza a la comprobación `status === "SIGNED"` y no cambia cuando avanza la certificación.'
         signatureType:
           type: string
           enum:
@@ -2562,7 +3534,7 @@ components:
             - BIOMETRIC
           nullable: true
           example: SIMPLE
-          description: '`FIEL` es la firma avanzada; `null` en documentos antiguos sin un tipo único'
+          description: Tipo de firma. `FIEL` corresponde a `ADVANCED` en la petición. Puede ser `null` en documentos antiguos.
         createdAt:
           format: date-time
           type: string
@@ -2572,11 +3544,12 @@ components:
           type: string
           nullable: true
           example: null
-          description: Momento en que la última firma cerró el documento; `null` mientras tanto
+          description: Cuándo firmó el último firmante; `null` mientras falten firmas.
       required:
         - id
         - fileName
         - status
+        - allSigned
         - signatureType
         - createdAt
         - signedAt
@@ -2590,17 +3563,19 @@ components:
             - ADVANCED
             - BIOMETRIC
           example: SIMPLE
+          description: 'Cómo firman todos los firmantes: `SIMPLE` (firma electrónica con código por correo), `ADVANCED` (e.firma del SAT) o `BIOMETRIC` (verificación de identidad). En las respuestas, `ADVANCED` aparece como `FIEL`.'
         isSequential:
           type: boolean
           default: true
-          description: 'Con `true`, o si se omite, los firmantes firman uno a la vez y cada participante con `role: SIGNER` debe incluir `order`. Con `false`, cualquier firmante pendiente puede firmar en cualquier momento y `order` no es obligatorio ni define el orden de firma. Un `WITNESS` nunca requiere `order`.'
+          description: 'Con `true`, o si se omite, los firmantes firman uno a la vez y cada participante con `role: SIGNER` debe incluir `order`. Con `false`, firman en cualquier orden y `order` no es obligatorio. Un `WITNESS` nunca lleva `order`.'
         requiresApproval:
           type: boolean
           default: false
-          description: 'Por ahora sólo `false`: la aprobación previa no se admite por integración.'
+          description: Sólo acepta `false`. Con `true` la respuesta es `400 INTEGRATION_APPROVAL_NOT_SUPPORTED`.
         isIndexable:
           type: boolean
           default: true
+          description: Con `true`, el documento aparece en la Búsqueda Inteligente de Firmalo, salvo que tu organización la tenga desactivada. Envía `false` para excluirlo.
       required:
         - signatureType
     IntegrationDocumentParticipantData:
@@ -2608,7 +3583,7 @@ components:
       properties:
         email:
           type: string
-          example: ana@correo.com
+          example: luis.martinez@correo.example
         status:
           type: string
           enum:
@@ -2617,7 +3592,7 @@ components:
             - SIGNED
             - REJECTED
           example: PENDING
-          description: '`PENDING` si puede firmar ya; `WAITING_FOR_PREVIOUS_SIGNER` si el documento es secuencial y falta la firma de un firmante anterior'
+          description: '`PENDING`: ya puede firmar. `WAITING_FOR_PREVIOUS_SIGNER`: el documento es secuencial y falta la firma de alguien antes. `SIGNED` o `REJECTED`: ya respondió.'
         signatureType:
           type: string
           enum:
@@ -2629,12 +3604,12 @@ components:
         order:
           type: number
           example: 1
-          description: Orden de firma, desde 1
+          description: Turno de firma, desde 1.
         taxId:
           type: string
           nullable: true
           example: null
-          description: RFC registrado para el firmante. Sólo de un firmante `FIEL` que lo tenga; `null` en cualquier otro caso
+          description: El `taxId` que enviaste para el firmante. `null` si no lo enviaste o si la firma no es `FIEL`.
       required:
         - email
         - status
@@ -2705,10 +3680,11 @@ components:
         limit:
           type: number
           example: 25
-          description: Tamaño de página aplicado (máximo 100)
+          description: Documentos por página.
         total:
           type: number
           example: 42
+          description: Documentos que cumplen los filtros.
         totalPages:
           type: number
           example: 2
@@ -2723,16 +3699,17 @@ components:
         code:
           type: string
           example: DUPLICATE_PARTICIPANT_EMAIL
-          description: Código estable del error (p. ej. `PARTICIPANTS_REQUIRED`, `SIGNER_REQUIRED`, `MAX_PARTICIPANTS_EXCEEDED`, `INVALID_PARTICIPANT_ROLE`, `INVALID_PARTICIPANT_EMAIL`, `DUPLICATE_PARTICIPANT_EMAIL`, `SIGNER_SIGNATURE_POSITION_REQUIRED`, `WITNESS_SIGNATURE_POSITION_NOT_ALLOWED`, `INVALID_SIGNING_ORDER`, `DUPLICATE_SIGNING_ORDER`, `INVALID_SIGNATURE_POSITION`, `SIGNATURE_POSITION_PAGE_OUT_OF_RANGE`, `SIGNATURE_POSITION_OVERLAP`, `INVALID_PARTICIPANT_TAX_ID`, `PARTICIPANT_TAX_ID_NOT_ALLOWED`, `UNSUPPORTED_PARTICIPANT_FIELD`, `API_KEY_INVALID`, `INTERNAL_ERROR`)
+          description: Código estable del error. Decide qué hacer según este valor; cada endpoint lista los suyos en sus respuestas.
         message:
           type: string
           example: Un colaborador sólo puede participar una vez en el documento.
+          description: 'Explicación legible. Puede cambiar: no la uses para decidir.'
         details:
           type: object
           example:
             field: participants[2].email
-            email: ana@correo.com
-          description: 'Datos del error: `field` con la ruta del campo afectado cuando aplica, y los valores que lo explican (`limit`, `received`, `page`, `totalPages`…).'
+            email: luis.martinez@correo.example
+          description: Opcional. En errores de validación, `field` señala el campo que debes corregir; puede traer otros datos que explican el error.
       required:
         - code
         - message
@@ -2804,7 +3781,7 @@ components:
           enum:
             - active
           example: active
-          description: 'Siempre `active`: una llave de una organización desactivada responde `403 API_KEY_ORGANIZATION_INACTIVE`'
+          description: Siempre `active`. Si la organización se desactiva, la API responde `403 API_KEY_ORGANIZATION_INACTIVE`.
       required:
         - id
         - name
@@ -2817,7 +3794,7 @@ components:
           enum:
             - SIGNER
             - WITNESS
-          description: '`SIGNER` firma el documento: requiere `signaturePositions` y, si el documento es secuencial, `order`. `WITNESS` no requiere `order` ni participa en él, y no admite `signaturePositions`.'
+          description: '`SIGNER` firma el documento: lleva `signaturePositions` y, si el documento es secuencial, `order`. `WITNESS` es testigo: no lleva `order` ni `signaturePositions`.'
         firstName:
           type: string
           example: Luis
@@ -2828,28 +3805,28 @@ components:
           maxLength: 100
         email:
           type: string
-          example: luis@correo.com
-          description: 'Se compara sin espacios y en minúsculas: no puede repetirse.'
+          example: luis.martinez@correo.example
+          description: A este correo llega la invitación. No puede repetirse en el documento; se compara sin espacios y sin distinguir mayúsculas.
         order:
           type: integer
           minimum: 1
           example: 1
-          description: 'Posición del firmante en el orden de firma: entero que inicia en 1. Obligatorio para cada `SIGNER` si `document.isSequential` es `true` o se omite. Entre los firmantes debe ser único y consecutivo, sin huecos (1, 2, 3…), y es este valor, no la posición en `participants`, lo que define el orden. Un `WITNESS` no lo requiere y no cuenta en la secuencia; con `isSequential: false` tampoco es obligatorio. Si se envía en esos casos no tiene efecto, pero debe ser un entero mayor o igual a 1.'
+          description: 'Turno del firmante: entero que inicia en 1, único y consecutivo entre firmantes (1, 2, 3…). Define el orden, sin importar la posición en `participants`. Obligatorio para cada `SIGNER` si el documento es secuencial. Un `WITNESS` no lo lleva y no cuenta en la secuencia.'
         signaturePositions:
-          description: Obligatorio para cada SIGNER (al menos una); prohibido para un WITNESS. Ratios 0-1 de la página.
+          description: Dónde va la firma en el PDF. Cada `SIGNER` lleva al menos una; un `WITNESS` no lleva ninguna. Las posiciones no pueden traslaparse.
           type: array
           items:
             $ref: '#/components/schemas/SignaturePositionDto'
         requiresTwoFactorAuth:
           type: boolean
-          description: Código de verificación al firmar. En SIMPLE siempre se exige; en ADVANCED y BIOMETRIC, sólo si es true.
+          description: Pide un código por correo antes de firmar. En `SIMPLE` siempre se pide; en `ADVANCED` y `BIOMETRIC`, sólo con `true`.
         taxId:
           type: string
           example: LOPA800101AB1
           minLength: 12
           maxLength: 13
           pattern: ^[A-ZÑ&]{3,4}\d{6}[A-Z\d]{3}$
-          description: 'RFC mexicano del firmante: 13 caracteres para persona física o 12 para persona moral (3 o 4 letras, fecha AAMMDD y homoclave de 3). Se quitan los espacios y se pasa a mayúsculas. Sólo se admite en un participante con `role: SIGNER` de un documento con `document.signatureType: ADVANCED`; en cualquier otro caso la respuesta es `422 PARTICIPANT_TAX_ID_NOT_ALLOWED`, y con un formato inválido, `422 INVALID_PARTICIPANT_TAX_ID`. Si viene, el titular del certificado de su e.firma tiene que tener exactamente ese RFC; si no viene, se compara el nombre del colaborador con el del certificado.'
+          description: 'Opcional. RFC del firmante: 13 caracteres para persona física o 12 para persona moral. Sólo para un participante con `role: SIGNER` en un documento con `document.signatureType: ADVANCED`. Con `taxId`, el certificado de su e.firma debe ser de ese RFC; sin él, se compara su nombre con el del certificado. En otro tipo de participante o de firma la respuesta es `422 PARTICIPANT_TAX_ID_NOT_ALLOWED`; con un formato inválido, `422 INVALID_PARTICIPANT_TAX_ID`.'
       required:
         - role
         - firstName
@@ -2860,17 +3837,17 @@ components:
       properties:
         email:
           type: string
-          example: ana@correo.com
-          description: Correo del firmante al que se reenvió la invitación
+          example: luis.martinez@correo.example
+          description: Correo al que se envió la invitación.
         invitationExpiresAt:
           format: date-time
           type: string
           example: '2026-11-02T12:00:00.000Z'
-          description: Vencimiento de la invitación nueva
+          description: Cuándo vence el enlace de la invitación nueva.
         emailDelivered:
           type: boolean
           example: true
-          description: '`false` si la invitación se emitió pero el correo no se pudo entregar; se puede reintentar más tarde'
+          description: '`false` si no se pudo enviar el correo. La invitación existe; vuelve a reenviarla pasados 10 minutos.'
       required:
         - email
         - invitationExpiresAt
@@ -2909,15 +3886,15 @@ components:
         planLimit:
           type: number
           example: 1000
-          description: Documentos que incluye el periodo vigente del plan
+          description: Documentos que incluye el plan en el periodo vigente.
         documentsSigned:
           type: number
           example: 725
-          description: Documentos que terminaron de firmarse durante el periodo vigente; `0` si no hay periodo vigente
+          description: Documentos que terminaron de firmarse en el periodo vigente.
         documentsRemaining:
           type: number
           example: 275
-          description: 'Documentos que todavía se pueden crear para firma: suma los créditos vigentes del plan, los arrastrados y los comprados aparte, así que puede superar a `planLimit`. Un crédito se consume al crear el documento, no al firmarlo, por lo que no equivale a `planLimit - documentsSigned`. `0` si se agotó.'
+          description: Documentos que todavía puedes crear. Suma los créditos del plan, los arrastrados y los comprados, así que puede ser mayor que `planLimit`. Se descuenta uno al crear cada documento, no al firmarlo.
         periodStart:
           type: string
           format: date
@@ -2942,12 +3919,12 @@ components:
         url:
           type: string
           example: https://app.firmalo.com/sign/launch/EjemploDeTokenNoReal
-          description: URL `/sign/launch/:token` de un solo uso para abrir desde tu portal. Al abrirla, la plataforma envía un código al correo del firmante.
+          description: Enlace de un solo uso. Redirige al firmante a esta URL.
         expiresAt:
           format: date-time
           type: string
           example: '2026-10-26T12:05:00.000Z'
-          description: 'Vencimiento de la URL: cinco minutos después de emitirla'
+          description: 'Cuándo vence el enlace: 5 minutos después de generarlo.'
       required:
         - url
         - expiresAt
@@ -2988,14 +3965,14 @@ components:
           example: 0c7a4f2e-9d1b-4e6a-8f3c-2b5d7e9a1c40
         url:
           type: string
-          example: https://erp.cliente.com/webhooks/firmalo
+          example: https://erp.cliente.example/webhooks/firmalo
         status:
           type: string
           enum:
             - ACTIVE
             - DISABLED
           example: ACTIVE
-          description: '`ACTIVE` registra entregas para los eventos suscritos. `DISABLED` no registra entregas nuevas; las ya registradas se siguen enviando.'
+          description: '`ACTIVE`: recibe los eventos suscritos. `DISABLED`: no genera entregas nuevas; las pendientes se siguen enviando.'
         events:
           type: array
           example:
@@ -3013,7 +3990,7 @@ components:
         secretVersion:
           type: number
           example: 1
-          description: Versión del secreto activo. Sube en 1 con cada rotación; el secreto nunca se vuelve a mostrar.
+          description: Versión del secreto activo. Sube en 1 cada vez que lo rotas.
         createdAt:
           type: string
           format: date-time
@@ -3027,7 +4004,7 @@ components:
           format: date-time
           nullable: true
           example: null
-          description: Cuándo se desactivó; `null` mientras está `ACTIVE`.
+          description: Cuándo se desactivó; `null` si está `ACTIVE`.
       required:
         - id
         - url
@@ -3074,14 +4051,14 @@ components:
           example: 0c7a4f2e-9d1b-4e6a-8f3c-2b5d7e9a1c40
         url:
           type: string
-          example: https://erp.cliente.com/webhooks/firmalo
+          example: https://erp.cliente.example/webhooks/firmalo
         status:
           type: string
           enum:
             - ACTIVE
             - DISABLED
           example: ACTIVE
-          description: '`ACTIVE` registra entregas para los eventos suscritos. `DISABLED` no registra entregas nuevas; las ya registradas se siguen enviando.'
+          description: '`ACTIVE`: recibe los eventos suscritos. `DISABLED`: no genera entregas nuevas; las pendientes se siguen enviando.'
         events:
           type: array
           example:
@@ -3099,7 +4076,7 @@ components:
         secretVersion:
           type: number
           example: 1
-          description: Versión del secreto activo. Sube en 1 con cada rotación; el secreto nunca se vuelve a mostrar.
+          description: Versión del secreto activo. Sube en 1 cada vez que lo rotas.
         createdAt:
           type: string
           format: date-time
@@ -3113,11 +4090,11 @@ components:
           format: date-time
           nullable: true
           example: null
-          description: Cuándo se desactivó; `null` mientras está `ACTIVE`.
+          description: Cuándo se desactivó; `null` si está `ACTIVE`.
         secret:
           type: string
           example: whsec_ZXhhbXBsZS1ub3QtYS1yZWFsLXNlY3JldC0xMjM0NTY3ODk
-          description: 'Secreto HMAC completo (`whsec_` incluido). **Sólo se entrega en esta respuesta**: guárdalo en el gestor de secretos de tu backend. Si se pierde, rótalo.'
+          description: 'Secreto para verificar las firmas, con su prefijo `whsec_`. Sólo aparece en esta respuesta: guárdalo en el gestor de secretos de tu backend. Si lo pierdes, rótalo.'
       required:
         - id
         - url
@@ -3161,8 +4138,8 @@ components:
       properties:
         email:
           type: string
-          example: ana@correo.com
-          description: Correo del firmante
+          example: luis.martinez@correo.example
+          description: Correo del firmante, tal como lo enviaste en `participants[].email`. No distingue mayúsculas.
       required:
         - email
     SignaturePositionDto:
@@ -3171,35 +4148,61 @@ components:
         signatureId:
           type: string
           example: sig_loc_01
+          description: Opcional. Tu identificador de esta posición; si falta, Firmalo genera uno.
         page:
           type: number
           example: 1
+          minimum: 1
+          description: Página del PDF, desde 1.
         xRatio:
           type: number
           example: 0.65
+          minimum: 0
+          maximum: 1
+          description: Distancia del borde izquierdo de la página a la esquina superior izquierda de la firma, como fracción del ancho (0 a 1).
         yRatio:
           type: number
           example: 0.8
+          minimum: 0
+          maximum: 1
+          description: Distancia del borde superior de la página a la esquina superior izquierda de la firma, como fracción del alto (0 a 1).
         widthRatio:
           type: number
           example: 0.2
+          exclusiveMinimum: true
+          minimum: 0
+          maximum: 1
+          description: Ancho de la firma como fracción del ancho de la página. `xRatio + widthRatio` no puede pasar de 1.
         heightRatio:
           type: number
           example: 0.08
+          exclusiveMinimum: true
+          minimum: 0
+          maximum: 1
+          description: Alto de la firma como fracción del alto de la página. `yRatio + heightRatio` no puede pasar de 1.
       required:
         - page
         - xRatio
         - yRatio
         - widthRatio
         - heightRatio
+    UpdateIntegrationApiSettingsDto:
+      type: object
+      properties:
+        webhooksEnabled:
+          type: boolean
+          example: true
+          description: Tu preferencia de envío de webhooks para los documentos creados con la API.
+      required:
+        - webhooksEnabled
     UpsertWebhookEndpointDto:
       type: object
       properties:
         url:
           type: string
-          example: https://erp.cliente.com/webhooks/firmalo
+          example: https://erp.cliente.example/webhooks/firmalo
           maxLength: 2048
-          description: 'URL que recibe los `POST`. Sólo `https://` en el puerto 443, sin usuario ni contraseña, a un host público: se rechazan IPs privadas, loopback, link-local y metadatos de nube.'
+          description: 'URL de tu sistema que recibe los eventos. Usa `https://` en el puerto 443, sin usuario ni contraseña, y un host público: no se aceptan IPs privadas, `localhost` ni direcciones internas de nube.'
         events:
           type: array
           minItems: 1
@@ -3209,7 +4212,7 @@ components:
             - document.signed
             - document.rejected
             - document.cancelled
-          description: Eventos que se notifican; al menos uno, sin repetir.
+          description: 'Eventos que quieres recibir: al menos uno, sin repetir.'
           items:
             type: string
             enum:
@@ -3237,20 +4240,22 @@ components:
           type: string
           format: uuid
           example: 8f25e9d5-8998-4ec5-9a0e-1421ad48f743
-          description: Identificador del documento; el mismo que devuelve la API de integración.
+          description: El `id` que devolvió `POST /api/v1/integration/documents`.
         status:
           type: string
           enum:
             - CREATED
             - PENDING_APPROVAL
             - PENDING_SIGNATURE
-            - SIGNED
+            - CERTIFICATION_PENDING
+            - CERTIFICATION_FAILED
+            - COMPLETED
             - REJECTED
             - EXPIRED
             - CANCELLATION_PENDING
             - CANCELLED
           example: PENDING_SIGNATURE
-          description: Estado del documento justo después del hecho.
+          description: 'Estado del documento justo después del hecho. Con la última firma (`document.signed`, y el `document.collaborator_signed` de ese firmante) es `CERTIFICATION_PENDING` si el documento requiere certificación NOM-151 o `COMPLETED` si no la requiere. El avance posterior de la certificación (`COMPLETED` o `CERTIFICATION_FAILED`) no genera evento: consúltalo con `GET /api/v1/integration/documents`. `SIGNED` ya no se envía.'
       required:
         - id
         - status
@@ -3278,10 +4283,10 @@ components:
           type: string
           format: uuid
           example: 77f85c29-0104-4823-8b32-4bc567e88c6a
-          description: Identificador del participante; el mismo que devuelve la API de integración.
+          description: Identificador del participante en Firmalo. Para relacionarlo con tus datos, usa `email`.
         email:
           type: string
-          example: firmante@empresa.com
+          example: luis.martinez@correo.example
         status:
           type: string
           enum:
@@ -3303,10 +4308,10 @@ components:
           type: string
           format: uuid
           example: 77f85c29-0104-4823-8b32-4bc567e88c6a
-          description: Identificador del participante; el mismo que devuelve la API de integración.
+          description: Identificador del participante en Firmalo. Para relacionarlo con tus datos, usa `email`.
         email:
           type: string
-          example: firmante@empresa.com
+          example: luis.martinez@correo.example
         status:
           type: string
           enum:
@@ -3321,5 +4326,3 @@ components:
         - email
         - status
         - signedAt
-servers:
-  - url: https://api.firmalo.example
