@@ -77,6 +77,23 @@ export const PENDING_DOCUMENT_STATUSES: readonly DOCUMENT_STATUS_ENUM[] = [
 ];
 
 /**
+ * Estados en los que la firma pendiente de un FIRMANTE sigue siendo una tarea suya.
+ *
+ * `PENDING_APPROVAL` entra aunque todavía no se pueda firmar: la firma ya se le pidió y lo único
+ * que falta es que el revisor abra el documento, igual que en una firma secuencial falta que
+ * firmen los anteriores. "Pendientes de firma" no espera al turno. `CANCELLATION_PENDING` queda
+ * fuera: con la cancelación pedida ya no se puede firmar, así que no es una tarea del usuario.
+ *
+ * Es la frontera entre las pestañas "Pendientes de firma" y "En proceso": un documento pendiente
+ * en el que participo está en exactamente una de las dos.
+ */
+export const AWAITING_SIGNATURE_DOCUMENT_STATUSES: readonly DOCUMENT_STATUS_ENUM[] =
+  [
+    DOCUMENT_STATUS_ENUM.PENDING_APPROVAL,
+    DOCUMENT_STATUS_ENUM.PENDING_SIGNATURE,
+  ];
+
+/**
  * Lista los documentos que la cuenta activa puede ver, con búsqueda, recorte, orden y paginación.
  *
  * @remarks
@@ -413,35 +430,16 @@ export class GetDocumentsUseCase {
     switch (view) {
       case DOCUMENT_VIEW_ENUM.REQUIRES_MY_SIGNATURE:
         /**
-         * Dos condiciones, y las dos hacen falta: el documento está abierto a firma Y mi firma de
+         * Dos condiciones, y las dos hacen falta: el documento sigue esperando firmas Y mi firma de
          * FIRMANTE sigue pendiente. Sin la primera, un documento cancelado con mi firma sin dar seguiría
          * pidiéndome algo que ya no se puede hacer; sin la segunda, los que ya firmé volverían a
-         * aparecer como tarea.
+         * aparecer como tarea. No mira el orden de firma: aparece aunque no sea mi turno.
          */
-        qb.andWhere('document.status = :pendingStatus', {
-          pendingStatus: DOCUMENT_STATUS_ENUM.PENDING_SIGNATURE,
+        qb.andWhere('document.status IN (:...awaitingSignatureStatuses)', {
+          awaitingSignatureStatuses: AWAITING_SIGNATURE_DOCUMENT_STATUSES,
         }).andWhere(
-          `document.id IN (
-            SELECT c.document_id FROM collaborators c
-            LEFT JOIN accounts a ON a.id = c.account_id
-            LEFT JOIN users u ON u.id = a.user_id
-            WHERE (u.id = :userId OR LOWER(c.email) = :callerEmail)
-              AND c.colaborator_type IN (:...actingTypes)
-              AND c.status = :pendingSigneeStatus
-          )`,
-          /**
-           * Liga TODOS sus parámetros, incluidos `userId` y `callerEmail`. Bug corregido: los
-           * tomaba prestados de otras condiciones, y desde que `applyVisibility` pasó a ligar
-           * `ownerUserId` en vez de `userId` nadie ligaba `:userId` en esta vista. TypeORM lo
-           * dejaba literal en el SQL y Postgres respondía `syntax error at or near ":"`: el
-           * listado "Por firmar" —la vista por omisión del endpoint— respondía siempre 500.
-           */
-          {
-            userId,
-            callerEmail,
-            actingTypes: SIGNING_COLLABORATOR_TYPES,
-            pendingSigneeStatus: COLLABORATOR_STATUS_ENUM.PENDING,
-          },
+          `document.id IN (${this.callerPendingSignatureSubquery()})`,
+          this.callerPendingSignatureParameters(userId, callerEmail),
         );
         return;
 
@@ -451,36 +449,49 @@ export class GetDocumentsUseCase {
 
       case DOCUMENT_VIEW_ENUM.PENDING:
         /**
-         * Pendiente Y participo. La participación es la de la columna "Participación": creé el
-         * documento o soy uno de sus colaboradores (firmante, revisor o testigo), por cuenta
-         * vinculada o por correo. Sin ella, un administrador vería aquí todo lo pendiente de la
-         * organización, que es lo que ya ofrece "Todos".
+         * "En proceso": pendiente, participo y NO me toca firmar. La participación es la de la
+         * columna "Participación": creé el documento o soy uno de sus colaboradores (firmante,
+         * revisor o testigo), por cuenta vinculada o por correo. Sin ella, un administrador vería
+         * aquí todo lo pendiente de la organización, que es lo que ya ofrece "Todos".
          *
-         * No mira el estado de mi colaborador: lo que ya firmé y sigue esperando a otros se queda
-         * aquí, aunque haya salido de "Pendientes de mi firma".
+         * La tercera condición es el complemento exacto de "Pendientes de firma": quedan los que
+         * ya firmé y siguen esperando a otros, y aquellos en los que participo sin firmar
+         * (revisor, testigo o creador). En cuanto firmo, el documento pasa de aquella pestaña a
+         * ésta; cuando firma el último, deja de estar pendiente y sale de las dos.
          */
         qb.andWhere('document.status IN (:...pendingStatuses)', {
           pendingStatuses: PENDING_DOCUMENT_STATUSES,
-        }).andWhere(
-          new Brackets((where) => {
-            where
-              .where('document.createdBy = :pendingCreatorId', {
-                pendingCreatorId: userId,
-              })
-              .orWhere(
-                `document.id IN (
+        })
+          .andWhere(
+            new Brackets((where) => {
+              where
+                .where('document.createdBy = :pendingCreatorId', {
+                  pendingCreatorId: userId,
+                })
+                .orWhere(
+                  `document.id IN (
                   SELECT c.document_id FROM collaborators c
                   LEFT JOIN accounts a ON a.id = c.account_id
                   LEFT JOIN users u ON u.id = a.user_id
                   WHERE u.id = :pendingParticipantId OR LOWER(c.email) = :pendingParticipantEmail
                 )`,
-                {
-                  pendingParticipantId: userId,
-                  pendingParticipantEmail: callerEmail,
-                },
-              );
-          }),
-        );
+                  {
+                    pendingParticipantId: userId,
+                    pendingParticipantEmail: callerEmail,
+                  },
+                );
+            }),
+          )
+          .andWhere(
+            `NOT (
+              document.status IN (:...awaitingSignatureStatuses)
+              AND document.id IN (${this.callerPendingSignatureSubquery()})
+            )`,
+            {
+              awaitingSignatureStatuses: AWAITING_SIGNATURE_DOCUMENT_STATUSES,
+              ...this.callerPendingSignatureParameters(userId, callerEmail),
+            },
+          );
         return;
 
       case DOCUMENT_VIEW_ENUM.COMPLETED:
@@ -605,6 +616,67 @@ export class GetDocumentsUseCase {
          OR u.email ILIKE :${paramName}
          OR c.email ILIKE :${paramName}
     )`;
+  }
+
+  /**
+   * Subconsulta con los documentos en los que el usuario tiene una firma de FIRMANTE sin dar.
+   *
+   * La comparten "Pendientes de firma" (`IN`) y "En proceso" (`NOT IN`), para que la frontera
+   * entre las dos pestañas sea literalmente la misma condición y ningún documento caiga en ambas
+   * ni en ninguna. Reconoce al usuario por su cuenta vinculada o por el correo con el que se le
+   * invitó.
+   *
+   * @returns El SQL de la subconsulta; espera los parámetros de
+   *   `callerPendingSignatureParameters`.
+   *
+   * @throws Nada.
+   *
+   * @example
+   * ```ts
+   * qb.andWhere(
+   *   `document.id IN (${this.callerPendingSignatureSubquery()})`,
+   *   this.callerPendingSignatureParameters('user-1', 'ana@correo.com'),
+   * );
+   * ```
+   */
+  private callerPendingSignatureSubquery(): string {
+    return `SELECT c.document_id FROM collaborators c
+            LEFT JOIN accounts a ON a.id = c.account_id
+            LEFT JOIN users u ON u.id = a.user_id
+            WHERE (u.id = :userId OR LOWER(c.email) = :callerEmail)
+              AND c.colaborator_type IN (:...actingTypes)
+              AND c.status = :pendingSigneeStatus`;
+  }
+
+  /**
+   * Parámetros de `callerPendingSignatureSubquery`.
+   *
+   * Liga TODOS los parámetros, incluidos `userId` y `callerEmail`. Bug corregido antes: la vista
+   * los tomaba prestados de otras condiciones, y cuando `applyVisibility` pasó a ligar
+   * `ownerUserId` nadie ligaba `:userId`; TypeORM lo dejaba literal y Postgres respondía 500.
+   *
+   * @param userId - Usuario en sesión.
+   * @param callerEmail - Su correo en minúsculas, o `null` si no tiene.
+   * @returns Los parámetros con nombre de la subconsulta.
+   *
+   * @throws Nada.
+   *
+   * @example
+   * ```ts
+   * this.callerPendingSignatureParameters('user-1', 'ana@correo.com');
+   * // { userId: 'user-1', callerEmail: 'ana@correo.com', actingTypes: ['SIGNER'], pendingSigneeStatus: 'PENDING' }
+   * ```
+   */
+  private callerPendingSignatureParameters(
+    userId: string,
+    callerEmail: string | null,
+  ): Record<string, unknown> {
+    return {
+      userId,
+      callerEmail,
+      actingTypes: SIGNING_COLLABORATOR_TYPES,
+      pendingSigneeStatus: COLLABORATOR_STATUS_ENUM.PENDING,
+    };
   }
 
   /**
