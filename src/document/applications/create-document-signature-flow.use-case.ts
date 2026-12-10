@@ -48,6 +48,7 @@ import { DocumentTransactionService } from '../document-transaction.service';
 import { ConsumeDocumentCreditUseCase } from 'src/billing/credits/consume-document-credit.use-case';
 import { ReserveDocumentCreditUseCase } from 'src/billing/credits/reserve-document-credit.use-case';
 import { AssertBiometricCreditsAvailableUseCase } from 'src/billing/credits/assert-biometric-credits-available.use-case';
+import { ReserveBiometricSignatureCreditsUseCase } from 'src/billing/credits/reserve-biometric-signature-credits.use-case';
 import { BILLING_SIGNATURE_TYPE_ENUM } from 'src/billing/enums/billing-signature-type.enum';
 import { DOCUMENT_KAFKA_TOPICS } from 'src/kafka/document-events.topics';
 import { DocumentReviewerService } from '../services/document-reviewer.service';
@@ -249,6 +250,7 @@ export class CreateDocumentSignatureFlowUseCase {
     private readonly directoryCollaborators: DirectoryCollaboratorsService,
     private readonly documentIndexRequest: DocumentIndexRequestService,
     private readonly assertBiometricCredits: AssertBiometricCreditsAvailableUseCase,
+    private readonly reserveBiometricCredits: ReserveBiometricSignatureCreditsUseCase,
   ) {}
 
   async execute(
@@ -551,17 +553,25 @@ export class CreateDocumentSignatureFlowUseCase {
       };
 
       /**
-       * Un documento biométrico no se cobra al crearse: su crédito queda RESERVADO y se consume
-       * cuando el documento se completa, o vuelve al saldo si se rechaza o se cancela antes (ver
-       * `FinalizeBiometricSignatureCreditsUseCase`). Los demás tipos se cobran en el acto, como
+       * Un documento biométrico no se cobra al crearse: su crédito documental queda RESERVADO y se
+       * consume cuando el documento se completa, o vuelve al saldo si se rechaza o se cancela antes
+       * (ver `FinalizeBiometricSignatureCreditsUseCase`). Los demás tipos se cobran en el acto, como
        * siempre. Los dos caminos corren en esta misma transacción: sin saldo, no hay documento.
+       *
+       * El perfil de esa reserva es el que paga también los créditos biométricos de los firmantes,
+       * que se apartan más abajo, cuando ya existen los colaboradores.
        */
+      let biometricBillingProfileId: string | null = null;
       if (document.signatureType === SIGNATURE_TYPE_ENUM.BIOMETRIC) {
         await this.assertBiometricCredits.execute(
           { accountId, userId: createdBy, biometricSigners },
           manager,
         );
-        await this.reserveDocumentCredit.execute(creditInput, manager);
+        const documentReservation = await this.reserveDocumentCredit.execute(
+          creditInput,
+          manager,
+        );
+        biometricBillingProfileId = documentReservation.billingProfileId;
       } else {
         await this.consumeDocumentCredit.execute(creditInput, manager);
       }
@@ -578,6 +588,8 @@ export class CreateDocumentSignatureFlowUseCase {
       }[] = [];
       let verificationCodesCount = 0;
       let anyRequiresVerification = false;
+      /** Firmantes biométricos ya guardados: a cada uno se le aparta un crédito biométrico. */
+      const biometricCollaboratorIds: string[] = [];
       // Bug corregido: este loop nunca asignaba signingOrder a los firmantes (a diferencia de
       // DocumentService.create(), que sí lo hace vía signerIds.map((_, index) => ...)) — con
       // signingOrder siempre null, getNextPendingSigner() (base de "a quién le toca firmar" en
@@ -671,6 +683,12 @@ export class CreateDocumentSignatureFlowUseCase {
         if (isSigner) {
           signerIndex += 1;
         }
+        if (
+          isSigner &&
+          collaborator.signatureType === SIGNATURE_TYPE_ENUM.BIOMETRIC
+        ) {
+          biometricCollaboratorIds.push(collaborator.id);
+        }
 
         const notification = await notificationRepo.save(
           notificationRepo.create({
@@ -732,6 +750,29 @@ export class CreateDocumentSignatureFlowUseCase {
         await documentRepo.update(document.id, {
           requiresVerification: true,
         });
+      }
+
+      /**
+       * Bug corregido: el crédito biométrico de cada firmante se apartaba hasta que abría su sesión
+       * de Didit, así que el saldo no bajaba al crear el documento —y otro documento podía gastarse
+       * los créditos que éste ya necesitaba—. `reserveForCollaborators` existía desde la 098, pero
+       * el alta nunca lo llamaba; el resto del ciclo (intento, firma, rechazo, cancelación) ya
+       * suponía que la reserva venía de aquí.
+       *
+       * Uno por firmante biométrico, en esta misma transacción: sin saldo para todos (402), el
+       * documento no se crea. Es idempotente por documento y colaborador, así que reprocesar el
+       * alta del mismo documento no aparta otro crédito; cuando el firmante abre su sesión, el
+       * intento se asocia a esta reserva en vez de crear otra.
+       */
+      if (biometricCollaboratorIds.length > 0) {
+        await this.reserveBiometricCredits.reserveForCollaborators(
+          {
+            documentId: document.id,
+            collaboratorIds: biometricCollaboratorIds,
+            billingProfileId: biometricBillingProfileId ?? undefined,
+          },
+          manager,
+        );
       }
 
       /**
