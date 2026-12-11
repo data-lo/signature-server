@@ -12,6 +12,7 @@ import { BiometricSignatureAttemptEntity } from '../entities/biometric-signature
 import { BIOMETRIC_SIGNATURE_ATTEMPT_STATUS_ENUM } from '../enums/biometric-signature-attempt-status.enum';
 import { BIOMETRIC_SIGNATURE_PROVIDER_ENUM } from '../enums/biometric-signature-provider.enum';
 import { BiometricSignatureSession } from '../interfaces/biometric-signature-session.interface';
+import { BiometricValidationFailedException } from '../biometric-signature.exceptions';
 import {
   BiometricSignatureDiditService,
   BiometricSignerKind,
@@ -152,15 +153,20 @@ export class BiometricSessionLauncherService {
               callbackUrl: params.callbackUrl,
             });
     } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      // Detalle para soporte; el firmante sólo ve el mensaje genérico.
+      this.logger.error(
+        `No se pudo abrir la sesión biométrica de Didit: intento ${attempt.id}, documento ${document.id}, colaborador ${signer.id}, firmante ${params.kind}, workflow ${workflowId}: ${reason}`,
+        error instanceof Error ? error.stack : undefined,
+      );
       // El intento no se borra: queda en FAILED con el motivo, como rastro consultable.
       await this.attemptRepository.update(attempt.id, {
         status: BIOMETRIC_SIGNATURE_ATTEMPT_STATUS_ENUM.FAILED,
-        failureReason:
-          error instanceof Error ? error.message : 'Error desconocido',
+        failureReason: reason || 'Error desconocido',
         completedAt: new Date(),
       });
       await this.releaseCredits(attempt.id, 'DIDIT_SESSION_NOT_CREATED');
-      throw error;
+      throw new BiometricValidationFailedException();
     }
 
     await this.attemptRepository.update(attempt.id, {
