@@ -1221,8 +1221,13 @@ describe('casos de uso de documentos', () => {
         await list({}, qb);
 
         expect(qb.andWhere).toHaveBeenCalledWith(
-          'document.status = :pendingStatus',
-          { pendingStatus: DOCUMENT_STATUS_ENUM.PENDING_SIGNATURE },
+          'document.status IN (:...awaitingSignatureStatuses)',
+          {
+            awaitingSignatureStatuses: [
+              DOCUMENT_STATUS_ENUM.PENDING_APPROVAL,
+              DOCUMENT_STATUS_ENUM.PENDING_SIGNATURE,
+            ],
+          },
         );
         const [, params] = qb.andWhere.mock.calls.find(
           ([sql]: [unknown]) =>
@@ -1246,7 +1251,7 @@ describe('casos de uso de documentos', () => {
           { userId: 'user-1' },
         );
         expect(allConditions(qb)).not.toContain(
-          'document.status = :pendingStatus',
+          'document.status IN (:...awaitingSignatureStatuses)',
         );
       });
 
@@ -1285,7 +1290,7 @@ describe('casos de uso de documentos', () => {
           .map(([condition]: [unknown]) => condition)
           .filter((condition: unknown) => typeof condition === 'string');
         expect(viewConditions).not.toContain(
-          'document.status = :pendingStatus',
+          'document.status IN (:...awaitingSignatureStatuses)',
         );
         expect(viewConditions).not.toContain('document.createdBy = :userId');
         expect(allConditions(qb)).toContain('document.accountId = :accountId');
