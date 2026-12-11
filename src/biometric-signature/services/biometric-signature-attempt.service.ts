@@ -9,6 +9,17 @@ import {
 import { BiometricSignatureSession } from '../interfaces/biometric-signature-session.interface';
 
 /**
+ * Cuánto se sigue esperando el veredicto de Didit después de que vence la sesión de un intento que
+ * Didit ya reportó en curso (IN_PROGRESS: el firmante abrió la liga, o la sesión está en revisión).
+ *
+ * El firmante pudo terminar la captura justo antes del vencimiento y el veredicto llegar después:
+ * durante esta ventana la pantalla muestra "en proceso" en lugar de dar la liga por caducada y
+ * generar otra (que cerraría este intento y haría ignorar su aprobación tardía). Pasada la
+ * ventana sin respuesta, se presenta como EXPIRED para que nunca quede esperando para siempre.
+ */
+export const BIOMETRIC_IN_PROGRESS_VERDICT_GRACE_MS = 15 * 60 * 1000;
+
+/**
  * Lecturas y reglas de `biometric_signature_attempts` que comparten iniciar, consultar y el
  * webhook: cuál es el intento abierto de un colaborador, si su URL todavía sirve y cómo se presenta
  * al frontend. No escribe estados ni habla con Didit.
@@ -131,6 +142,13 @@ export class BiometricSignatureAttemptService {
    * Arma la respuesta para el frontend. La URL sólo se entrega mientras el intento está abierto y
    * vigente; el veredicto nunca.
    *
+   * Un intento abierto cuyo `expires_at` ya pasó se presenta como EXPIRED aunque la fila siga
+   * abierta (ver `presentedStatus`): si el webhook de vencimiento de Didit no llegaba, la pantalla
+   * recibía un intento "pendiente" sin URL, mostraba un spinner sin salida y seguía consultando
+   * para siempre. La fila no se toca aquí (es una lectura): la cierra en EXPIRED el siguiente
+   * `POST session` (ver `closeUnusable` del lanzador), que es lo que hace la pantalla al generar
+   * la liga nueva.
+   *
    * @param attempt - Intento a presentar.
    * @param options.reused - Si se devolvió una sesión existente en vez de crear otra.
    * @param options.signatureCompleted - Si el colaborador ya quedó firmado.
@@ -150,19 +168,64 @@ export class BiometricSignatureAttemptService {
       documentCompleted?: boolean;
     },
   ): BiometricSignatureSession {
+    const status = this.presentedStatus(attempt);
+    // Un IN_PROGRESS dentro de la ventana de gracia ya no tiene liga utilizable: sólo espera.
     const canOpen =
-      ACTIVE_BIOMETRIC_SIGNATURE_ATTEMPT_STATUSES.includes(attempt.status) &&
+      ACTIVE_BIOMETRIC_SIGNATURE_ATTEMPT_STATUSES.includes(status) &&
       this.isUnexpired(attempt);
 
     return {
       attemptId: attempt.id,
-      status: attempt.status,
+      status,
       url: canOpen ? this.hostedUrl(attempt) : null,
       expiresAt: attempt.expiresAt,
       reused: options.reused,
       signatureCompleted: options.signatureCompleted,
       documentCompleted: options.documentCompleted ?? false,
     };
+  }
+
+  /**
+   * Estado con el que se le presenta un intento al firmante (ver `toSession`):
+   *
+   * - PENDING con la sesión vencida → EXPIRED: la liga caducó sin usarse.
+   * - IN_PROGRESS con la sesión vencida → sigue IN_PROGRESS ("en proceso", sin URL) durante
+   *   `BIOMETRIC_IN_PROGRESS_VERDICT_GRACE_MS`, esperando el veredicto; después, EXPIRED.
+   * - Cualquier otro caso → el estado guardado.
+   *
+   * @param attempt - Intento a presentar.
+   * @param now - Instante de referencia; por defecto, el actual.
+   * @returns El estado a mostrar.
+   *
+   * @throws Nada.
+   *
+   * @example
+   * ```ts
+   * // PENDING con expires_at de hace un minuto
+   * attempts.presentedStatus(attempt); // EXPIRED
+   * // IN_PROGRESS con expires_at de hace un minuto
+   * attempts.presentedStatus(attempt); // IN_PROGRESS
+   * ```
+   */
+  presentedStatus(
+    attempt: BiometricSignatureAttemptEntity,
+    now: Date = new Date(),
+  ): BIOMETRIC_SIGNATURE_ATTEMPT_STATUS_ENUM {
+    if (
+      !ACTIVE_BIOMETRIC_SIGNATURE_ATTEMPT_STATUSES.includes(attempt.status) ||
+      this.isUnexpired(attempt, now)
+    ) {
+      return attempt.status;
+    }
+
+    const awaitingVerdict =
+      attempt.status === BIOMETRIC_SIGNATURE_ATTEMPT_STATUS_ENUM.IN_PROGRESS &&
+      attempt.expiresAt!.getTime() + BIOMETRIC_IN_PROGRESS_VERDICT_GRACE_MS >
+        now.getTime();
+
+    return awaitingVerdict
+      ? BIOMETRIC_SIGNATURE_ATTEMPT_STATUS_ENUM.IN_PROGRESS
+      : BIOMETRIC_SIGNATURE_ATTEMPT_STATUS_ENUM.EXPIRED;
   }
 
   /**

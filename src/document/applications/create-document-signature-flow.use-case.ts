@@ -725,8 +725,11 @@ export class CreateDocumentSignatureFlowUseCase {
         if (isSigner) {
           // Regla de negocio reforzada en el backend, no solo confiada del payload (ver
           // historia): un documento de firma SIMPLE siempre requiere 2FA sin importar lo que
-          // mande el cliente; en ADVANCED y BIOMETRIC se respeta la elección explícita del
-          // usuario en el checkbox, firmante por firmante.
+          // mande el cliente; en ADVANCED y BIOMETRIC el código inicial se envía a quien marcó
+          // la casilla. OJO: si al menos uno la marca, el documento queda con
+          // `requiresVerification` y TODOS sus firmantes deben validar un código antes de
+          // firmar (los demás lo piden con `POST /document/:id/verification-codes`). Es el
+          // comportamiento esperado, confirmado en la revisión de la firma biométrica.
           const needsVerification =
             documentSignatureType === SIGNATURE_TYPE_ENUM.SIMPLE
               ? true
