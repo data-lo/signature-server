@@ -685,10 +685,10 @@ describe('DocumentService', () => {
     });
 
     /**
-     * Historia "Mostrar la hoja de evidencia solo después del sellado": con sellado pendiente se
-     * publica SÓLO el documento con las firmas. Su huella es la de esos bytes —no la de una versión
-     * con hoja— y entra al historial en la misma transacción que cierra el documento, para que la
-     * copia del correo de cierre siga verificando cuando el sellado publique la siguiente.
+     * Historias "Mostrar la hoja de evidencia solo después del sellado" y "Registrar evidencia para
+     * Verify al completar la certificación": con sellado pendiente se publica SÓLO el documento con
+     * las firmas, y su huella NO se registra (criterio 1: Verify no reconoce el PDF entregado antes
+     * del sellado). Ni `final_document_digest` ni el historial `document_final_digests`.
      */
     const SIGNED_PDF = Buffer.from('pdf-firmado');
     const SIGNED_DIGEST = createHash('sha256').update(SIGNED_PDF).digest('hex');
@@ -698,7 +698,7 @@ describe('DocumentService', () => {
       ['firma simple', SIGNATURE_TYPE_ENUM.SIMPLE],
       ['firma biométrica', SIGNATURE_TYPE_ENUM.BIOMETRIC],
     ])(
-      '%s: el cierre publica el documento firmado sin hoja de sellado y guarda su huella con CERTIFICATION_PENDING',
+      '%s: el cierre publica el documento firmado sin hoja de sellado y no registra su huella para Verify',
       async (_, signatureType) => {
         (service as any).sealingRequestSnapshots.freezeBiometricRequest = jest
           .fn()
@@ -730,20 +730,10 @@ describe('DocumentService', () => {
         expect(savedDocument).toEqual(
           expect.objectContaining({
             status: DOCUMENT_STATUS_ENUM.CERTIFICATION_PENDING,
-            finalDocumentDigest: SIGNED_DIGEST,
+            finalDocumentDigest: null,
           }),
         );
-        expect((saved as any).inserted).toEqual([
-          {
-            entity: DocumentFinalDigestEntity,
-            value: {
-              documentId: 'doc-1',
-              digest: SIGNED_DIGEST,
-              source: FINAL_DOCUMENT_DIGEST_SOURCE_ENUM.DOCUMENT_CLOSED,
-            },
-            orIgnore: true,
-          },
-        ]);
+        expect((saved as any).inserted).toEqual([]);
       },
     );
 
@@ -766,9 +756,11 @@ describe('DocumentService', () => {
       ).toEqual(
         expect.objectContaining({
           status: DOCUMENT_STATUS_ENUM.CERTIFICATION_FAILED,
-          finalDocumentDigest: SIGNED_DIGEST,
+          finalDocumentDigest: null,
         }),
       );
+      // Requiere atención: sigue sin huella para Verify hasta completar la certificación.
+      expect((saved as any).inserted).toEqual([]);
     });
 
     /**
@@ -822,12 +814,12 @@ describe('DocumentService', () => {
     });
 
     /**
-     * Criterios 3 y 5: al terminar el sellado se publica la versión con la hoja de evidencia y la
-     * constancia, sobre el MISMO PDF firmado que se publicó al cerrar. Cada versión entra al
-     * historial con su propia huella, así que la copia del correo de cierre y la final verifican
-     * por separado.
+     * Al terminar el sellado se publica la versión con la hoja de sellos y la constancia, sobre el
+     * MISMO PDF firmado que se publicó al cerrar. Sólo ESA versión entra al historial y a
+     * `final_document_digest`: la del cierre nunca se registró, así que Verify sólo reconoce la
+     * certificada.
      */
-    it('tras el sellado publica la hoja con la constancia y conserva la huella de cada versión', async () => {
+    it('tras el sellado publica la hoja con la constancia y registra sólo la huella de esa versión', async () => {
       const saved = mockCloseTransaction();
       const document = signedDocumentEntity();
       const last = signer(SIGNATURE_TYPE_ENUM.SIMPLE);
@@ -876,9 +868,12 @@ describe('DocumentService', () => {
           value.source,
         ]),
       ).toEqual([
-        [SIGNED_DIGEST, FINAL_DOCUMENT_DIGEST_SOURCE_ENUM.DOCUMENT_CLOSED],
         [FINAL_DIGEST, FINAL_DOCUMENT_DIGEST_SOURCE_ENUM.EVIDENCE_UPDATED],
       ]);
+      expect((saved as any).update).toHaveBeenCalledWith(
+        { id: 'doc-1' },
+        { finalDocumentDigest: FINAL_DIGEST },
+      );
     });
 
     /**
@@ -963,6 +958,35 @@ describe('DocumentService', () => {
       expect(
         (documentRepository as any).manager.transaction,
       ).not.toHaveBeenCalled();
+    });
+
+    it('hasFinalDocumentDigest busca la huella en el historial, con el origen si se pide', async () => {
+      const exists = jest.fn().mockResolvedValue(true);
+      const getRepository = jest.fn().mockReturnValue({ exists });
+      (documentRepository as any).manager = { getRepository };
+
+      await expect(
+        service.hasFinalDocumentDigest(
+          'doc-1',
+          FINAL_DIGEST,
+          FINAL_DOCUMENT_DIGEST_SOURCE_ENUM.EVIDENCE_UPDATED,
+        ),
+      ).resolves.toBe(true);
+      await service.hasFinalDocumentDigest('doc-1', FINAL_DIGEST);
+
+      expect(getRepository).toHaveBeenCalledWith(DocumentFinalDigestEntity);
+      expect(exists.mock.calls).toEqual([
+        [
+          {
+            where: {
+              documentId: 'doc-1',
+              digest: FINAL_DIGEST,
+              source: FINAL_DOCUMENT_DIGEST_SOURCE_ENUM.EVIDENCE_UPDATED,
+            },
+          },
+        ],
+        [{ where: { documentId: 'doc-1', digest: FINAL_DIGEST } }],
+      ]);
     });
 
     it('persistFinalDocumentDigest reemplaza la versión vigente y la agrega al historial', async () => {
