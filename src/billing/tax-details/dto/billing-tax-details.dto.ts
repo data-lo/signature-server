@@ -40,17 +40,22 @@ export function normalizeCatalogKey(value: unknown): unknown {
 }
 
 /**
- * Body de `PUT /billing/tax-details`: los datos fiscales completos del receptor.
+ * Body de `POST /billing/tax-details` (crear) y `PUT /billing/tax-details` (reemplazar): los seis
+ * datos fiscales del receptor, todos obligatorios en las dos operaciones.
  *
- * Todo es obligatorio en cada llamada, también al actualizar: el registro se reemplaza entero
- * porque los campos dependen unos de otros (el RFC del tipo de persona, el uso del régimen), y una
- * edición parcial podría dejar una combinación que nadie validó junta.
+ * El `PUT` reemplaza el registro entero porque los campos dependen unos de otros (el RFC del tipo
+ * de persona, el uso del régimen), y una edición parcial podría dejar una combinación que nadie
+ * validó junta.
  *
- * El DTO sólo exige presencia y tipo, y normaliza (recorta, mayúsculas, RFC sin espacios). El
- * formato del RFC y del código postal, y las combinaciones del catálogo del SAT, las valida
- * `assertValidBillingTaxDetails` en el caso de uso, para que respondan con un único mensaje claro.
+ * **No lleva `billingProfileId`, `accountId` ni `organizationId`.** El perfil sale de la cuenta
+ * activa ya autorizada; si el cliente manda esos campos, el `ValidationPipe` global
+ * (`whitelist: true`) los descarta antes de llegar al caso de uso.
+ *
+ * El DTO exige presencia y tipo, y normaliza (recorta, mayúsculas, RFC sin espacios). El formato
+ * del RFC y del código postal y las combinaciones del catálogo del SAT las valida
+ * `assertValidBillingTaxDetails` en el caso de uso, con un único mensaje claro.
  */
-export class UpsertBillingTaxDetailsDto {
+export class BillingTaxDetailsDto {
   @ApiProperty({
     example: 'ACME SA DE CV',
     description:
@@ -68,7 +73,9 @@ export class UpsertBillingTaxDetailsDto {
   @ApiProperty({
     example: 'ACM800101AB1',
     description:
-      'RFC del receptor: 13 caracteres para persona física, 12 para persona moral. Se guarda sin espacios y en mayúsculas',
+      'RFC del receptor: 13 caracteres para persona física (4 letras, AAMMDD, homoclave) y 12 para persona moral (3 letras, AAMMDD, homoclave). Se guarda sin espacios y en mayúsculas. Sólo se valida el formato: no se confirma su inscripción ni su vigencia ante el SAT. No se aceptan los RFC genéricos XAXX010101000 ni XEXX010101000.',
+    minLength: 12,
+    maxLength: 13,
   })
   @Transform(({ value }) =>
     typeof value === 'string' ? normalizeTaxId(value) : value,
@@ -91,16 +98,21 @@ export class UpsertBillingTaxDetailsDto {
   @ApiProperty({
     example: 'G03',
     description:
-      'Clave de uso de CFDI (c_UsoCFDI); debe estar permitida para el régimen',
+      'Clave de uso de CFDI (c_UsoCFDI, CFDI 4.0). Debe aplicar al tipo de persona y estar permitida para el régimen fiscal. CP01 y CN01 no se aceptan.',
+    minLength: 3,
+    maxLength: 3,
   })
   @Transform(({ value }) => normalizeCatalogKey(value))
   @IsString({ message: 'El uso de CFDI debe ser texto' })
   @IsNotEmpty({ message: 'El uso de CFDI es obligatorio' })
-  invoicePurpose: string;
+  invoiceUsageCode: string;
 
   @ApiProperty({
     example: '601',
-    description: 'Clave del régimen fiscal del receptor (c_RegimenFiscal)',
+    description:
+      'Clave del régimen fiscal del receptor (c_RegimenFiscal, CFDI 4.0). Debe aplicar al tipo de persona.',
+    minLength: 3,
+    maxLength: 3,
   })
   @Transform(({ value }) => trimText(value))
   @IsString({ message: 'El régimen fiscal debe ser texto' })
@@ -109,7 +121,9 @@ export class UpsertBillingTaxDetailsDto {
 
   @ApiProperty({
     example: '06600',
-    description: 'Código postal del domicilio fiscal, cinco dígitos',
+    description:
+      'Código postal del domicilio fiscal: exactamente cinco dígitos, guardado como texto para conservar el cero inicial',
+    pattern: '^\\d{5}$',
   })
   @Transform(({ value }) => trimText(value))
   @IsString({ message: 'El código postal fiscal debe ser texto' })

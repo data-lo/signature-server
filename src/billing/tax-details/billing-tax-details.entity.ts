@@ -68,9 +68,12 @@ export class BillingTaxDetailsEntity {
   })
   personType: TAX_PERSON_TYPE_ENUM;
 
-  /** Clave de `c_UsoCFDI` (`G03`, `S01`…). */
+  /**
+   * Clave de `c_UsoCFDI` (`G03`, `S01`…). En la API se llama `invoiceUsageCode`; la columna
+   * conserva el nombre `invoice_purpose` con el que la creó la migración 113.
+   */
   @Column({ name: 'invoice_purpose', type: 'varchar', length: 3 })
-  invoicePurpose: string;
+  invoiceUsageCode: string;
 
   /** Clave de `c_RegimenFiscal` (`601`, `626`…). */
   @Column({ name: 'tax_regime_code', type: 'varchar', length: 3 })

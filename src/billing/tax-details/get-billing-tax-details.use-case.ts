@@ -1,20 +1,16 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import type { AuthorizationContext } from 'src/authorization/interfaces/authorization-context.interface';
+import { BillingTaxDetailsNotFoundException } from '../exceptions/billing.exceptions';
 import { BillingOwnerService } from '../profiles/billing-owner.service';
+import { toBillingOwnerFromAuthorization } from '../profiles/billing-owner.util';
 import { BillingTaxDetailsEntity } from './billing-tax-details.entity';
 
-/** Quién pregunta y desde qué cuenta activa. */
-export interface GetBillingTaxDetailsQuery {
-  userId: string;
-  accountId: string;
-}
-
 /**
- * Lee los datos fiscales del perfil de facturación de la cuenta activa.
+ * Lee los datos fiscales del perfil de facturación de la cuenta activa autorizada.
  *
- * No crea nada: si la cuenta no tiene perfil, o el perfil no tiene datos fiscales, responde
- * `null`, que para el formulario es "todavía no capturados".
+ * No crea nada: si la cuenta no tiene perfil, o el perfil no tiene datos fiscales, responde 404.
  */
 @Injectable()
 export class GetBillingTaxDetailsUseCase {
@@ -25,34 +21,37 @@ export class GetBillingTaxDetailsUseCase {
   ) {}
 
   /**
-   * Comprueba la membresía, resuelve el perfil de la cuenta activa y devuelve sus datos fiscales.
+   * Resuelve el perfil desde el contexto autorizado y devuelve sus datos fiscales.
    *
-   * @param query - Usuario y cuenta activa (`X-Account-Id`).
-   * @returns Los datos fiscales, o `null` si no hay perfil o no se han capturado.
+   * @param authorization - Contexto que dejó `PermissionsGuard` (`BILLING.READ` ya concedido).
+   * @returns Los datos fiscales del perfil de la cuenta activa.
    *
-   * @throws {MissingActiveAccountException} (400) Si falta la cuenta activa.
-   * @throws {ForbiddenException} (403) Si el usuario no es miembro activo de esa cuenta.
+   * @throws {BillingTaxDetailsNotFoundException} (404) Si la cuenta no tiene perfil de
+   *   facturación o el perfil no tiene datos fiscales.
    *
    * @example
    * ```ts
-   * const taxDetails = await useCase.execute({ userId: 'usr-1', accountId: 'acc-1' });
-   * taxDetails?.taxId; // 'ACM800101AB1'
+   * const taxDetails = await useCase.execute(authorization);
+   * taxDetails.taxId; // 'ACM800101AB1'
    * ```
    */
   async execute(
-    query: GetBillingTaxDetailsQuery,
-  ): Promise<BillingTaxDetailsEntity | null> {
-    const owner = await this.billingOwner.resolveOwner(
-      query.userId,
-      query.accountId,
+    authorization: AuthorizationContext,
+  ): Promise<BillingTaxDetailsEntity> {
+    const profile = await this.billingOwner.findProfileByOwner(
+      toBillingOwnerFromAuthorization(authorization),
     );
-    const profile = await this.billingOwner.findProfileByOwner(owner);
     if (!profile) {
-      return null;
+      throw new BillingTaxDetailsNotFoundException(null);
     }
 
-    return this.taxDetailsRepository.findOne({
+    const taxDetails = await this.taxDetailsRepository.findOne({
       where: { billingProfileId: profile.id },
     });
+    if (!taxDetails) {
+      throw new BillingTaxDetailsNotFoundException(profile.id);
+    }
+
+    return taxDetails;
   }
 }

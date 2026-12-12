@@ -2,6 +2,7 @@ import {
   CanActivate,
   ExecutionContext,
   INestApplication,
+  UnauthorizedException,
   ValidationPipe,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -19,10 +20,11 @@ import { BillingOwnerService } from './../src/billing/profiles/billing-owner.ser
 import { BillingProfileEntity } from './../src/billing/profiles/billing-profile.entity';
 import { BillingTaxDetailsController } from './../src/billing/tax-details/billing-tax-details.controller';
 import { BillingTaxDetailsEntity } from './../src/billing/tax-details/billing-tax-details.entity';
+import { CreateBillingTaxDetailsUseCase } from './../src/billing/tax-details/create-billing-tax-details.use-case';
 import { GetBillingProfileTaxDetailsUseCase } from './../src/billing/tax-details/get-billing-profile-tax-details.use-case';
 import { GetBillingTaxDetailsUseCase } from './../src/billing/tax-details/get-billing-tax-details.use-case';
 import { InternalBillingTaxDetailsController } from './../src/billing/tax-details/internal-billing-tax-details.controller';
-import { UpsertBillingTaxDetailsUseCase } from './../src/billing/tax-details/upsert-billing-tax-details.use-case';
+import { ReplaceBillingTaxDetailsUseCase } from './../src/billing/tax-details/replace-billing-tax-details.use-case';
 import { MetricsModule } from './../src/metrics/metrics.module';
 import { ACTION_KEY_ENUM } from './../src/roles/enums/action-key.enum';
 import { PERMISSION_SCOPE_ENUM } from './../src/roles/enums/permission-scope.enum';
@@ -41,11 +43,16 @@ import {
 const ENDPOINT = '/api/v1/billing/tax-details';
 const INTERNAL_KEY = 'clave-interna-de-plataforma-de-prueba-0123456789';
 const ORGANIZATION_ID = 'org-1';
+const OTHER_ORGANIZATION_ID = 'org-2';
 
-/** Usuario con cuenta personal y además OWNER de la organización. */
+/** Dueño de `org-1`, con cuenta personal propia. */
 const OWNER_USER_ID = 'user-owner';
-/** Usuario MEMBER de la misma organización. */
+/** ADMIN de `org-1`. */
+const ADMIN_USER_ID = 'user-admin';
+/** MEMBER de `org-1`. */
 const MEMBER_USER_ID = 'user-member';
+/** Dueño de `org-2`, con cuenta personal propia: la "otra" cuenta. */
+const OTHER_USER_ID = 'user-other';
 
 const ACCOUNTS: Partial<AccountEntity>[] = [
   {
@@ -65,11 +72,43 @@ const ACCOUNTS: Partial<AccountEntity>[] = [
     isActive: true,
   },
   {
+    id: 'account-admin',
+    userId: ADMIN_USER_ID,
+    accountType: ACCOUNT_TYPE_ENUM.ORGANIZATION,
+    organizationId: ORGANIZATION_ID,
+    roleId: SYSTEM_ROLE_NAME_ENUM.ADMIN,
+    isActive: true,
+  },
+  {
     id: 'account-member',
     userId: MEMBER_USER_ID,
     accountType: ACCOUNT_TYPE_ENUM.ORGANIZATION,
     organizationId: ORGANIZATION_ID,
     roleId: SYSTEM_ROLE_NAME_ENUM.MEMBER,
+    isActive: true,
+  },
+  {
+    id: 'account-owner-inactive',
+    userId: MEMBER_USER_ID,
+    accountType: ACCOUNT_TYPE_ENUM.ORGANIZATION,
+    organizationId: OTHER_ORGANIZATION_ID,
+    roleId: SYSTEM_ROLE_NAME_ENUM.OWNER,
+    isActive: false,
+  },
+  {
+    id: 'account-other-personal',
+    userId: OTHER_USER_ID,
+    accountType: ACCOUNT_TYPE_ENUM.PERSONAL,
+    organizationId: null,
+    roleId: null,
+    isActive: true,
+  },
+  {
+    id: 'account-other-owner',
+    userId: OTHER_USER_ID,
+    accountType: ACCOUNT_TYPE_ENUM.ORGANIZATION,
+    organizationId: OTHER_ORGANIZATION_ID,
+    roleId: SYSTEM_ROLE_NAME_ENUM.OWNER,
     isActive: true,
   },
 ];
@@ -78,7 +117,7 @@ const LEGAL_PERSON_BODY = {
   legalName: '  ACME SA DE CV  ',
   taxId: 'acm 800101 ab1',
   personType: 'LEGAL_PERSON',
-  invoicePurpose: 'g03',
+  invoiceUsageCode: 'g03',
   taxRegimeCode: '601',
   taxPostalCode: '06600',
 };
@@ -87,7 +126,7 @@ const NATURAL_PERSON_BODY = {
   legalName: 'ANA LÓPEZ PÉREZ',
   taxId: 'LOPA800101AB1',
   personType: 'NATURAL_PERSON',
-  invoicePurpose: 'G03',
+  invoiceUsageCode: 'G03',
   taxRegimeCode: '612',
   taxPostalCode: '01000',
 };
@@ -123,22 +162,30 @@ function scopesFromCatalog(
 /**
  * Datos fiscales de punta a punta por HTTP: prefijo, `ValidationPipe` global, permisos REALES
  * (`PermissionsGuard` → `AuthorizationService` → catálogo estático) y `BillingOwnerService` real.
- * Sólo las tablas van en memoria; las restricciones de Postgres las cubre
+ * Sólo las tablas van en memoria; las restricciones de Postgres y el `updated_at` real los cubre
  * `billing-tax-details-constraints.e2e-spec.ts`.
  */
 describe('Datos fiscales de facturación (e2e)', () => {
   let app: INestApplication;
   let profiles: InMemoryRepository<BillingProfileEntity>;
-  let taxDetails: InMemoryRepository<BillingTaxDetailsEntity> & {
-    merge: jest.Mock;
-  };
+  let taxDetails: InMemoryRepository<BillingTaxDetailsEntity>;
 
   beforeAll(async () => {
-    /** Ocupa el lugar de `JwtAuthGuard`: el usuario sale del header `x-test-user`. */
+    /**
+     * Ocupa el lugar de `JwtAuthGuard`: sin header `x-test-user` responde 401, como sin token; con
+     * él, deja ese usuario en la petición. Las rutas `/platform/` no usan JWT.
+     */
     class StubAuthGuard implements CanActivate {
       canActivate(context: ExecutionContext): boolean {
         const req = context.switchToHttp().getRequest();
-        req.user = { sub: req.headers['x-test-user'] ?? OWNER_USER_ID };
+        if (req.url.includes('/platform/')) {
+          return true;
+        }
+        const userId = req.headers['x-test-user'];
+        if (!userId) {
+          throw new UnauthorizedException();
+        }
+        req.user = { sub: userId };
         return true;
       }
     }
@@ -147,13 +194,21 @@ describe('Datos fiscales de facturación (e2e)', () => {
       ACCOUNTS as (AccountEntity & { id: string })[],
     );
     profiles = createInMemoryRepository<BillingProfileEntity>();
-    taxDetails = Object.assign(
-      createInMemoryRepository<BillingTaxDetailsEntity>(),
-      {
-        merge: jest.fn((entity: object, ...changes: object[]) =>
-          Object.assign(entity, ...changes),
-        ),
+    taxDetails = createInMemoryRepository<BillingTaxDetailsEntity>();
+    // El `UPDATE` real fija `updated_at = CURRENT_TIMESTAMP`; en memoria, la hora actual.
+    taxDetails.update.mockImplementation(
+      async (where: { id: string }, changes: Record<string, unknown>) => {
+        const row = taxDetails.rows.find((r) => r.id === where.id);
+        if (row) {
+          Object.assign(row, changes, { updatedAt: new Date() });
+        }
+        return { affected: row ? 1 : 0 };
       },
+    );
+    // El `INSERT` real llena las fechas por omisión.
+    const save = taxDetails.save.getMockImplementation()!;
+    taxDetails.save.mockImplementation(async (data: BillingTaxDetailsEntity) =>
+      save({ createdAt: new Date(), updatedAt: new Date(), ...data }),
     );
 
     const moduleFixture: TestingModule = await Test.createTestingModule({
@@ -164,7 +219,8 @@ describe('Datos fiscales de facturación (e2e)', () => {
       ],
       providers: [
         GetBillingTaxDetailsUseCase,
-        UpsertBillingTaxDetailsUseCase,
+        CreateBillingTaxDetailsUseCase,
+        ReplaceBillingTaxDetailsUseCase,
         GetBillingProfileTaxDetailsUseCase,
         BillingOwnerService,
         AuthorizationService,
@@ -225,11 +281,11 @@ describe('Datos fiscales de facturación (e2e)', () => {
    *
    * @example
    * ```ts
-   * await as('put', 'account-owner').send(body).expect(200);
+   * await as('post', 'account-owner').send(body).expect(201);
    * ```
    */
   function as(
-    method: 'get' | 'put',
+    method: 'get' | 'post' | 'put',
     accountId: string,
     userId = OWNER_USER_ID,
   ): request.Test {
@@ -239,11 +295,30 @@ describe('Datos fiscales de facturación (e2e)', () => {
       .set('x-test-user', userId);
   }
 
-  describe('captura y actualización', () => {
-    it('guarda los datos de una cuenta personal, normalizados', async () => {
-      const response = await as('put', 'account-personal')
-        .send(NATURAL_PERSON_BODY)
-        .expect(200);
+  /**
+   * Crea los datos fiscales de una cuenta como su dueño.
+   *
+   * @param accountId - Cuenta activa.
+   * @param body - Cuerpo del `POST`.
+   * @param userId - Usuario dueño de la cuenta.
+   * @returns La respuesta del `POST` (201).
+   *
+   * @example
+   * ```ts
+   * await seed('account-owner', LEGAL_PERSON_BODY);
+   * ```
+   */
+  async function seed(
+    accountId: string,
+    body: Record<string, unknown>,
+    userId = OWNER_USER_ID,
+  ): Promise<request.Response> {
+    return as('post', accountId, userId).send(body).expect(201);
+  }
+
+  describe('respuestas principales', () => {
+    it('POST crea los datos de una cuenta personal, normalizados (201)', async () => {
+      const response = await seed('account-personal', NATURAL_PERSON_BODY);
 
       expect(response.body.message).toBe(
         'Datos fiscales guardados correctamente',
@@ -252,38 +327,75 @@ describe('Datos fiscales de facturación (e2e)', () => {
         legalName: 'ANA LÓPEZ PÉREZ',
         taxId: 'LOPA800101AB1',
         personType: 'NATURAL_PERSON',
+        invoiceUsageCode: 'G03',
       });
-      expect(profiles.rows).toHaveLength(1);
       expect(profiles.rows[0]).toMatchObject({
         personalAccountId: 'account-personal',
         organizationId: null,
       });
     });
 
-    it('guarda los de una organización en su perfil, aparte del personal del mismo usuario', async () => {
-      await as('put', 'account-personal').send(NATURAL_PERSON_BODY).expect(200);
-      const response = await as('put', 'account-owner')
-        .send(LEGAL_PERSON_BODY)
-        .expect(200);
+    it('POST normaliza nombre, RFC y clave de uso', async () => {
+      const response = await seed('account-owner', LEGAL_PERSON_BODY);
 
       expect(response.body.data).toMatchObject({
         legalName: 'ACME SA DE CV',
         taxId: 'ACM800101AB1',
-        invoicePurpose: 'G03',
+        invoiceUsageCode: 'G03',
       });
-      expect(profiles.rows).toHaveLength(2);
-      expect(taxDetails.rows).toHaveLength(2);
-      const orgProfile = profiles.rows.find(
-        (p) => p.organizationId === ORGANIZATION_ID,
-      );
-      expect(response.body.data.billingProfileId).toBe(orgProfile?.id);
     });
 
-    it('actualiza el registro existente en vez de crear otro', async () => {
-      await as('put', 'account-owner').send(LEGAL_PERSON_BODY).expect(200);
+    it('GET devuelve lo capturado (200)', async () => {
+      const created = await seed('account-owner', LEGAL_PERSON_BODY);
+
+      const response = await as('get', 'account-owner').expect(200);
+
+      expect(response.body.data).toEqual(
+        expect.objectContaining({
+          id: created.body.data.id,
+          taxId: 'ACM800101AB1',
+        }),
+      );
+    });
+
+    it('GET responde 404 si no se han capturado, sin crear perfil', async () => {
+      await as('get', 'account-personal').expect(404);
+
+      expect(profiles.rows).toHaveLength(0);
+    });
+
+    it('GET responde 404 si el perfil existe pero no tiene datos fiscales', async () => {
+      profiles.rows.push({
+        id: 'profile-personal',
+        personalAccountId: 'account-personal',
+        organizationId: null,
+      } as BillingProfileEntity);
+
+      await as('get', 'account-personal').expect(404);
+    });
+
+    it('un segundo POST para el mismo perfil responde 409 y no toca el registro', async () => {
+      await seed('account-owner', LEGAL_PERSON_BODY);
+
+      const response = await as('post', 'account-owner')
+        .send({ ...LEGAL_PERSON_BODY, taxPostalCode: '64000' })
+        .expect(409);
+
+      expect(response.body.message).toMatch(/usa PUT/);
+      expect(taxDetails.rows).toHaveLength(1);
+      expect(taxDetails.rows[0].taxPostalCode).toBe('06600');
+    });
+
+    it('PUT reemplaza todos los campos y renueva updatedAt (200)', async () => {
+      const created = await seed('account-owner', LEGAL_PERSON_BODY);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+
       const response = await as('put', 'account-owner')
         .send({
-          ...LEGAL_PERSON_BODY,
+          legalName: 'ACME SERVICIOS SA DE CV',
+          taxId: 'ASE900215XY9',
+          personType: 'LEGAL_PERSON',
+          invoiceUsageCode: 'S01',
           taxRegimeCode: '626',
           taxPostalCode: '64000',
         })
@@ -292,36 +404,175 @@ describe('Datos fiscales de facturación (e2e)', () => {
       expect(response.body.message).toBe(
         'Datos fiscales actualizados correctamente',
       );
-      expect(taxDetails.rows).toHaveLength(1);
-      expect(taxDetails.rows[0]).toMatchObject({
+      expect(response.body.data).toMatchObject({
+        id: created.body.data.id,
+        legalName: 'ACME SERVICIOS SA DE CV',
+        taxId: 'ASE900215XY9',
+        invoiceUsageCode: 'S01',
         taxRegimeCode: '626',
         taxPostalCode: '64000',
       });
+      expect(new Date(response.body.data.updatedAt).getTime()).toBeGreaterThan(
+        new Date(created.body.data.updatedAt).getTime(),
+      );
+      expect(taxDetails.rows).toHaveLength(1);
     });
 
-    it('ignora campos que no son fiscales (id, billingProfileId)', async () => {
-      const response = await as('put', 'account-personal')
-        .send({ ...NATURAL_PERSON_BODY, id: 'otro', billingProfileId: 'ajeno' })
-        .expect(200);
+    it('PUT responde 404 si no hay datos que reemplazar, y no los crea', async () => {
+      await as('put', 'account-personal').send(NATURAL_PERSON_BODY).expect(404);
 
-      expect(response.body.data.id).not.toBe('otro');
-      expect(response.body.data.billingProfileId).toBe(profiles.rows[0].id);
-    });
-
-    it('GET responde null mientras no se capturan, y sin crear perfil', async () => {
-      const response = await as('get', 'account-personal').expect(200);
-
-      expect(response.body.data).toBeNull();
+      expect(taxDetails.rows).toHaveLength(0);
       expect(profiles.rows).toHaveLength(0);
     });
 
-    it('GET devuelve lo capturado al OWNER; un MEMBER sin BILLING.READ recibe 403', async () => {
-      await as('put', 'account-owner').send(LEGAL_PERSON_BODY).expect(200);
+    it('sin sesión responde 401', async () => {
+      await request(app.getHttpServer())
+        .get(ENDPOINT)
+        .set('X-Account-Id', 'account-owner')
+        .expect(401);
+      await request(app.getHttpServer())
+        .post(ENDPOINT)
+        .send(LEGAL_PERSON_BODY)
+        .expect(401);
+    });
+  });
 
-      const owner = await as('get', 'account-owner').expect(200);
-      expect(owner.body.data.taxId).toBe('ACM800101AB1');
+  describe('autorización', () => {
+    it.each([
+      ['OWNER', 'account-owner', OWNER_USER_ID],
+      ['ADMIN', 'account-admin', ADMIN_USER_ID],
+    ])(
+      'un %s (con BILLING.MANAGE y BILLING.READ) crea, consulta y reemplaza',
+      async (_role, accountId, userId) => {
+        await as('post', accountId, userId).send(LEGAL_PERSON_BODY).expect(201);
+        await as('get', accountId, userId).expect(200);
+        await as('put', accountId, userId).send(LEGAL_PERSON_BODY).expect(200);
+      },
+    );
+
+    it('el dueño de una cuenta personal tiene los dos permisos sobre ella', async () => {
+      await seed('account-personal', NATURAL_PERSON_BODY);
+      await as('get', 'account-personal').expect(200);
+      await as('put', 'account-personal').send(NATURAL_PERSON_BODY).expect(200);
+    });
+
+    it('un MEMBER (sin BILLING.*) recibe 403 en los tres métodos, aunque haya datos', async () => {
+      await seed('account-owner', LEGAL_PERSON_BODY);
 
       await as('get', 'account-member', MEMBER_USER_ID).expect(403);
+      await as('post', 'account-member', MEMBER_USER_ID)
+        .send(LEGAL_PERSON_BODY)
+        .expect(403);
+      await as('put', 'account-member', MEMBER_USER_ID)
+        .send({ ...LEGAL_PERSON_BODY, taxPostalCode: '64000' })
+        .expect(403);
+
+      expect(taxDetails.rows[0].taxPostalCode).toBe('06600');
+    });
+
+    it('una membresía inactiva recibe 403, aunque su rol sea OWNER', async () => {
+      await as('get', 'account-owner-inactive', MEMBER_USER_ID).expect(403);
+      await as('post', 'account-owner-inactive', MEMBER_USER_ID)
+        .send(LEGAL_PERSON_BODY)
+        .expect(403);
+    });
+
+    it('sin X-Account-Id responde 403', async () => {
+      await request(app.getHttpServer())
+        .get(ENDPOINT)
+        .set('x-test-user', OWNER_USER_ID)
+        .expect(403);
+    });
+
+    it('la autorización va antes que el 404: una cuenta inexistente recibe 403, no 404', async () => {
+      await as('get', 'account-que-no-existe').expect(403);
+      await as('put', 'account-que-no-existe')
+        .send(LEGAL_PERSON_BODY)
+        .expect(403);
+    });
+  });
+
+  describe('aislamiento entre cuentas', () => {
+    it('la cuenta personal y la organización del mismo usuario tienen registros separados', async () => {
+      await seed('account-personal', NATURAL_PERSON_BODY);
+      await seed('account-owner', LEGAL_PERSON_BODY);
+
+      const personal = await as('get', 'account-personal').expect(200);
+      const organization = await as('get', 'account-owner').expect(200);
+
+      expect(personal.body.data.taxId).toBe('LOPA800101AB1');
+      expect(organization.body.data.taxId).toBe('ACM800101AB1');
+      expect(personal.body.data.billingProfileId).not.toBe(
+        organization.body.data.billingProfileId,
+      );
+    });
+
+    it('los miembros de una organización comparten el mismo registro', async () => {
+      const created = await seed('account-owner', LEGAL_PERSON_BODY);
+
+      const admin = await as('get', 'account-admin', ADMIN_USER_ID).expect(200);
+
+      expect(admin.body.data.id).toBe(created.body.data.id);
+    });
+
+    it('nadie puede usar la cuenta de otro usuario: 403 para leer, crear o reemplazar', async () => {
+      await seed('account-other-personal', NATURAL_PERSON_BODY, OTHER_USER_ID);
+      await seed('account-other-owner', LEGAL_PERSON_BODY, OTHER_USER_ID);
+
+      for (const accountId of [
+        'account-other-personal',
+        'account-other-owner',
+      ]) {
+        await as('get', accountId).expect(403);
+        await as('post', accountId).send(LEGAL_PERSON_BODY).expect(403);
+        await as('put', accountId).send(LEGAL_PERSON_BODY).expect(403);
+      }
+      expect(taxDetails.rows).toHaveLength(2);
+    });
+
+    it('los datos de otra organización no se ven desde la propia, que sigue en 404', async () => {
+      await seed('account-other-owner', LEGAL_PERSON_BODY, OTHER_USER_ID);
+
+      await as('get', 'account-owner').expect(404);
+    });
+
+    it('billingProfileId, accountId u organizationId en el cuerpo se ignoran', async () => {
+      const other = await seed(
+        'account-other-owner',
+        LEGAL_PERSON_BODY,
+        OTHER_USER_ID,
+      );
+
+      const response = await as('post', 'account-personal')
+        .send({
+          ...NATURAL_PERSON_BODY,
+          billingProfileId: other.body.data.billingProfileId,
+          accountId: 'account-other-owner',
+          organizationId: OTHER_ORGANIZATION_ID,
+        })
+        .expect(201);
+
+      expect(response.body.data.billingProfileId).not.toBe(
+        other.body.data.billingProfileId,
+      );
+
+      await as('put', 'account-personal')
+        .send({
+          ...NATURAL_PERSON_BODY,
+          taxPostalCode: '64000',
+          billingProfileId: other.body.data.billingProfileId,
+        })
+        .expect(200);
+
+      const otherAfter = await as(
+        'get',
+        'account-other-owner',
+        OTHER_USER_ID,
+      ).expect(200);
+      expect(otherAfter.body.data).toMatchObject({
+        taxId: 'ACM800101AB1',
+        taxPostalCode: '06600',
+      });
     });
   });
 
@@ -334,11 +585,20 @@ describe('Datos fiscales de facturación (e2e)', () => {
       ],
       ['sin RFC', { taxId: undefined }, /RFC es obligatorio/],
       [
+        'sin tipo de persona',
+        { personType: undefined },
+        /NATURAL_PERSON o LEGAL_PERSON/,
+      ],
+      [
         'tipo de persona desconocido',
         { personType: 'COMPANY' },
         /NATURAL_PERSON o LEGAL_PERSON/,
       ],
-      ['sin uso de CFDI', { invoicePurpose: '' }, /uso de CFDI es obligatorio/],
+      [
+        'sin uso de CFDI',
+        { invoiceUsageCode: '' },
+        /uso de CFDI es obligatorio/,
+      ],
       [
         'sin régimen',
         { taxRegimeCode: undefined },
@@ -365,7 +625,7 @@ describe('Datos fiscales de facturación (e2e)', () => {
           taxId: 'XAXX010101000',
           personType: 'NATURAL_PERSON',
           taxRegimeCode: '616',
-          invoicePurpose: 'S01',
+          invoiceUsageCode: 'S01',
         },
         /RFC genéricos/,
       ],
@@ -387,70 +647,59 @@ describe('Datos fiscales de facturación (e2e)', () => {
       ],
       [
         'uso inexistente',
-        { invoicePurpose: 'Z99' },
+        { invoiceUsageCode: 'Z99' },
         /uso de CFDI Z99 no existe/,
       ],
       [
-        'uso de nómina (CN01) fuera del catálogo aplicable',
-        { invoicePurpose: 'CN01' },
+        'uso de nómina (CN01)',
+        { invoiceUsageCode: 'CN01' },
         /uso de CFDI CN01 no existe/,
       ],
       [
         'deducción personal en una moral',
-        { invoicePurpose: 'D01' },
+        { invoiceUsageCode: 'D01' },
         /uso de CFDI D01 no aplica a personas morales/,
       ],
     ];
 
     it.each(invalidCases)(
-      'rechaza %s con 400',
+      'POST rechaza %s con 400, sin crear perfil',
       async (_name, override, message) => {
-        const response = await as('put', 'account-owner')
+        const response = await as('post', 'account-owner')
           .send({ ...LEGAL_PERSON_BODY, ...override })
           .expect(400);
 
         expect(JSON.stringify(response.body.message)).toMatch(message);
         expect(taxDetails.rows).toHaveLength(0);
+        expect(profiles.rows).toHaveLength(0);
+      },
+    );
+
+    it.each(invalidCases)(
+      'PUT rechaza %s con 400 y conserva lo guardado',
+      async (_name, override, message) => {
+        await seed('account-owner', LEGAL_PERSON_BODY);
+
+        const response = await as('put', 'account-owner')
+          .send({ ...LEGAL_PERSON_BODY, ...override })
+          .expect(400);
+
+        expect(JSON.stringify(response.body.message)).toMatch(message);
+        expect(taxDetails.rows[0]).toMatchObject({
+          taxId: 'ACM800101AB1',
+          taxRegimeCode: '601',
+        });
       },
     );
 
     it('rechaza un uso que el régimen no admite (persona física 605 con G03)', async () => {
-      const response = await as('put', 'account-personal')
+      const response = await as('post', 'account-personal')
         .send({ ...NATURAL_PERSON_BODY, taxRegimeCode: '605' })
         .expect(400);
 
       expect(response.body.message).toMatch(
         /uso de CFDI G03 no está permitido para el régimen fiscal 605/,
       );
-    });
-
-    it('no crea el perfil de facturación cuando los datos se rechazan', async () => {
-      await as('put', 'account-personal')
-        .send({ ...NATURAL_PERSON_BODY, taxPostalCode: '1' })
-        .expect(400);
-
-      expect(profiles.rows).toHaveLength(0);
-    });
-  });
-
-  describe('permisos', () => {
-    it('un MEMBER no puede capturar los datos de la organización (sin BILLING.MANAGE)', async () => {
-      await as('put', 'account-member', MEMBER_USER_ID)
-        .send(LEGAL_PERSON_BODY)
-        .expect(403);
-
-      expect(taxDetails.rows).toHaveLength(0);
-    });
-
-    it('nadie usa una cuenta ajena: el MEMBER con la cuenta personal del OWNER recibe 403', async () => {
-      await as('put', 'account-personal', MEMBER_USER_ID)
-        .send(NATURAL_PERSON_BODY)
-        .expect(403);
-      await as('get', 'account-personal', MEMBER_USER_ID).expect(403);
-    });
-
-    it('sin cuenta activa responde 403', async () => {
-      await request(app.getHttpServer()).get(ENDPOINT).expect(403);
     });
   });
 
@@ -459,7 +708,7 @@ describe('Datos fiscales de facturación (e2e)', () => {
      * Petición del equipo interno a los datos fiscales de un perfil.
      *
      * @param billingProfileId - Perfil consultado.
-     * @param key - Llave en `x-api-key`; omitirla manda la petición sin llave.
+     * @param key - Llave en `x-api-key`; `null` manda la petición sin llave.
      * @returns La petición de supertest.
      *
      * @example
@@ -478,9 +727,7 @@ describe('Datos fiscales de facturación (e2e)', () => {
     }
 
     it('devuelve los datos y el propietario del perfil con la llave interna', async () => {
-      const saved = await as('put', 'account-owner')
-        .send(LEGAL_PERSON_BODY)
-        .expect(200);
+      const saved = await seed('account-owner', LEGAL_PERSON_BODY);
       const profileId = '0b8f4c2a-91d3-4f6e-8a57-3c2e1d9b7f10';
       // El repositorio en memoria no hace JOIN: se embebe el perfil como lo traería TypeORM.
       Object.assign(taxDetails.rows[0], {
@@ -496,10 +743,10 @@ describe('Datos fiscales de facturación (e2e)', () => {
       expect(response.body.data).toMatchObject({
         id: saved.body.data.id,
         taxId: 'ACM800101AB1',
+        invoiceUsageCode: 'G03',
         organizationId: ORGANIZATION_ID,
         personalAccountId: null,
       });
-      expect(response.body.data.billingProfile).toBeUndefined();
     });
 
     it('404 si el perfil no tiene datos fiscales', async () => {

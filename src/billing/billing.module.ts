@@ -46,7 +46,8 @@ import { BillingTaxDetailsEntity } from './tax-details/billing-tax-details.entit
 import { BillingTaxDetailsController } from './tax-details/billing-tax-details.controller';
 import { InternalBillingTaxDetailsController } from './tax-details/internal-billing-tax-details.controller';
 import { GetBillingTaxDetailsUseCase } from './tax-details/get-billing-tax-details.use-case';
-import { UpsertBillingTaxDetailsUseCase } from './tax-details/upsert-billing-tax-details.use-case';
+import { CreateBillingTaxDetailsUseCase } from './tax-details/create-billing-tax-details.use-case';
+import { ReplaceBillingTaxDetailsUseCase } from './tax-details/replace-billing-tax-details.use-case';
 import { GetBillingProfileTaxDetailsUseCase } from './tax-details/get-billing-profile-tax-details.use-case';
 
 /**
@@ -133,7 +134,8 @@ import { GetBillingProfileTaxDetailsUseCase } from './tax-details/get-billing-pr
     ReleaseExpiredCreditReservationsJob,
     // Datos fiscales: captura del cliente y consulta interna para facturar a mano.
     GetBillingTaxDetailsUseCase,
-    UpsertBillingTaxDetailsUseCase,
+    CreateBillingTaxDetailsUseCase,
+    ReplaceBillingTaxDetailsUseCase,
     GetBillingProfileTaxDetailsUseCase,
   ],
   exports: [
