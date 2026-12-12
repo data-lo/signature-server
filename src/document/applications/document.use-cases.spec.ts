@@ -2652,7 +2652,27 @@ describe('casos de uso de documentos', () => {
           undefined,
           TEST_GEOLOCATION,
         );
-        return document;
+        return Object.assign(document, { lastSigner: onlySigner });
+      }
+
+      /**
+       * Lo que hace la fase `UPDATING_EVIDENCE_PDF` del sellado (ver
+       * `RefreshSealedDocumentEvidenceService`): anexar la hoja al PDF firmado. Desde la historia
+       * "Mostrar la hoja de evidencia solo después del sellado" la hoja ya no se arma al firmar, así
+       * que su contenido se prueba aquí, con los firmantes tal como los dejó la firma real.
+       */
+      async function attachEvidenceSheet(
+        document: DocumentEntity,
+        signers: CollaboratorEntity[],
+      ) {
+        jest.clearAllMocks();
+        return service.attachSignaturesSheet(
+          document,
+          signers,
+          Buffer.from('pdf'),
+          'Firmante Uno',
+          null,
+        );
       }
 
       function uploadTo(bucket: BUCKET_TYPES_ENUM) {
@@ -2661,8 +2681,28 @@ describe('casos de uso de documentos', () => {
         );
       }
 
-      it('anexa la hoja al documento firmado y guarda el resultado en el bucket de finalizados', async () => {
+      /**
+       * Criterio 1: después de la última firma, el documento disponible contiene las firmas y no
+       * incluye una hoja de sellado vacía o pendiente.
+       */
+      it('al cerrar publica en finalizados el documento firmado, sin hoja de sellado', async () => {
         const document = await signLastSigner();
+
+        expect(
+          summaryDocumentService.generateSummaryPdf,
+        ).not.toHaveBeenCalled();
+        expect(documentSigningService.appendPdfPages).not.toHaveBeenCalled();
+
+        const finalizedUpload = uploadTo(BUCKET_TYPES_ENUM.FINALIZED_DOCUMENTS);
+        expect(finalizedUpload).toBeDefined();
+        expect(finalizedUpload![0].file).toEqual(Buffer.from('pdf'));
+        // Misma object key que el resto de las versiones: lo que cambia es el bucket.
+        expect(finalizedUpload![3]).toBe(document.objectKey);
+      });
+
+      it('la fase de evidencia anexa la hoja al documento firmado y la publica en finalizados', async () => {
+        const document = await signLastSigner();
+        await attachEvidenceSheet(document, [document.lastSigner]);
 
         expect(summaryDocumentService.generateSummaryPdf).toHaveBeenCalledTimes(
           1,
@@ -2754,6 +2794,7 @@ describe('casos de uso de documentos', () => {
             efirmaInput,
             TEST_GEOLOCATION,
           );
+          await attachEvidenceSheet(document, [signer]);
           return document;
         }
 
@@ -2810,6 +2851,7 @@ describe('casos de uso de documentos', () => {
 
       it('la hoja se genera con el hash firmado, el total de páginas y los datos de cada firmante', async () => {
         const document = await signLastSigner();
+        await attachEvidenceSheet(document, [document.lastSigner]);
 
         const [info, signers] =
           summaryDocumentService.generateSummaryPdf.mock.calls[0];
@@ -2839,9 +2881,13 @@ describe('casos de uso de documentos', () => {
         ]);
       });
 
-      it('si no se puede armar la versión final, el documento no queda firmado y la firma puede reintentarse', async () => {
-        documentSigningService.appendPdfPages.mockRejectedValue(
-          new Error('PDF corrupto'),
+      it('si no se puede publicar la versión firmada, el documento no queda firmado y la firma puede reintentarse', async () => {
+        minioService.uploadPdfAObject.mockImplementation(
+          async (_file: unknown, bucket: BUCKET_TYPES_ENUM) => {
+            if (bucket === BUCKET_TYPES_ENUM.FINALIZED_DOCUMENTS) {
+              throw new Error('MinIO caído');
+            }
+          },
         );
         const document = mockDocument();
         documentRepository.findOne.mockResolvedValue(document);
@@ -2853,29 +2899,59 @@ describe('casos de uso de documentos', () => {
         ).rejects.toThrow(/estampando el documento/i);
 
         expect(document.status).toBe(DOCUMENT_STATUS_ENUM.PENDING_SIGNATURE);
-        expect(uploadTo(BUCKET_TYPES_ENUM.FINALIZED_DOCUMENTS)).toBeUndefined();
+        expect(documentRepository.manager.transaction).not.toHaveBeenCalled();
       });
 
-      it('el usuario descarga la versión finalizada, no la del bucket de firmados', async () => {
-        documentRepository.findOne.mockResolvedValue(
-          mockDocument({ status: DOCUMENT_STATUS_ENUM.COMPLETED }),
-        );
+      /**
+       * Criterio 2: en `CERTIFICATION_PENDING` y `CERTIFICATION_FAILED` se descarga lo publicado al
+       * cerrar (el documento firmado sin hoja); en `COMPLETED`, lo que publicó el sellado. Es el
+       * mismo objeto de finalizados en los tres casos: lo que cambia es su contenido.
+       */
+      it.each([
+        DOCUMENT_STATUS_ENUM.CERTIFICATION_PENDING,
+        DOCUMENT_STATUS_ENUM.CERTIFICATION_FAILED,
+        DOCUMENT_STATUS_ENUM.COMPLETED,
+      ])(
+        'en %s el usuario descarga la versión publicada en finalizados, no la del bucket de firmados',
+        async (status) => {
+          documentRepository.findOne.mockResolvedValue(
+            mockDocument({ status }),
+          );
 
-        await service.getDocumentMinioURL('doc-1');
+          await service.getDocumentMinioURL('doc-1');
 
-        expect(minioService.getFile).toHaveBeenCalledWith(
-          'object-key-1',
-          BUCKET_TYPES_ENUM.FINALIZED_DOCUMENTS,
-        );
-      });
+          expect(minioService.getFile).toHaveBeenCalledWith(
+            'object-key-1',
+            BUCKET_TYPES_ENUM.FINALIZED_DOCUMENTS,
+          );
+        },
+      );
 
-      it('el correo de finalización adjunta la versión definitiva, la misma que se ve en la plataforma', async () => {
+      /**
+       * Criterio 4: el correo se manda al cerrar, antes del sellado, y adjunta lo que hay en
+       * finalizados en ese momento: el documento firmado sin hoja, publicado ANTES del envío.
+       */
+      it('el correo de finalización adjunta la versión firmada sin hoja, publicada antes del envío', async () => {
         await signLastSigner();
 
-        expect(minioService.getFileInBytesFormat).toHaveBeenCalledWith(
-          'object-key-1',
-          BUCKET_TYPES_ENUM.FINALIZED_DOCUMENTS,
-        );
+        const publishOrder =
+          minioService.uploadPdfAObject.mock.invocationCallOrder[
+            minioService.uploadPdfAObject.mock.calls.findIndex(
+              (call) => call[1] === BUCKET_TYPES_ENUM.FINALIZED_DOCUMENTS,
+            )
+          ];
+        const readIndex =
+          minioService.getFileInBytesFormat.mock.calls.findIndex(
+            (call) => call[1] === BUCKET_TYPES_ENUM.FINALIZED_DOCUMENTS,
+          );
+        expect(readIndex).toBeGreaterThanOrEqual(0);
+        expect(
+          minioService.getFileInBytesFormat.mock.invocationCallOrder[readIndex],
+        ).toBeGreaterThan(publishOrder);
+        expect(
+          uploadTo(BUCKET_TYPES_ENUM.FINALIZED_DOCUMENTS)![0].file,
+        ).toEqual(Buffer.from('pdf'));
+        expect(documentSigningService.appendPdfPages).not.toHaveBeenCalled();
       });
     });
 
@@ -3091,18 +3167,15 @@ describe('casos de uso de documentos', () => {
 
       // Se afirma sobre TODAS las operaciones del servicio de firmado, no sobre la ausencia de
       // una en particular: así, si alguien reintroduce un estampado de texto (el nombre u otro
-      // dato) con cualquier nombre de método, este test lo detecta. `appendPdfPages` sí se espera
-      // aquí: como este firmante es el único, la firma completa el documento y dispara
-      // `attachSignaturesSheet` (anexar la hoja de información de firmas) — no es un estampado de
-      // texto sobre el PDF firmado, sino la concatenación de la hoja ya generada aparte.
+      // dato) con cualquier nombre de método, este test lo detecta. Aunque este firmante completa
+      // el documento, tampoco se espera `appendPdfPages`: la hoja de evidencia ya no se anexa al
+      // cerrar, sino cuando el sellado genera las constancias (historia "Mostrar la hoja de
+      // evidencia solo después del sellado").
       const invokedOperations = Object.entries(documentSigningService)
         .filter(([, mock]) => mock.mock.calls.length > 0)
         .map(([name]) => name)
         .sort();
-      expect(invokedOperations).toEqual([
-        'appendPdfPages',
-        'mergeSignatureIntoPdf',
-      ]);
+      expect(invokedOperations).toEqual(['mergeSignatureIntoPdf']);
       expect(
         documentSigningService.mergeSignatureIntoPdf,
       ).toHaveBeenCalledTimes(1);

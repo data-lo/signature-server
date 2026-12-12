@@ -4,7 +4,7 @@ Guía interna para quien despliega, diagnostica o recupera el sellado de documen
 
 ## Qué hace
 
-Cuando firma el último firmante, el cierre del documento **no** llama al SAT ni a Seal Service. Registra un trabajo en `document_sealing_jobs`, en la misma transacción que deja el documento en `CERTIFICATION_PENDING` (o `CERTIFICATION_FAILED` si el trabajo nace bloqueado), y arma la hoja de evidencia sin constancia. Un worker hace el resto:
+Cuando firma el último firmante, el cierre del documento **no** llama al SAT ni a Seal Service. Registra un trabajo en `document_sealing_jobs`, en la misma transacción que deja el documento en `CERTIFICATION_PENDING` (o `CERTIFICATION_FAILED` si el trabajo nace bloqueado), y publica en `finalized_documents` **sólo el documento con las firmas**, sin hoja de evidencia. Esa versión es la que se consulta, se descarga y se adjunta en el correo de finalización mientras el documento está en `CERTIFICATION_PENDING` o `CERTIFICATION_FAILED`; su SHA-256 queda en `document_final_digests` (`DOCUMENT_CLOSED`) y sigue verificando después. Un documento sin contrato de sellado (una mezcla de tipos de firma) termina en `COMPLETED` y se publica con la hoja al cerrar. Un worker hace el resto:
 
 ```text
 cierre ──► document_sealing_jobs (PENDING)
@@ -17,7 +17,7 @@ cierre ──► document_sealing_jobs (PENDING)
 
 - **VERIFYING_OCSP** (firma avanzada): consulta al SAT el OCSP de cada firmante que no lo tiene (o que tiene `unknown`) con el certificado público guardado. Guarda cada respuesta en cuanto llega, exige `good` para todos y congela el payload en el bucket privado `sealing-requests`.
 - **GENERATING_SEAL**: envía el payload congelado a Seal Service con `Idempotency-Key: signature-server:document:<documentId>:v1` y guarda la constancia en `document_seals`. La firma simple empieza aquí: su payload se congela al cerrar el documento.
-- **UPDATING_EVIDENCE_PDF**: lee el PDF de `signed_documents` (sin hoja), comprueba que conserve `signed_hash`, anexa la hoja con la constancia y publica en `finalized_documents`. Repetirlo no acumula hojas.
+- **UPDATING_EVIDENCE_PDF**: lee el PDF de `signed_documents` (sin hoja), comprueba que conserve `signed_hash`, anexa la hoja de evidencia con la constancia y publica en `finalized_documents` en el lugar de la versión del cierre; su SHA-256 se agrega al historial (`EVIDENCE_UPDATED`). Repetirlo no acumula hojas.
 - **Cierre**: una transacción condicionada al lease deja el trabajo `COMPLETED` y limpia `documents.sealing_pending_at`.
 
 Nunca se vuelve a firmar el documento, no cambia `signed_hash` y no se piden credenciales de e.firma: el OCSP sólo necesita el certificado público.

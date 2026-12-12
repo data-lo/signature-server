@@ -160,8 +160,10 @@ export class DocumentService {
     // de firmas— y no la copia de `signed_documents`, que existe solo como insumo interno del
     // `signedHash` (ver `attachSignaturesSheet`). CANCELLATION_PENDING es un estado posterior a la
     // firma, así que muestra esa misma versión mientras se resuelve la solicitud de cancelación.
-    // Los tres estados con todas las firmas sirven el PDF final, termine o no la certificación:
-    // el worker sólo reemplaza esa versión por otra con la constancia impresa.
+    // Los tres estados con todas las firmas sirven el PDF final, termine o no la certificación.
+    // Mientras se certifica (`CERTIFICATION_PENDING`/`CERTIFICATION_FAILED`) ese objeto es el
+    // documento firmado SIN hoja; al terminar el sellado el worker lo reemplaza por la versión con
+    // la hoja de evidencia y las constancias (ver `finalizeSignedDocument`).
     [DOCUMENT_STATUS_ENUM.CERTIFICATION_PENDING]:
       BUCKET_TYPES_ENUM.FINALIZED_DOCUMENTS,
     [DOCUMENT_STATUS_ENUM.CERTIFICATION_FAILED]:
@@ -1091,14 +1093,22 @@ export class DocumentService {
   }
 
   /**
-   * Cierra un documento cuando firma el último firmante: estampa las firmas, guarda el PDF firmado
-   * y su versión final con la hoja de evidencia, y deja el sellado registrado como trabajo
+   * Cierra un documento cuando firma el último firmante: estampa las firmas, guarda el PDF firmado,
+   * publica la versión disponible para consulta y deja el sellado registrado como trabajo
    * persistente en `document_sealing_jobs`.
    *
    * **Sin llamadas al SAT ni a Seal Service.** El sellado ya no ocurre durante la firma: lo ejecuta
    * un worker a partir del trabajo, así que un SAT o un Seal Service caídos, o un reinicio del
-   * servidor, ya no dejan documentos sin constancia. La hoja se arma ahora sin constancia; el
-   * worker la regenera con ella en la fase `UPDATING_EVIDENCE_PDF`.
+   * servidor, ya no dejan documentos sin constancia.
+   *
+   * **Qué se publica** (historia "Mostrar la hoja de evidencia solo después del sellado"):
+   * - Con contrato de sellado, SÓLO el documento con las firmas (`publishSignedDocumentAsFinal`),
+   *   sin hoja: una hoja de sellado vacía o «pendiente» no acredita nada y quedaba en el archivo
+   *   que se descargaba y se mandaba por correo. Es la versión que se sirve mientras el documento
+   *   está en `CERTIFICATION_PENDING` o `CERTIFICATION_FAILED`; el worker la reemplaza por la que
+   *   lleva la hoja de evidencia y las constancias en la fase `UPDATING_EVIDENCE_PDF`.
+   * - Sin contrato (p. ej. una mezcla de tipos de firma) no va a haber constancia que esperar: el
+   *   documento queda `COMPLETED` y se publica con la hoja de evidencia, como siempre.
    *
    * **Orden.** Primero todo lo que habla con MinIO (estampado, PDF firmado, versión final y, en
    * firma simple, el payload congelado), fuera de cualquier transacción. Después, UNA transacción
@@ -1106,8 +1116,9 @@ export class DocumentService {
    * - la evidencia definitiva del último firmante (geolocalización, IP y, en FIEL, su firma
    *   avanzada), para que el worker la encuentre en cuanto el trabajo exista;
    * - el documento en `CERTIFICATION_PENDING` (o `CERTIFICATION_FAILED` si el trabajo nació
-   *   bloqueado) si requiere certificación, o en `COMPLETED` si no; con `signed_hash`, `final_document_digest` (SHA-256 del PDF final
-   *   publicado), `signed_at` y la marca compatible
+   *   bloqueado) si requiere certificación, o en `COMPLETED` si no; con `signed_hash`,
+   *   `final_document_digest` (SHA-256 de la versión publicada, con o sin hoja), `signed_at` y la
+   *   marca compatible
    *   `sealing_pending_at` mientras el trabajo esté pendiente;
    * - el consumo de las reservas biométricas;
    * - el trabajo de sellado, si el documento tiene contrato (ver `resolveSealingType`).
@@ -1165,17 +1176,24 @@ export class DocumentService {
         await this.hashService.generateFileHash(documentBuffer);
       document.signedAt = new Date();
 
-      // Hoja inicial, sin constancia: la imprime el worker cuando la obtiene. Se arma ANTES de la
-      // transacción porque sube a MinIO, y si falla el documento no se cierra. Su SHA-256 se guarda
-      // en la misma transacción que cierra el documento: no hay documento cerrado sin la
-      // huella del PDF final que se publicó.
-      document.finalDocumentDigest = await this.attachSignaturesSheet(
-        document,
-        signerCollaborators,
-        documentBuffer,
-        signerNames,
-        null,
-      );
+      // Con sellado pendiente se publica sólo el documento firmado: la hoja de evidencia llega con
+      // las constancias (fase `UPDATING_EVIDENCE_PDF`). Sin contrato de sellado no hay constancia
+      // que esperar y se anexa la hoja ya. Se publica ANTES de la transacción porque sube a MinIO,
+      // y si falla el documento no se cierra. Su SHA-256 se guarda en la misma transacción que
+      // cierra el documento: no hay documento cerrado sin la huella de la versión publicada.
+      document.finalDocumentDigest = sealType
+        ? await this.publishSignedDocumentAsFinal(
+            document,
+            documentBuffer,
+            signerNames,
+          )
+        : await this.attachSignaturesSheet(
+            document,
+            signerCollaborators,
+            documentBuffer,
+            signerNames,
+            null,
+          );
 
       let blocker: SealingJobBlocker | null = null;
       if (sealType === SEALING_TYPE_ENUM.SIMPLE) {
@@ -1225,8 +1243,9 @@ export class DocumentService {
           }
 
           await manager.getRepository(DocumentEntity).save(document);
-          // Historial de versiones del PDF final: ésta es la que se adjunta en el correo de
-          // finalización, y tiene que seguir verificando cuando el sellado publique la siguiente.
+          // Historial de versiones del PDF final: ésta (con sellado pendiente, la firmada sin hoja)
+          // es la que se adjunta en el correo de finalización, y tiene que seguir verificando
+          // cuando el sellado publique la que lleva la hoja de evidencia.
           await recordFinalDocumentDigest(
             manager,
             document.id,
@@ -1487,9 +1506,54 @@ export class DocumentService {
   }
 
   /**
+   * Publica el documento firmado, SIN hoja de evidencia, como versión disponible en el bucket de
+   * documentos finalizados (historia "Mostrar la hoja de evidencia solo después del sellado").
+   *
+   * Es la versión que se consulta, se descarga y se adjunta en el correo de finalización mientras
+   * el sellado está pendiente o requiere atención. Usa la misma ruta (`objectKey`) que la versión
+   * con la hoja, así que todo lo que lee `finalized_documents` según el estado del documento sirve
+   * ésta sin cambios, y la fase `UPDATING_EVIDENCE_PDF` del sellado la reemplaza en su lugar.
+   *
+   * Los bytes son los mismos de `signed_documents` (los del `signedHash`); la huella se calcula
+   * sobre lo que se sube, igual que en `attachSignaturesSheet`, para que `final_document_digest`
+   * describa siempre el objeto publicado.
+   *
+   * @param document - Documento que se está cerrando.
+   * @param signedDocument - PDF con las firmas estampadas.
+   * @param signerNames - Nombres para los metadatos del objeto.
+   * @returns El SHA-256 hex (64 caracteres) de la versión publicada.
+   *
+   * @throws {Error} Si MinIO rechaza la subida; el documento no se cierra.
+   *
+   * @example
+   * ```ts
+   * document.finalDocumentDigest = await this.publishSignedDocumentAsFinal(document, pdf, names);
+   * ```
+   */
+  async publishSignedDocumentAsFinal(
+    document: DocumentEntity,
+    signedDocument: Buffer,
+    signerNames: string,
+  ): Promise<string> {
+    await this.minioService.uploadPdfAObject(
+      {
+        file: signedDocument,
+        name: document.fileName,
+        mimetype: 'application/pdf',
+      },
+      BUCKET_TYPES_ENUM.FINALIZED_DOCUMENTS,
+      signerNames,
+      document.objectKey,
+    );
+
+    return computeFinalDocumentDigest(signedDocument);
+  }
+
+  /**
    * Anexa la hoja de información de firmas al documento firmado y guarda ese resultado en el
    * bucket de documentos finalizados (historia "Anexar hoja existente de información de firmas al
-   * documento final"). Esa copia es la versión definitiva: la única que el usuario ve y descarga.
+   * documento final"). Esa copia es la versión definitiva que el usuario ve y descarga; con
+   * sellado, se publica cuando hay constancia (antes se sirve la de `publishSignedDocumentAsFinal`).
    *
    * Cada tipo de firma tiene su propia hoja (historia "Crear hoja de evidencia específica para
    * firma avanzada"): `SummaryDocumentService` para la firma simple y
@@ -1704,9 +1768,10 @@ export class DocumentService {
     });
     const creator = await this.userService.findOne(document.createdBy);
 
-    // Se adjunta la versión definitiva (documento + hoja de firmas), no la de `signed_documents`:
-    // el correo de finalización es, para la mayoría de los colaboradores, la única copia que van a
-    // conservar, así que tiene que ser exactamente la misma que verían en la plataforma.
+    // Se adjunta la versión publicada en `finalized_documents`, la misma que verían en la
+    // plataforma: el correo de finalización es, para la mayoría de los colaboradores, la única
+    // copia que van a conservar. Antes del sellado es el documento firmado sin hoja; su huella
+    // queda en `document_final_digests` y sigue verificando después del sellado.
     const signedBuffer = await this.minioService.getFileInBytesFormat(
       document.objectKey,
       BUCKET_TYPES_ENUM.FINALIZED_DOCUMENTS,
