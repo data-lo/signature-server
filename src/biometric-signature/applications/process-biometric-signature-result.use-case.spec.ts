@@ -1,8 +1,15 @@
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Logger,
+} from '@nestjs/common';
 import { COLLABORATOR_STATUS_ENUM } from 'src/document/enum/collaborator-status.enum';
 import { DOCUMENT_STATUS_ENUM } from 'src/document/enum/document-status.enum';
 import { BIOMETRIC_SIGNATURE_ATTEMPT_STATUS_ENUM } from '../enums/biometric-signature-attempt-status.enum';
-import { ProcessBiometricSignatureResultUseCase } from './process-biometric-signature-result.use-case';
+import {
+  ProcessBiometricSignatureResultUseCase,
+  summarizeDecision,
+} from './process-biometric-signature-result.use-case';
 
 const APPROVED_DECISION = {
   liveness_checks: [
@@ -405,6 +412,44 @@ describe('ProcessBiometricSignatureResultUseCase', () => {
       await run({ status: 'In Progress', decision: undefined });
 
       expect(attemptRepository.update).not.toHaveBeenCalled();
+    });
+  });
+  describe('log del cierre sin firma', () => {
+    it('registra intento, documento, colaborador, sesión, motivo y el estado de cada prueba', async () => {
+      const warn = jest
+        .spyOn(Logger.prototype, 'warn')
+        .mockImplementation(() => undefined);
+      attempt.providerSessionId = 'didit-1';
+
+      await run({
+        decision: {
+          liveness_checks: [{ status: 'Approved', score: 97 }],
+          face_matches: [],
+        },
+      });
+
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringMatching(
+          /Intento biométrico a-1 cerrado en FAILED \(documento d-1, colaborador c-1, sesión Didit didit-1\): .*face match.*Veredicto: sesión=Approved; vida=\[Approved\]; rostro=\[\]/,
+        ),
+      );
+      warn.mockRestore();
+    });
+
+    it('el resumen del veredicto no incluye puntajes ni imágenes', () => {
+      const summary = summarizeDecision({
+        sessionStatus: 'Declined',
+        livenessChecks: [
+          { status: 'Declined', score: 12, method: 'ACTIVE_3D' },
+        ],
+        faceMatches: [],
+        idVerifications: [{ status: null, score: null, method: null }],
+      });
+
+      expect(summary).toBe(
+        'sesión=Declined; vida=[Declined]; rostro=[]; identificación=[¿?]',
+      );
+      expect(summary).not.toContain('12');
     });
   });
 });

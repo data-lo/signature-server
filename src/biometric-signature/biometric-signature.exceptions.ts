@@ -1,8 +1,27 @@
 import {
   ForbiddenException,
+  ServiceUnavailableException,
   UnauthorizedException,
   UnprocessableEntityException,
 } from '@nestjs/common';
+
+/**
+ * Único mensaje que ve el firmante cuando la validación biométrica falla por cualquier motivo del
+ * proveedor (no se pudo abrir la sesión, Didit la rechazó, faltó una prueba, la firma no pudo
+ * registrarse…). El detalle técnico va sólo al log del backend y a `failure_reason`.
+ */
+export const BIOMETRIC_VALIDATION_FAILED_MESSAGE =
+  'No se pudo completar la validación de identidad y prueba de vida';
+
+/**
+ * La sesión biométrica no pudo abrirse con Didit. Se responde con el mensaje genérico; el error
+ * real queda en el log del lanzador.
+ */
+export class BiometricValidationFailedException extends ServiceUnavailableException {
+  constructor() {
+    super(BIOMETRIC_VALIDATION_FAILED_MESSAGE);
+  }
+}
 
 /**
  * El firmante con cuenta no tiene una identidad Didit aprobada contra la cual comparar su rostro.

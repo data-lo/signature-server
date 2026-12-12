@@ -40,6 +40,33 @@ const DIDIT_STATUS_MAP: Record<
   kycexpired: BIOMETRIC_SIGNATURE_ATTEMPT_STATUS_ENUM.EXPIRED,
 };
 
+/**
+ * Resume el veredicto para el log: el estado de cada prueba tal como lo reportó Didit, sin
+ * imágenes ni datos personales.
+ *
+ * @param decision - Veredicto ya reducido.
+ * @returns Texto como `sesión=Declined; vida=[Declined]; rostro=[]; identificación=[]`.
+ *
+ * @throws Nada.
+ *
+ * @example
+ * ```ts
+ * summarizeDecision(evidence); // 'sesión=Approved; vida=[Approved]; rostro=[]; identificación=[Approved]'
+ * ```
+ */
+export function summarizeDecision(
+  decision: ReturnType<typeof toBiometricDecisionEvidence>,
+): string {
+  const statuses = (checks: { status: string | null }[]) =>
+    `[${checks.map((check) => check.status ?? '¿?').join(', ')}]`;
+  return [
+    `sesión=${decision.sessionStatus ?? '¿?'}`,
+    `vida=${statuses(decision.livenessChecks)}`,
+    `rostro=${statuses(decision.faceMatches)}`,
+    `identificación=${statuses(decision.idVerifications)}`,
+  ].join('; ');
+}
+
 /** Motivo que queda en `failure_reason` para cada desenlace negativo de Didit. */
 const FAILURE_REASONS: Partial<
   Record<BIOMETRIC_SIGNATURE_ATTEMPT_STATUS_ENUM, string>
@@ -62,7 +89,9 @@ const FAILURE_REASONS: Partial<
  *
  * El webhook es la única fuente de verdad: ni el regreso del navegador desde Didit ni ninguna
  * llamada del frontend aprueban un intento. El veredicto se guarda reducido (ver
- * `toBiometricDecisionEvidence`) y nunca se registra en logs.
+ * `toBiometricDecisionEvidence`) y nunca se registra en logs: al cerrar un intento sin firma sólo
+ * se registra el estado de cada prueba (`summarizeDecision`), sin puntajes, imágenes ni datos
+ * personales.
  */
 @Injectable()
 export class ProcessBiometricSignatureResultUseCase {
@@ -273,7 +302,9 @@ export class ProcessBiometricSignatureResultUseCase {
       }
 
       const reason = `La biometría se aprobó, pero no se pudo registrar la firma: ${error.message}`;
-      this.logger.warn(`Intento ${attempt.id}: ${reason}`);
+      this.logger.warn(
+        `Intento biométrico ${attempt.id} (documento ${attempt.documentId}, colaborador ${attempt.collaboratorId}): ${reason}`,
+      );
       await this.attemptRepository.update(attempt.id, {
         status: BIOMETRIC_SIGNATURE_ATTEMPT_STATUS_ENUM.FAILED,
         failureReason: reason,
@@ -471,6 +502,13 @@ export class ProcessBiometricSignatureResultUseCase {
 
     // Sólo quien cerró el intento libera su crédito; una entrega perdedora no tiene nada que hacer.
     if (closed.affected === 1) {
+      /**
+       * El firmante sólo ve "No se pudo completar la validación de identidad y prueba de vida";
+       * aquí queda el porqué, con lo necesario para buscarlo en Didit.
+       */
+      this.logger.warn(
+        `Intento biométrico ${attempt.id} cerrado en ${status} (documento ${attempt.documentId}, colaborador ${attempt.collaboratorId}, sesión Didit ${attempt.providerSessionId ?? '¿?'}): ${fields.failureReason ?? 'sin motivo'}. Veredicto: ${summarizeDecision(fields.decision)}`,
+      );
       await this.releaseCredits(attempt.id, `DIDIT_${status}`);
     }
   }

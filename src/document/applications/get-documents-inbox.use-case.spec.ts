@@ -9,6 +9,7 @@ import { PERMISSION_SCOPE_ENUM } from 'src/roles/enums/permission-scope.enum';
 import { UserService } from 'src/user/user.service';
 
 import {
+  AWAITING_SIGNATURE_DOCUMENT_STATUSES,
   GetDocumentsUseCase,
   PENDING_DOCUMENT_STATUSES,
 } from './get-documents.use-case';
@@ -162,7 +163,7 @@ describe('GetDocumentsUseCase — bandeja', () => {
 
   describe('vista "Pendientes de mi firma"', () => {
     /** Sólo firmantes: revisores y testigos no tienen una firma pendiente. */
-    it('exige ser FIRMANTE con la firma pendiente y el documento abierto a firma', async () => {
+    it('exige ser FIRMANTE con la firma pendiente y el documento esperando firmas', async () => {
       const { qb, response } = list({
         view: DOCUMENT_VIEW_ENUM.REQUIRES_MY_SIGNATURE,
       });
@@ -170,8 +171,8 @@ describe('GetDocumentsUseCase — bandeja', () => {
 
       const conditions = plainCalls(qb);
       expect(conditions).toContainEqual([
-        'document.status = :pendingStatus',
-        { pendingStatus: DOCUMENT_STATUS_ENUM.PENDING_SIGNATURE },
+        'document.status IN (:...awaitingSignatureStatuses)',
+        { awaitingSignatureStatuses: AWAITING_SIGNATURE_DOCUMENT_STATUSES },
       ]);
       const collaborator = conditions.find(([condition]) =>
         condition.includes('FROM collaborators c'),
@@ -184,9 +185,31 @@ describe('GetDocumentsUseCase — bandeja', () => {
         callerEmail: 'ana@correo.com',
       });
     });
+
+    /**
+     * Criterio 3: aparece aunque todavía no sea su turno. Ni la consulta mira el orden de firma
+     * ni deja fuera los que esperan la aprobación del revisor.
+     */
+    it('no exige que sea el turno del usuario', async () => {
+      const { qb, response } = list({
+        view: DOCUMENT_VIEW_ENUM.REQUIRES_MY_SIGNATURE,
+      });
+      await response;
+
+      expect([...AWAITING_SIGNATURE_DOCUMENT_STATUSES].sort()).toEqual(
+        [
+          DOCUMENT_STATUS_ENUM.PENDING_APPROVAL,
+          DOCUMENT_STATUS_ENUM.PENDING_SIGNATURE,
+        ].sort(),
+      );
+      const sql = plainCalls(qb)
+        .map(([condition]) => condition)
+        .join('\n');
+      expect(sql).not.toMatch(/order|turn/i);
+    });
   });
 
-  describe('vista "Pendientes"', () => {
+  describe('vista "En proceso"', () => {
     it('lista sólo documentos pendientes', async () => {
       const { qb, response } = list({ view: DOCUMENT_VIEW_ENUM.PENDING });
       await response;
@@ -243,6 +266,38 @@ describe('GetDocumentsUseCase — bandeja', () => {
       });
     });
 
+    /**
+     * Criterios 1, 2 y 4: queda lo que ya firmé o donde participo sin firmar; lo que todavía
+     * espera mi firma se excluye con la MISMA subconsulta que usa "Pendientes de firma", así que
+     * al firmar el documento cambia de pestaña y nunca está en las dos.
+     */
+    it('excluye los documentos que todavía esperan la firma del usuario', async () => {
+      const pending = list({ view: DOCUMENT_VIEW_ENUM.PENDING });
+      await pending.response;
+      const exclusion = plainCalls(pending.qb).find(([condition]) =>
+        condition.trimStart().startsWith('NOT ('),
+      );
+
+      const mine = list({ view: DOCUMENT_VIEW_ENUM.REQUIRES_MY_SIGNATURE });
+      await mine.response;
+      const subquery = plainCalls(mine.qb).find(([condition]) =>
+        condition.includes('FROM collaborators c'),
+      );
+
+      expect(exclusion).toBeDefined();
+      expect(exclusion![0]).toContain(
+        'document.status IN (:...awaitingSignatureStatuses)',
+      );
+      const sharedSubquery = subquery![0]
+        .replace(/^document\.id IN \(/, '')
+        .replace(/\)$/, '');
+      expect(exclusion![0]).toContain(sharedSubquery);
+      expect(exclusion![1]).toEqual({
+        awaitingSignatureStatuses: AWAITING_SIGNATURE_DOCUMENT_STATUSES,
+        ...subquery![1],
+      });
+    });
+
     it('se combina con estados, búsqueda y "Creados por mí"', async () => {
       const { qb, response } = list({
         view: DOCUMENT_VIEW_ENUM.PENDING,
@@ -288,7 +343,7 @@ describe('GetDocumentsUseCase — bandeja', () => {
       );
       expect(call?.[1]).toEqual({ creatorUserId: 'user-1' });
       expect(plainCalls(qb).map(([condition]) => condition)).toContain(
-        'document.status = :signedStatus',
+        'document.status IN (:...fullySignedStatuses)',
       );
     });
   });
