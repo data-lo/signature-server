@@ -18,6 +18,12 @@ export const DEFAULT_IDENTITY_DOCUMENTS_BUCKET = 'identity-documents';
 export const DEFAULT_SEALING_REQUESTS_BUCKET = 'sealing-requests';
 
 /**
+ * Bucket privado de los XML de auditoría cuando `MINIO_AUDIT_RECORDS_BUCKET` no está definido. El
+ * nombre definitivo está pendiente: se fija por entorno sin tocar el código.
+ */
+export const DEFAULT_AUDIT_RECORDS_BUCKET = 'audit-records';
+
+/**
  * Los metadatos de un objeto viajan como cabeceras HTTP `x-amz-meta-*`, que solo admiten ASCII
  * imprimible. Un nombre como "José Pérez" se enviaría en latin1 y llegaría corrupto, y un
  * carácter fuera de latin1 (una comilla tipográfica pegada desde Word, por ejemplo) haría que
@@ -46,6 +52,7 @@ export class MinioService {
   MINIO_SIGNATURE_IMAGES_BUCKET: any;
   MINIO_IDENTITY_DOCUMENTS_BUCKET: string;
   MINIO_SEALING_REQUESTS_BUCKET: string;
+  MINIO_AUDIT_RECORDS_BUCKET: string;
 
   MINIO_HOST: any;
   MINIO_PORT: any;
@@ -157,6 +164,8 @@ export class MinioService {
     this.MINIO_SEALING_REQUESTS_BUCKET =
       process.env.MINIO_SEALING_REQUESTS_BUCKET ||
       DEFAULT_SEALING_REQUESTS_BUCKET;
+    this.MINIO_AUDIT_RECORDS_BUCKET =
+      process.env.MINIO_AUDIT_RECORDS_BUCKET || DEFAULT_AUDIT_RECORDS_BUCKET;
     this.MINIO_HOST = process.env.MINIO_HOST;
     this.MINIO_PORT = process.env.MINIO_PORT;
     this.MINIO_API = process.env.MINIO_API;
@@ -228,6 +237,8 @@ export class MinioService {
         return this.MINIO_IDENTITY_DOCUMENTS_BUCKET;
       case BUCKET_TYPES_ENUM.SEALING_REQUESTS:
         return this.MINIO_SEALING_REQUESTS_BUCKET;
+      case BUCKET_TYPES_ENUM.AUDIT_RECORDS:
+        return this.MINIO_AUDIT_RECORDS_BUCKET;
       default:
         throw new Error('Tipo de bucket no reconocido');
     }
@@ -320,6 +331,52 @@ export class MinioService {
       throw new Error(
         `No se pudo leer un objeto sensible de MinIO (${this.describeMinioError(error)}).`,
       );
+    }
+  }
+
+  /**
+   * Como `getSensitiveObject`, pero un objeto (o un bucket) que no existe no es un error: responde
+   * `null`. Lo usa quien tiene que decidir entre servir lo guardado o generarlo —la descarga del XML
+   * de auditoría y su reintento en el sellado—, donde «todavía no se guardó» es un caso normal y
+   * cualquier otro fallo de MinIO sí debe propagarse.
+   *
+   * @param bucketType - Bucket privado de origen.
+   * @param objectKey - Llave interna del objeto.
+   * @returns Los bytes del objeto, o `null` si no existe.
+   *
+   * @throws {Error} Con un mensaje genérico y el código de MinIO, sin la llave, ante cualquier otro fallo.
+   *
+   * @example
+   * ```ts
+   * const xml = await minioService.findSensitiveObject(BUCKET_TYPES_ENUM.AUDIT_RECORDS, key);
+   * if (!xml) { ... }
+   * ```
+   */
+  async findSensitiveObject(
+    bucketType: BUCKET_TYPES_ENUM,
+    objectKey: string,
+  ): Promise<Buffer | null> {
+    const minioPrivateClient = this.getMinioPrivateClient();
+    const bucketName = this.getBucketByType(bucketType);
+
+    try {
+      const dataStream = await minioPrivateClient.getObject(
+        bucketName,
+        objectKey,
+      );
+
+      return await new Promise<Buffer>((resolve, reject) => {
+        const chunks: Buffer[] = [];
+        dataStream.on('data', (chunk: Buffer) => chunks.push(chunk));
+        dataStream.on('end', () => resolve(Buffer.concat(chunks)));
+        dataStream.on('error', reject);
+      });
+    } catch (error) {
+      const code = this.describeMinioError(error);
+      if (code === 'NoSuchKey' || code === 'NoSuchBucket') {
+        return null;
+      }
+      throw new Error(`No se pudo leer un objeto sensible de MinIO (${code}).`);
     }
   }
 

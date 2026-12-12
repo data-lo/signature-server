@@ -353,7 +353,10 @@ describe('Integración: cierre y sellado de la firma avanzada (FIEL)', () => {
         {
           provide: PdfSignatureService,
           useValue: {
-            mergeSignatureIntoPdf: jest.fn(),
+            // El PDF con las firmas estampadas: con sellado pendiente es lo que se publica al cerrar.
+            mergeSignatureIntoPdf: jest
+              .fn()
+              .mockResolvedValue(Buffer.from('pdf-firmado')),
             resolveRatioPosition: jest.fn(),
             getPdfPages: jest.fn(),
             stampRejectedWatermark: jest.fn(),
@@ -364,8 +367,8 @@ describe('Integración: cierre y sellado de la firma avanzada (FIEL)', () => {
           },
         },
         {
-          // La hoja de firmas se anexa dentro de la misma finalización que dispara el sellado
-          // (ver historia "Anexar hoja existente de información de firmas al documento final").
+          // La hoja de firmas ya no se anexa al cerrar: la publica el sellado junto con la constancia
+          // (historia "Mostrar la hoja de evidencia solo después del sellado").
           provide: SummaryDocumentService,
           useValue: {
             generateSummaryPdf: jest
@@ -496,7 +499,12 @@ describe('Integración: cierre y sellado de la firma avanzada (FIEL)', () => {
       expect(document.sealingPendingAt).toEqual(expect.any(Date));
     });
 
-    it('arma la hoja inicial sin constancia: la agrega el worker', async () => {
+    /**
+     * Historia "Mostrar la hoja de evidencia solo después del sellado": antes se armaba aquí una
+     * hoja con la constancia vacía. Ahora el cierre no genera hoja; la agrega el worker cuando hay
+     * constancia (fase `UPDATING_EVIDENCE_PDF`).
+     */
+    it('no arma la hoja de evidencia al cerrar: la agrega el worker con la constancia', async () => {
       documentRepository.findOne.mockResolvedValue(mockDocument());
       collaboratorRepository.find.mockResolvedValue([
         buildFielSigner({ userId: 'user-1' }),
@@ -509,9 +517,9 @@ describe('Integración: cierre y sellado de la firma avanzada (FIEL)', () => {
         TEST_GEOLOCATION,
       );
 
-      const [info] =
-        advancedSummaryDocumentService.generateAdvancedSummaryPdf.mock.calls[0];
-      expect(info.conservationRecord).toBeNull();
+      expect(
+        advancedSummaryDocumentService.generateAdvancedSummaryPdf,
+      ).not.toHaveBeenCalled();
     });
 
     it('guarda la firma avanzada del último firmante dentro de la transacción de cierre', async () => {

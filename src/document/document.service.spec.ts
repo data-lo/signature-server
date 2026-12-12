@@ -684,17 +684,45 @@ describe('DocumentService', () => {
       expect(digest).not.toBe(FINAL_DIGEST);
     });
 
+    /**
+     * Historias "Mostrar la hoja de evidencia solo después del sellado" y "Registrar evidencia para
+     * Verify al completar la certificación": con sellado pendiente se publica SÓLO el documento con
+     * las firmas, y su huella NO se registra (criterio 1: Verify no reconoce el PDF entregado antes
+     * del sellado). Ni `final_document_digest` ni el historial `document_final_digests`.
+     */
+    const SIGNED_PDF = Buffer.from('pdf-firmado');
+    const SIGNED_DIGEST = createHash('sha256').update(SIGNED_PDF).digest('hex');
+
     it.each([
       ['firma avanzada', SIGNATURE_TYPE_ENUM.FIEL],
       ['firma simple', SIGNATURE_TYPE_ENUM.SIMPLE],
+      ['firma biométrica', SIGNATURE_TYPE_ENUM.BIOMETRIC],
     ])(
-      '%s: el cierre guarda el digest del PDF final junto con CERTIFICATION_PENDING, en la misma transacción',
+      '%s: el cierre publica el documento firmado sin hoja de sellado y no registra su huella para Verify',
       async (_, signatureType) => {
+        (service as any).sealingRequestSnapshots.freezeBiometricRequest = jest
+          .fn()
+          .mockResolvedValue({ objectKey: 'snapshot', hash: 'hash' });
         const saved = mockCloseTransaction();
         const document = signedDocumentEntity();
         const last = signer(signatureType);
 
         await service.finalizeSignedDocument(document, [last], last);
+
+        // Ninguna hoja: ni se genera ni se anexa.
+        expect(documentSigningService.appendPdfPages).not.toHaveBeenCalled();
+        expect(
+          summaryDocumentService.generateSummaryPdf,
+        ).not.toHaveBeenCalled();
+        expect(
+          advancedSummaryDocumentService.generateAdvancedSummaryPdf,
+        ).not.toHaveBeenCalled();
+        // Lo publicado en finalized_documents son exactamente los bytes firmados.
+        const finalizedUpload = minioService.uploadPdfAObject.mock.calls.find(
+          ([, bucket]) => bucket === BUCKET_TYPES_ENUM.FINALIZED_DOCUMENTS,
+        );
+        expect(finalizedUpload?.[0].file).toEqual(SIGNED_PDF);
+        expect(finalizedUpload?.[3]).toBe('doc-1.pdf');
 
         const savedDocument = saved.find(
           ({ entity }) => entity === DocumentEntity,
@@ -702,23 +730,151 @@ describe('DocumentService', () => {
         expect(savedDocument).toEqual(
           expect.objectContaining({
             status: DOCUMENT_STATUS_ENUM.CERTIFICATION_PENDING,
-            finalDocumentDigest: FINAL_DIGEST,
+            finalDocumentDigest: null,
           }),
         );
-        // La versión del cierre (la del correo) queda en el historial, en la misma transacción.
-        expect((saved as any).inserted).toEqual([
-          {
-            entity: DocumentFinalDigestEntity,
-            value: {
-              documentId: 'doc-1',
-              digest: FINAL_DIGEST,
-              source: FINAL_DOCUMENT_DIGEST_SOURCE_ENUM.DOCUMENT_CLOSED,
-            },
-            orIgnore: true,
-          },
-        ]);
+        expect((saved as any).inserted).toEqual([]);
       },
     );
+
+    it('si el trabajo nace bloqueado (CERTIFICATION_FAILED) también publica sólo el documento firmado', async () => {
+      (service as any).registerSealingJob.execute.mockResolvedValue({
+        job: { status: 'RECONCILIATION_REQUIRED', requestObjectKey: null },
+      });
+      const saved = mockCloseTransaction();
+      const last = signer(SIGNATURE_TYPE_ENUM.SIMPLE);
+
+      await service.finalizeSignedDocument(
+        signedDocumentEntity(),
+        [last],
+        last,
+      );
+
+      expect(documentSigningService.appendPdfPages).not.toHaveBeenCalled();
+      expect(
+        saved.find(({ entity }) => entity === DocumentEntity)?.value,
+      ).toEqual(
+        expect.objectContaining({
+          status: DOCUMENT_STATUS_ENUM.CERTIFICATION_FAILED,
+          finalDocumentDigest: null,
+        }),
+      );
+      // Requiere atención: sigue sin huella para Verify hasta completar la certificación.
+      expect((saved as any).inserted).toEqual([]);
+    });
+
+    /**
+     * Sin contrato de sellado (una mezcla de tipos de firma) no habrá constancia que esperar: el
+     * documento termina `COMPLETED` y la hoja de evidencia se anexa al cerrar, como siempre.
+     */
+    it('sin contrato de sellado anexa la hoja al cerrar y guarda la huella de esa versión', async () => {
+      const saved = mockCloseTransaction();
+      const simple = signer(SIGNATURE_TYPE_ENUM.SIMPLE);
+      const advanced = signer(SIGNATURE_TYPE_ENUM.FIEL);
+
+      await service.finalizeSignedDocument(
+        signedDocumentEntity(),
+        [simple, advanced],
+        advanced,
+      );
+
+      expect(documentSigningService.appendPdfPages).toHaveBeenCalledWith(
+        SIGNED_PDF,
+        expect.any(Buffer),
+      );
+      expect(
+        (service as any).registerSealingJob.execute,
+      ).not.toHaveBeenCalled();
+      expect(
+        saved.find(({ entity }) => entity === DocumentEntity)?.value,
+      ).toEqual(
+        expect.objectContaining({
+          status: DOCUMENT_STATUS_ENUM.COMPLETED,
+          finalDocumentDigest: FINAL_DIGEST,
+        }),
+      );
+      expect((saved as any).inserted).toEqual([
+        expect.objectContaining({
+          value: expect.objectContaining({ digest: FINAL_DIGEST }),
+        }),
+      ]);
+    });
+
+    it('el correo de cierre adjunta la versión publicada en finalized_documents', async () => {
+      documentRepository.findOne.mockResolvedValue(signedDocumentEntity());
+      collaboratorRepository.find.mockResolvedValue([]);
+      (service.sendCompletionEmails as jest.Mock).mockRestore();
+
+      await service.sendCompletionEmails('doc-1');
+
+      expect(minioService.getFileInBytesFormat).toHaveBeenCalledWith(
+        'doc-1.pdf',
+        BUCKET_TYPES_ENUM.FINALIZED_DOCUMENTS,
+      );
+    });
+
+    /**
+     * Al terminar el sellado se publica la versión con la hoja de sellos y la constancia, sobre el
+     * MISMO PDF firmado que se publicó al cerrar. Sólo ESA versión entra al historial y a
+     * `final_document_digest`: la del cierre nunca se registró, así que Verify sólo reconoce la
+     * certificada.
+     */
+    it('tras el sellado publica la hoja con la constancia y registra sólo la huella de esa versión', async () => {
+      const saved = mockCloseTransaction();
+      const document = signedDocumentEntity();
+      const last = signer(SIGNATURE_TYPE_ENUM.SIMPLE);
+
+      await service.finalizeSignedDocument(document, [last], last);
+      // Lo que hace `RefreshSealedDocumentEvidenceService` en `UPDATING_EVIDENCE_PDF`.
+      const sealedAt = new Date('2026-12-11T12:00:00.000Z');
+      const sealedDigest = await service.attachSignaturesSheet(
+        document,
+        [last],
+        SIGNED_PDF,
+        'Firmante',
+        {
+          sealedAt,
+          integrityEvidence: {
+            certificateSubjectCommonName: 'PSC Prueba',
+            certificateSerialNumber: '0123',
+          },
+        } as never,
+      );
+      await service.persistFinalDocumentDigest('doc-1', sealedDigest);
+
+      const [sheetInfo] =
+        summaryDocumentService.generateSummaryPdf.mock.calls[0];
+      expect(sheetInfo.conservationRecord).toEqual({
+        tsaCertificate: 'PSC Prueba',
+        serialNumber: '0123',
+        issuedAt: sealedAt,
+      });
+      expect(documentSigningService.appendPdfPages).toHaveBeenCalledWith(
+        SIGNED_PDF,
+        expect.any(Buffer),
+      );
+      const finalizedFiles = minioService.uploadPdfAObject.mock.calls
+        .filter(
+          ([, bucket]) => bucket === BUCKET_TYPES_ENUM.FINALIZED_DOCUMENTS,
+        )
+        .map(([file]) => file.file);
+      expect(finalizedFiles).toEqual([SIGNED_PDF, FINAL_PDF]);
+
+      expect(sealedDigest).toBe(FINAL_DIGEST);
+      expect(sealedDigest).not.toBe(SIGNED_DIGEST);
+      expect(
+        (saved as any).inserted.map(({ value }: any) => [
+          value.digest,
+          value.source,
+        ]),
+      ).toEqual([
+        [FINAL_DIGEST, FINAL_DOCUMENT_DIGEST_SOURCE_ENUM.EVIDENCE_UPDATED],
+      ]);
+      expect((saved as any).update).toHaveBeenCalledWith(
+        { id: 'doc-1' },
+        { finalDocumentDigest: FINAL_DIGEST },
+      );
+    });
 
     /**
      * Estado al recibir la última firma: depende de si el documento requiere certificación y de
@@ -782,7 +938,7 @@ describe('DocumentService', () => {
       );
     });
 
-    it('si la hoja o su digest no se generan, el documento no se cierra', async () => {
+    it('si la versión firmada no se puede publicar, el documento no se cierra', async () => {
       const saved = mockCloseTransaction();
       minioService.uploadPdfAObject.mockImplementation(
         async (_file: unknown, bucket: BUCKET_TYPES_ENUM) => {
@@ -802,6 +958,35 @@ describe('DocumentService', () => {
       expect(
         (documentRepository as any).manager.transaction,
       ).not.toHaveBeenCalled();
+    });
+
+    it('hasFinalDocumentDigest busca la huella en el historial, con el origen si se pide', async () => {
+      const exists = jest.fn().mockResolvedValue(true);
+      const getRepository = jest.fn().mockReturnValue({ exists });
+      (documentRepository as any).manager = { getRepository };
+
+      await expect(
+        service.hasFinalDocumentDigest(
+          'doc-1',
+          FINAL_DIGEST,
+          FINAL_DOCUMENT_DIGEST_SOURCE_ENUM.EVIDENCE_UPDATED,
+        ),
+      ).resolves.toBe(true);
+      await service.hasFinalDocumentDigest('doc-1', FINAL_DIGEST);
+
+      expect(getRepository).toHaveBeenCalledWith(DocumentFinalDigestEntity);
+      expect(exists.mock.calls).toEqual([
+        [
+          {
+            where: {
+              documentId: 'doc-1',
+              digest: FINAL_DIGEST,
+              source: FINAL_DOCUMENT_DIGEST_SOURCE_ENUM.EVIDENCE_UPDATED,
+            },
+          },
+        ],
+        [{ where: { documentId: 'doc-1', digest: FINAL_DIGEST } }],
+      ]);
     });
 
     it('persistFinalDocumentDigest reemplaza la versión vigente y la agrega al historial', async () => {
