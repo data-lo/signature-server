@@ -28,6 +28,7 @@ import { DOCUMENT_STATUS_ENUM } from './enum/document-status.enum';
 import { COLABORATOR_TYPE_ENUM } from './enum/colaborator-type.enum';
 import { COLLABORATOR_STATUS_ENUM } from './enum/collaborator-status.enum';
 import { SIGNATURE_TYPE_ENUM } from './enum/signature-type.enum';
+import { stampsVerificationQr } from './utils/verification-qr-stamp.util';
 import { BUCKET_TYPES_ENUM } from 'src/common/minio/enums/bucket-types.enum';
 
 // Interfaces & payloads
@@ -1046,10 +1047,7 @@ export class DocumentService {
     document: DocumentEntity,
     collaborator: CollaboratorEntity,
   ): Promise<Buffer | null> {
-    if (
-      collaborator.signatureType === SIGNATURE_TYPE_ENUM.FIEL ||
-      collaborator.signatureType === SIGNATURE_TYPE_ENUM.BIOMETRIC
-    ) {
+    if (stampsVerificationQr(collaborator.signatureType)) {
       if (collaborator.status !== COLLABORATOR_STATUS_ENUM.SIGNED) {
         return null;
       }
@@ -1357,11 +1355,11 @@ export class DocumentService {
       }
 
       // La caja de firma es apaisada porque está pensada para una rúbrica; un QR estirado ahí
-      // deja de ser cuadrado y los lectores no reconocen su patrón. Se encaja centrado, sin
-      // deformarlo. Las rúbricas siguen ocupando la caja completa, exactamente como antes.
+      // deja de ser cuadrado. Todo QR de verificación —e.firma y biométrica— se encaja centrado,
+      // sin deformarlo, con la misma regla que decide estampar el QR (`stampsVerificationQr`).
+      // Las rúbricas siguen ocupando la caja completa, exactamente como antes.
       const stampOptions = {
-        preserveAspectRatio:
-          collaborator.signatureType === SIGNATURE_TYPE_ENUM.FIEL,
+        preserveAspectRatio: stampsVerificationQr(collaborator.signatureType),
       };
 
       if (collaborator.simpleSignature) {
