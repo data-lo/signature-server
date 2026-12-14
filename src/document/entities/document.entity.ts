@@ -60,8 +60,9 @@ export class DocumentEntity {
    * firmas y evidencia, en su versión VIGENTE.
    *
    * No es `signedHash` (el PDF antes de la hoja). Se escribe cada vez que se publica el PDF final:
-   * al cerrar el documento (hoja sin constancia) y al terminar el sellado (hoja con constancia), así
-   * que siempre corresponde al objeto almacenado. `null` en documentos sin firmar y en los firmados
+   * al cerrar el documento (con sellado pendiente, el documento firmado sin hoja; sin contrato de
+   * sellado, ya con la hoja) y al terminar el sellado (hoja con constancia), así que siempre
+   * corresponde al objeto almacenado. `null` en documentos sin firmar y en los firmados
    * antes de existir la columna mientras no corra `npm run verification:backfill`.
    *
    * `/verify` NO busca aquí: busca en `document_final_digests`, que conserva también las versiones

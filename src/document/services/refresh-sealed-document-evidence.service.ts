@@ -23,8 +23,9 @@ import { collaboratorDisplayName } from '../utils/collaborator-display.util';
  * Regenera el PDF final de un documento con su constancia: la fase `UPDATING_EVIDENCE_PDF` del
  * trabajo de sellado.
  *
- * Al cerrar el documento, la hoja anexa se armó sin constancia (todavía no existía). Aquí se vuelve
- * a armar con la constancia persistida, con la misma lógica de siempre
+ * Al cerrar el documento se publicó sólo el documento firmado, sin hoja (historia "Mostrar la hoja
+ * de evidencia solo después del sellado"). Aquí se anexa por primera vez la hoja de evidencia, ya
+ * con la constancia persistida, y se publica en el lugar de esa versión
  * (`DocumentService.attachSignaturesSheet`):
  * - Se lee el PDF firmado de `signed_documents`, que nunca lleva la hoja. Así repetir esta fase
  *   produce siempre el mismo resultado y nunca anexa una hoja sobre otra.
