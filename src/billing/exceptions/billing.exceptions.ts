@@ -447,15 +447,33 @@ export class InvalidBillingTaxDetailsException extends BadRequestException {
 }
 
 /**
- * El perfil de facturación no tiene datos fiscales capturados.
+ * La cuenta activa (o el perfil consultado por el equipo interno) no tiene datos fiscales.
  *
- * Sólo la lanza la consulta interna por id de perfil: allí quien pregunta espera un registro y un
- * 404 le dice que el cliente todavía no los capturó. La consulta del propio cliente responde
- * `null` en su lugar, porque para él "aún no los capturaste" es un estado normal del formulario.
+ * Responde igual si la cuenta todavía no tiene perfil de facturación y si lo tiene sin datos
+ * fiscales: para quien pregunta las dos significan "aún no se capturaron", y el `PUT` necesita
+ * un registro previo que reemplazar. La autorización ya se aplicó antes de llegar aquí, así que
+ * el 404 sólo se le da a quien sí tiene acceso a la cuenta.
  */
 export class BillingTaxDetailsNotFoundException extends NotFoundException {
+  constructor(billingProfileId: string | null) {
+    super('No existen datos fiscales para esta cuenta.');
+    this.cause = billingProfileId
+      ? `Sin billing_tax_details para billing_profile ${billingProfileId}.`
+      : 'La cuenta activa no tiene billing_profile.';
+  }
+}
+
+/**
+ * Se intentó crear datos fiscales para un perfil que ya los tiene.
+ *
+ * `POST` sólo crea; reemplazarlos es trabajo del `PUT`. La restricción
+ * `UQ_billing_tax_details_billing_profile_id` lo garantiza también ante dos `POST` simultáneos.
+ */
+export class BillingTaxDetailsAlreadyExistsException extends ConflictException {
   constructor(billingProfileId: string) {
-    super('El perfil de facturación no tiene datos fiscales capturados.');
-    this.cause = `Sin billing_tax_details para billing_profile ${billingProfileId}.`;
+    super(
+      'La cuenta ya tiene datos fiscales registrados; usa PUT para actualizarlos.',
+    );
+    this.cause = `billing_profile ${billingProfileId} ya tiene billing_tax_details.`;
   }
 }

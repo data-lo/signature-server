@@ -1,6 +1,6 @@
 import { TAX_PERSON_TYPE_ENUM } from '../enums/tax-person-type.enum';
 import { InvalidBillingTaxDetailsException } from '../exceptions/billing.exceptions';
-import { findSatInvoicePurpose, findSatTaxRegime } from './sat-tax-catalogs';
+import { findSatInvoiceUsage, findSatTaxRegime } from './sat-tax-catalogs';
 
 /** Largo máximo del nombre o razón social: el del atributo `Nombre` del receptor en CFDI 4.0. */
 export const BILLING_LEGAL_NAME_MAX_LENGTH = 254;
@@ -33,9 +33,35 @@ export interface BillingTaxDetailsInput {
   legalName: string;
   taxId: string;
   personType: TAX_PERSON_TYPE_ENUM;
-  invoicePurpose: string;
+  invoiceUsageCode: string;
   taxRegimeCode: string;
   taxPostalCode: string;
+}
+
+/**
+ * Copia sólo los seis campos fiscales, para que nada más del objeto recibido (un `id`, un
+ * `billingProfileId`) llegue a la fila.
+ *
+ * @param details - Datos recibidos.
+ * @returns Los campos fiscales y nada más.
+ * @throws Nunca lanza.
+ *
+ * @example
+ * ```ts
+ * pickBillingTaxDetails({ ...dto, billingProfileId: 'ajeno' } as BillingTaxDetailsInput); // sin billingProfileId
+ * ```
+ */
+export function pickBillingTaxDetails(
+  details: BillingTaxDetailsInput,
+): BillingTaxDetailsInput {
+  return {
+    legalName: details.legalName,
+    taxId: details.taxId,
+    personType: details.personType,
+    invoiceUsageCode: details.invoiceUsageCode,
+    taxRegimeCode: details.taxRegimeCode,
+    taxPostalCode: details.taxPostalCode,
+  };
 }
 
 /**
@@ -131,7 +157,7 @@ export function findTaxIdViolation(
  *   legalName: 'ACME SA DE CV',
  *   taxId: 'ACM800101AB1',
  *   personType: TAX_PERSON_TYPE_ENUM.LEGAL_PERSON,
- *   invoicePurpose: 'D01',
+ *   invoiceUsageCode: 'D01',
  *   taxRegimeCode: '601',
  *   taxPostalCode: '06600',
  * });
@@ -170,15 +196,15 @@ export function findBillingTaxDetailsViolation(
     return `El régimen fiscal ${regime.code} no aplica a ${personLabel}.`;
   }
 
-  const purpose = findSatInvoicePurpose(input.invoicePurpose);
-  if (!purpose) {
-    return `El uso de CFDI ${input.invoicePurpose} no existe en el catálogo aplicable.`;
+  const usage = findSatInvoiceUsage(input.invoiceUsageCode);
+  if (!usage) {
+    return `El uso de CFDI ${input.invoiceUsageCode} no existe en el catálogo aplicable.`;
   }
-  if (!purpose.personTypes.includes(input.personType)) {
-    return `El uso de CFDI ${purpose.code} no aplica a ${personLabel}.`;
+  if (!usage.personTypes.includes(input.personType)) {
+    return `El uso de CFDI ${usage.code} no aplica a ${personLabel}.`;
   }
-  if (!purpose.taxRegimeCodes.includes(regime.code)) {
-    return `El uso de CFDI ${purpose.code} no está permitido para el régimen fiscal ${regime.code}.`;
+  if (!usage.taxRegimeCodes.includes(regime.code)) {
+    return `El uso de CFDI ${usage.code} no está permitido para el régimen fiscal ${regime.code}.`;
   }
 
   return null;

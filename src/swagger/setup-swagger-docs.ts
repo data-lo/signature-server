@@ -23,6 +23,7 @@ import {
 } from 'src/document/integration/openapi/integration-swagger';
 import { IntegrationSettingsModule } from 'src/integration-settings/integration-settings.module';
 import { OutboundWebhooksModule } from 'src/outbound-webhooks/outbound-webhooks.module';
+import { BillingModule } from 'src/billing/billing.module';
 import { SignatureModule } from 'src/signature/signature.module';
 import { UserModule } from 'src/user/user.module';
 
@@ -43,6 +44,9 @@ export const GENERAL_SWAGGER_MODULES: Type[] = [
   IntegrationSettingsModule,
   // Configuración del endpoint de webhooks salientes (`/integration/webhooks/endpoint`).
   OutboundWebhooksModule,
+  // Datos fiscales del cliente (`/billing/tax-details`); sus rutas internas llevan
+  // `@ApiExcludeController()`.
+  BillingModule,
 ];
 
 /** Opciones de `setupSwaggerDocs`; por omisión, las del servidor real. */

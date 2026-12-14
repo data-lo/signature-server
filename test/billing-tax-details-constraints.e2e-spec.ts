@@ -11,11 +11,19 @@ import { BillingOwnerService } from './../src/billing/profiles/billing-owner.ser
 import { BillingProfileEntity } from './../src/billing/profiles/billing-profile.entity';
 import { BillingTaxDetailsEntity } from './../src/billing/tax-details/billing-tax-details.entity';
 import { GetBillingProfileTaxDetailsUseCase } from './../src/billing/tax-details/get-billing-profile-tax-details.use-case';
-import { UpsertBillingTaxDetailsUseCase } from './../src/billing/tax-details/upsert-billing-tax-details.use-case';
+import { CreateBillingTaxDetailsUseCase } from './../src/billing/tax-details/create-billing-tax-details.use-case';
+import { ReplaceBillingTaxDetailsUseCase } from './../src/billing/tax-details/replace-billing-tax-details.use-case';
+import { BillingTaxDetailsAlreadyExistsException } from './../src/billing/exceptions/billing.exceptions';
+import type { AuthorizationContext } from './../src/authorization/interfaces/authorization-context.interface';
+import { ACTION_KEY_ENUM } from './../src/roles/enums/action-key.enum';
+import { PERMISSION_SCOPE_ENUM } from './../src/roles/enums/permission-scope.enum';
+import { RESOURCE_KEY_ENUM } from './../src/roles/enums/resource-key.enum';
 
 config({ quiet: true });
 
 const MIGRATION_NAME = 'CreateBillingTaxDetails1784300000113';
+const OWNER_PERMISSIONS_MIGRATION =
+  'EnsureOwnerBillingPermissions1784300000114';
 
 /**
  * Las migraciones sin sus `.spec.ts`: el glob `*.ts` también los cargaría, y Jest revienta al
@@ -30,7 +38,7 @@ const LEGAL_DETAILS = {
   legalName: 'ACME SA DE CV',
   taxId: 'ACM800101AB1',
   personType: TAX_PERSON_TYPE_ENUM.LEGAL_PERSON,
-  invoicePurpose: 'G03',
+  invoiceUsageCode: 'G03',
   taxRegimeCode: '601',
   taxPostalCode: '06600',
 };
@@ -39,7 +47,7 @@ const NATURAL_DETAILS = {
   legalName: 'ANA LÓPEZ PÉREZ',
   taxId: 'LOPA800101AB1',
   personType: TAX_PERSON_TYPE_ENUM.NATURAL_PERSON,
-  invoicePurpose: 'G03',
+  invoiceUsageCode: 'G03',
   taxRegimeCode: '612',
   taxPostalCode: '01000',
 };
@@ -62,7 +70,8 @@ describe('billing_tax_details en Postgres (e2e)', () => {
   );
 
   let dataSource: DataSource;
-  let upsert: UpsertBillingTaxDetailsUseCase;
+  let create: CreateBillingTaxDetailsUseCase;
+  let replace: ReplaceBillingTaxDetailsUseCase;
   let getInternal: GetBillingProfileTaxDetailsUseCase;
   const ids: Record<string, string> = {};
 
@@ -150,6 +159,81 @@ describe('billing_tax_details en Postgres (e2e)', () => {
     );
   }
 
+  /**
+   * Contexto autorizado de una cuenta, como lo deja `PermissionsGuard`.
+   *
+   * @param accountId - Cuenta activa.
+   * @param organizationId - Organización de la cuenta, o `null` si es personal.
+   * @returns El contexto con `BILLING.MANAGE` concedido.
+   * @throws Nunca lanza.
+   *
+   * @example
+   * ```ts
+   * await create.execute(authorizationFor(ids.personalAccount, null), NATURAL_DETAILS);
+   * ```
+   */
+  function authorizationFor(
+    accountId: string,
+    organizationId: string | null,
+  ): AuthorizationContext {
+    return {
+      userId: ids.user,
+      accountId,
+      organizationId,
+      roleId: null,
+      resource: RESOURCE_KEY_ENUM.BILLING,
+      action: ACTION_KEY_ENUM.MANAGE,
+      scopes: [PERMISSION_SCOPE_ENUM.ANY],
+    };
+  }
+
+  /**
+   * Revierte migraciones, de la última hacia atrás, hasta revertir la indicada (incluida).
+   *
+   * @param name - Nombre de la migración hasta la que se revierte.
+   * @returns Nada.
+   * @throws {Error} Si la migración no está aplicada.
+   *
+   * @example
+   * ```ts
+   * await undoMigrationsThrough('CreateBillingTaxDetails1784300000113');
+   * ```
+   */
+  async function undoMigrationsThrough(name: string): Promise<void> {
+    for (;;) {
+      const [last] = await dataSource.query(
+        `SELECT name FROM migrations ORDER BY id DESC LIMIT 1`,
+      );
+      if (!last) throw new Error(`La migración ${name} no está aplicada.`);
+      await dataSource.undoLastMigration({ transaction: 'each' });
+      if (last.name === name) return;
+    }
+  }
+
+  /**
+   * Permisos `BILLING.*` (alcance `ANY`) asignados al rol de sistema OWNER.
+   *
+   * @returns Las acciones concedidas, ordenadas.
+   * @throws {QueryFailedError} Si faltan las tablas del catálogo.
+   *
+   * @example
+   * ```ts
+   * await ownerBillingActions(); // ['MANAGE', 'READ']
+   * ```
+   */
+  async function ownerBillingActions(): Promise<string[]> {
+    const rows: Array<{ key: string }> = await dataSource.query(`
+      SELECT a.key FROM roles r
+      JOIN role_permissions rp ON rp.role_id = r.id
+      JOIN permissions p ON p.id = rp.permission_id
+      JOIN resources rs ON rs.id = p.resource_id
+      JOIN actions a ON a.id = p.action_id
+      WHERE r.name = 'OWNER' AND r.is_system_role AND rs.key = 'BILLING' AND p.scope = 'ANY'
+      ORDER BY a.key
+    `);
+    return rows.map((row) => row.key);
+  }
+
   beforeAll(async () => {
     await adminQuery(`CREATE DATABASE "${DATABASE_NAME}"`);
 
@@ -176,7 +260,11 @@ describe('billing_tax_details en Postgres (e2e)', () => {
     const taxDetailsRepository = dataSource.getRepository(
       BillingTaxDetailsEntity,
     );
-    upsert = new UpsertBillingTaxDetailsUseCase(
+    create = new CreateBillingTaxDetailsUseCase(
+      billingOwner,
+      taxDetailsRepository,
+    );
+    replace = new ReplaceBillingTaxDetailsUseCase(
       billingOwner,
       taxDetailsRepository,
     );
@@ -309,12 +397,7 @@ describe('billing_tax_details en Postgres (e2e)', () => {
     });
 
     it('se revierte y se vuelve a aplicar', async () => {
-      const [last] = await dataSource.query(
-        `SELECT name FROM migrations ORDER BY id DESC LIMIT 1`,
-      );
-      expect(last.name).toBe(MIGRATION_NAME);
-
-      await dataSource.undoLastMigration({ transaction: 'each' });
+      await undoMigrationsThrough(MIGRATION_NAME);
       const [{ exists }] = await dataSource.query(
         `SELECT to_regclass('billing_tax_details') IS NOT NULL AS exists`,
       );
@@ -411,23 +494,18 @@ describe('billing_tax_details en Postgres (e2e)', () => {
   });
 
   describe('casos de uso', () => {
-    it('guarda un registro para el perfil personal y otro para el de la organización', async () => {
-      const personal = await upsert.execute({
-        userId: ids.user,
-        accountId: ids.personalAccount,
-        details: NATURAL_DETAILS,
-      });
-      const organization = await upsert.execute({
-        userId: ids.user,
-        accountId: ids.organizationAccount,
-        details: LEGAL_DETAILS,
-      });
-
-      expect(personal.created).toBe(true);
-      expect(personal.taxDetails.billingProfileId).toBe(ids.personalProfile);
-      expect(organization.taxDetails.billingProfileId).toBe(
-        ids.organizationProfile,
+    it('crea un registro para el perfil personal y otro para el de la organización', async () => {
+      const personal = await create.execute(
+        authorizationFor(ids.personalAccount, null),
+        NATURAL_DETAILS,
       );
+      const organization = await create.execute(
+        authorizationFor(ids.organizationAccount, ids.organization),
+        LEGAL_DETAILS,
+      );
+
+      expect(personal.billingProfileId).toBe(ids.personalProfile);
+      expect(organization.billingProfileId).toBe(ids.organizationProfile);
 
       const internal = await getInternal.execute(ids.organizationProfile);
       expect(internal).toMatchObject({
@@ -437,59 +515,135 @@ describe('billing_tax_details en Postgres (e2e)', () => {
       });
     });
 
-    it('actualiza el registro existente y renueva updated_at', async () => {
-      const first = await upsert.execute({
-        userId: ids.user,
-        accountId: ids.organizationAccount,
-        details: LEGAL_DETAILS,
-      });
-      const createdAt = first.taxDetails.createdAt.getTime();
-      const updatedAt = first.taxDetails.updatedAt.getTime();
-      await new Promise((resolve) => setTimeout(resolve, 20));
+    it('un segundo create del mismo perfil lanza 409 y no escribe', async () => {
+      const auth = authorizationFor(ids.organizationAccount, ids.organization);
+      await create.execute(auth, LEGAL_DETAILS);
 
-      const second = await upsert.execute({
-        userId: ids.user,
-        accountId: ids.organizationAccount,
-        details: {
-          ...LEGAL_DETAILS,
-          taxRegimeCode: '626',
-          taxPostalCode: '64000',
-        },
-      });
-
-      expect(second.created).toBe(false);
-      expect(second.taxDetails.id).toBe(first.taxDetails.id);
-
-      const [row] = await dataSource.query(
-        `SELECT tax_regime_code, tax_postal_code, created_at, updated_at FROM billing_tax_details WHERE id = $1`,
-        [first.taxDetails.id],
-      );
-      expect(row.tax_regime_code).toBe('626');
-      expect(row.tax_postal_code).toBe('64000');
-      expect(row.created_at.getTime()).toBe(createdAt);
-      expect(row.updated_at.getTime()).toBeGreaterThan(updatedAt);
+      await expect(
+        create.execute(auth, { ...LEGAL_DETAILS, taxPostalCode: '64000' }),
+      ).rejects.toThrow(BillingTaxDetailsAlreadyExistsException);
     });
 
-    it('dos capturas simultáneas del mismo perfil dejan un solo registro', async () => {
-      const results = await Promise.all([
-        upsert.execute({
-          userId: ids.user,
-          accountId: ids.organizationAccount,
-          details: LEGAL_DETAILS,
-        }),
-        upsert.execute({
-          userId: ids.user,
-          accountId: ids.organizationAccount,
-          details: { ...LEGAL_DETAILS, taxPostalCode: '64000' },
-        }),
+    it('dos create simultáneos del mismo perfil: uno crea y el otro recibe 409', async () => {
+      const auth = authorizationFor(ids.organizationAccount, ids.organization);
+      const results = await Promise.allSettled([
+        create.execute(auth, LEGAL_DETAILS),
+        create.execute(auth, { ...LEGAL_DETAILS, taxPostalCode: '64000' }),
       ]);
 
-      expect(results.map((r) => r.created).sort()).toEqual([false, true]);
+      expect(results.map((r) => r.status).sort()).toEqual([
+        'fulfilled',
+        'rejected',
+      ]);
+      const rejected = results.find(
+        (r): r is PromiseRejectedResult => r.status === 'rejected',
+      );
+      expect(rejected?.reason).toBeInstanceOf(
+        BillingTaxDetailsAlreadyExistsException,
+      );
       const [{ count }] = await dataSource.query(
         `SELECT count(*)::int AS count FROM billing_tax_details WHERE billing_profile_id = $1`,
         [ids.organizationProfile],
       );
       expect(count).toBe(1);
+    });
+
+    it('replace guarda los valores completos y renueva updated_at', async () => {
+      const auth = authorizationFor(ids.organizationAccount, ids.organization);
+      const first = await create.execute(auth, LEGAL_DETAILS);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      const second = await replace.execute(auth, {
+        legalName: 'ACME SERVICIOS SA DE CV',
+        taxId: 'ASE900215XY9',
+        personType: TAX_PERSON_TYPE_ENUM.LEGAL_PERSON,
+        invoiceUsageCode: 'S01',
+        taxRegimeCode: '626',
+        taxPostalCode: '64000',
+      });
+
+      expect(second.id).toBe(first.id);
+      const [row] = await dataSource.query(
+        `SELECT legal_name, tax_id, invoice_purpose, tax_regime_code, tax_postal_code, created_at, updated_at FROM billing_tax_details WHERE id = $1`,
+        [first.id],
+      );
+      expect(row).toMatchObject({
+        legal_name: 'ACME SERVICIOS SA DE CV',
+        tax_id: 'ASE900215XY9',
+        invoice_purpose: 'S01',
+        tax_regime_code: '626',
+        tax_postal_code: '64000',
+      });
+      expect(row.created_at.getTime()).toBe(first.createdAt.getTime());
+      expect(row.updated_at.getTime()).toBeGreaterThan(
+        first.updatedAt.getTime(),
+      );
+      expect(second.updatedAt.getTime()).toBe(row.updated_at.getTime());
+    });
+
+    it('replace renueva updated_at aunque los valores no cambien', async () => {
+      const auth = authorizationFor(ids.personalAccount, null);
+      const first = await create.execute(auth, NATURAL_DETAILS);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      const second = await replace.execute(auth, NATURAL_DETAILS);
+
+      expect(second.updatedAt.getTime()).toBeGreaterThan(
+        first.updatedAt.getTime(),
+      );
+    });
+
+    it('replace sin registro previo lanza 404 y no crea nada', async () => {
+      await expect(
+        replace.execute(
+          authorizationFor(ids.personalAccount, null),
+          NATURAL_DETAILS,
+        ),
+      ).rejects.toThrow(/No existen datos fiscales/);
+
+      const [{ count }] = await dataSource.query(
+        `SELECT count(*)::int AS count FROM billing_tax_details WHERE billing_profile_id = $1`,
+        [ids.personalProfile],
+      );
+      expect(count).toBe(0);
+    });
+  });
+
+  describe('migración 114: permisos de facturación del OWNER', () => {
+    it('el OWNER queda con BILLING.READ y BILLING.MANAGE', async () => {
+      expect(await ownerBillingActions()).toEqual(['MANAGE', 'READ']);
+    });
+
+    it('se los devuelve si faltan, sin duplicar ni tocar a otros roles', async () => {
+      const otherRolesBefore = await dataSource.query(
+        `SELECT count(*)::int AS count FROM role_permissions rp JOIN roles r ON r.id = rp.role_id WHERE r.name <> 'OWNER'`,
+      );
+      await dataSource.query(`
+        DELETE FROM role_permissions rp USING roles r, permissions p, resources rs
+        WHERE rp.role_id = r.id AND rp.permission_id = p.id AND p.resource_id = rs.id
+          AND r.name = 'OWNER' AND r.is_system_role AND rs.key = 'BILLING'
+      `);
+      expect(await ownerBillingActions()).toEqual([]);
+
+      await undoMigrationsThrough(OWNER_PERMISSIONS_MIGRATION);
+      await dataSource.runMigrations({ transaction: 'each' });
+      expect(await ownerBillingActions()).toEqual(['MANAGE', 'READ']);
+
+      // Idempotente: aplicarla otra vez no duplica nada.
+      await undoMigrationsThrough(OWNER_PERMISSIONS_MIGRATION);
+      await dataSource.runMigrations({ transaction: 'each' });
+      expect(await ownerBillingActions()).toEqual(['MANAGE', 'READ']);
+
+      const otherRolesAfter = await dataSource.query(
+        `SELECT count(*)::int AS count FROM role_permissions rp JOIN roles r ON r.id = rp.role_id WHERE r.name <> 'OWNER'`,
+      );
+      expect(otherRolesAfter).toEqual(otherRolesBefore);
+    });
+
+    it('el down no le quita los permisos al OWNER', async () => {
+      await undoMigrationsThrough(OWNER_PERMISSIONS_MIGRATION);
+      expect(await ownerBillingActions()).toEqual(['MANAGE', 'READ']);
+      await dataSource.runMigrations({ transaction: 'each' });
     });
   });
 });

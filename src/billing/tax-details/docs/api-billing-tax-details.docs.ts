@@ -1,25 +1,121 @@
 import { applyDecorators } from '@nestjs/common';
-import { ApiHeader, ApiOperation, ApiResponse } from '@nestjs/swagger';
+import {
+  ApiBearerAuth,
+  ApiBody,
+  ApiExtraModels,
+  ApiHeader,
+  ApiOperation,
+  ApiProperty,
+  ApiResponse,
+  getSchemaPath,
+} from '@nestjs/swagger';
+import { TAX_PERSON_TYPE_ENUM } from '../../enums/tax-person-type.enum';
+import { BillingTaxDetailsDto } from '../dto/billing-tax-details.dto';
 
-const TAX_DETAILS_EXAMPLE = {
-  id: '5d1c9a3e-7b2f-4e8a-9c41-2f6b8d0e1a77',
-  billingProfileId: '0b8f4c2a-91d3-4f6e-8a57-3c2e1d9b7f10',
-  legalName: 'ACME SA DE CV',
-  taxId: 'ACM800101AB1',
-  personType: 'LEGAL_PERSON',
-  invoicePurpose: 'G03',
-  taxRegimeCode: '601',
-  taxPostalCode: '06600',
-  createdAt: '2026-12-11T18:00:00.000Z',
-  updatedAt: '2026-12-11T18:00:00.000Z',
-};
+/**
+ * Forma de los datos fiscales en las respuestas, sólo para Swagger. El tipo que usa el código es
+ * `BillingTaxDetailsResponse`; esta clase existe porque Swagger necesita una clase con
+ * `@ApiProperty` para describir el esquema.
+ */
+export class BillingTaxDetailsResponseDoc {
+  @ApiProperty({
+    format: 'uuid',
+    example: '5d1c9a3e-7b2f-4e8a-9c41-2f6b8d0e1a77',
+  })
+  id: string;
 
-const ACCOUNT_HEADER = ApiHeader({
-  name: 'X-Account-Id',
-  required: true,
-  description:
-    'Cuenta activa. En una cuenta personal se usan los datos de esa cuenta; en una organización, los compartidos por todos sus miembros.',
-});
+  @ApiProperty({
+    format: 'uuid',
+    example: '0b8f4c2a-91d3-4f6e-8a57-3c2e1d9b7f10',
+    description:
+      'Perfil de facturación de la cuenta activa; lo resuelve el servidor, nunca el cliente.',
+  })
+  billingProfileId: string;
+
+  @ApiProperty({ example: 'ACME SA DE CV' })
+  legalName: string;
+
+  @ApiProperty({ example: 'ACM800101AB1' })
+  taxId: string;
+
+  @ApiProperty({
+    enum: TAX_PERSON_TYPE_ENUM,
+    example: TAX_PERSON_TYPE_ENUM.LEGAL_PERSON,
+  })
+  personType: TAX_PERSON_TYPE_ENUM;
+
+  @ApiProperty({ example: 'G03' })
+  invoiceUsageCode: string;
+
+  @ApiProperty({ example: '601' })
+  taxRegimeCode: string;
+
+  @ApiProperty({ example: '06600' })
+  taxPostalCode: string;
+
+  @ApiProperty({ format: 'date-time' })
+  createdAt: Date;
+
+  @ApiProperty({ format: 'date-time' })
+  updatedAt: Date;
+}
+
+/**
+ * Esquema del sobre `BaseResponse` con los datos fiscales en `data`.
+ *
+ * @param message - Mensaje de ejemplo de la respuesta.
+ * @returns El esquema para `ApiResponse`.
+ * @throws Nunca lanza.
+ *
+ * @example
+ * ```ts
+ * ApiResponse({ status: 200, schema: envelope('Datos fiscales obtenidos correctamente') });
+ * ```
+ */
+function envelope(message: string) {
+  return {
+    type: 'object',
+    properties: {
+      success: { type: 'boolean', example: true },
+      message: { type: 'string', example: message },
+      data: { $ref: getSchemaPath(BillingTaxDetailsResponseDoc) },
+    },
+  };
+}
+
+/**
+ * Respuestas de error comunes a los tres endpoints.
+ *
+ * @param permission - Permiso que exige el endpoint (`BILLING.READ` o `BILLING.MANAGE`).
+ * @returns Los decoradores de Swagger.
+ * @throws Nunca lanza.
+ *
+ * @example
+ * ```ts
+ * applyDecorators(...commonDecorators('BILLING.READ'));
+ * ```
+ */
+function commonDecorators(permission: string) {
+  return [
+    ApiBearerAuth('access-token'),
+    ApiExtraModels(BillingTaxDetailsResponseDoc),
+    ApiHeader({
+      name: 'X-Account-Id',
+      required: true,
+      description:
+        'Cuenta activa. El perfil de facturación se resuelve a partir de ella: en una cuenta personal, el de esa cuenta (que debe ser del usuario autenticado); en una organización, el compartido por la organización (el usuario debe tener membresía activa y el permiso en ella).',
+    }),
+    ApiResponse({ status: 401, description: 'Usuario no autenticado.' }),
+    ApiResponse({
+      status: 403,
+      description: `Sin X-Account-Id, sin membresía activa en esa cuenta, o el rol no tiene ${permission}.`,
+    }),
+  ];
+}
+
+/** Descripción de las validaciones de `POST` y `PUT`, compartida. */
+const VALIDATION_DESCRIPTION =
+  'Todos los campos son obligatorios. Se valida el formato del RFC según el tipo de persona (la validación es local: **no confirma su inscripción ni su vigencia ante el SAT**), que el código postal tenga cinco dígitos, y que el régimen fiscal y el uso de CFDI existan en los catálogos del SAT, apliquen al tipo de persona y sean compatibles entre sí. No se aceptan RFC genéricos (XAXX010101000, XEXX010101000): una factura a público en general no lleva datos del cliente. `billingProfileId`, `accountId` u `organizationId` en el cuerpo se ignoran.';
 
 /**
  * Documentación de `GET /api/v1/billing/tax-details`.
@@ -39,28 +135,56 @@ export function ApiGetBillingTaxDetails() {
     ApiOperation({
       summary: 'Consultar los datos fiscales de la cuenta activa',
       description:
-        'Devuelve los datos fiscales con los que se factura a la cuenta activa, o `data: null` si todavía no se han capturado. Requiere `BILLING.READ`.',
+        'Devuelve los datos fiscales del perfil de facturación de la cuenta activa. Requiere `BILLING.READ`.',
     }),
-    ACCOUNT_HEADER,
+    ...commonDecorators('BILLING.READ'),
     ApiResponse({
       status: 200,
-      description: 'Datos fiscales, o `null` si no se han capturado.',
-      schema: {
-        example: {
-          success: true,
-          message: 'Datos fiscales obtenidos correctamente',
-          data: TAX_DETAILS_EXAMPLE,
-        },
-      },
+      description: 'Datos fiscales del perfil.',
+      schema: envelope('Datos fiscales obtenidos correctamente'),
+    }),
+    ApiResponse({
+      status: 404,
+      description: 'La cuenta activa no tiene datos fiscales capturados.',
+    }),
+  );
+}
+
+/**
+ * Documentación de `POST /api/v1/billing/tax-details`.
+ *
+ * @returns El decorador compuesto de Swagger.
+ * @throws Nunca lanza.
+ *
+ * @example
+ * ```ts
+ * @Post()
+ * @ApiCreateBillingTaxDetails()
+ * async create() {}
+ * ```
+ */
+export function ApiCreateBillingTaxDetails() {
+  return applyDecorators(
+    ApiOperation({
+      summary: 'Crear los datos fiscales de la cuenta activa',
+      description: `Crea los datos fiscales del perfil de facturación de la cuenta activa si todavía no tiene un registro. Requiere \`BILLING.MANAGE\`. ${VALIDATION_DESCRIPTION}`,
+    }),
+    ApiBody({ type: BillingTaxDetailsDto }),
+    ...commonDecorators('BILLING.MANAGE'),
+    ApiResponse({
+      status: 201,
+      description: 'Datos fiscales creados.',
+      schema: envelope('Datos fiscales guardados correctamente'),
     }),
     ApiResponse({
       status: 400,
-      description: 'Falta el header X-Account-Id de la cuenta activa.',
+      description:
+        'Falta un campo, el RFC o el código postal tienen formato inválido, o el régimen y el uso de CFDI no se pueden combinar.',
     }),
     ApiResponse({
-      status: 403,
+      status: 409,
       description:
-        'El usuario no pertenece a la cuenta activa o su rol no tiene BILLING.READ.',
+        'El perfil ya tiene datos fiscales; para cambiarlos usa PUT.',
     }),
   );
 }
@@ -74,38 +198,32 @@ export function ApiGetBillingTaxDetails() {
  * @example
  * ```ts
  * @Put()
- * @ApiUpsertBillingTaxDetails()
- * async upsert() {}
+ * @ApiReplaceBillingTaxDetails()
+ * async replace() {}
  * ```
  */
-export function ApiUpsertBillingTaxDetails() {
+export function ApiReplaceBillingTaxDetails() {
   return applyDecorators(
     ApiOperation({
-      summary: 'Capturar o reemplazar los datos fiscales de la cuenta activa',
-      description:
-        'Crea los datos fiscales del perfil de facturación de la cuenta activa, o los reemplaza completos si ya existían. Todos los campos son obligatorios en cada llamada. Se valida el formato del RFC según el tipo de persona (sin confirmar su inscripción ante el SAT), el código postal de cinco dígitos y que el régimen fiscal y el uso de CFDI existan en el catálogo del SAT y se puedan combinar entre sí y con el tipo de persona. No se aceptan RFC genéricos. Requiere `BILLING.MANAGE`.',
+      summary: 'Reemplazar los datos fiscales de la cuenta activa',
+      description: `Reemplaza por completo los datos fiscales existentes del perfil de facturación de la cuenta activa y renueva \`updatedAt\`. Requiere \`BILLING.MANAGE\`. ${VALIDATION_DESCRIPTION}`,
     }),
-    ACCOUNT_HEADER,
+    ApiBody({ type: BillingTaxDetailsDto }),
+    ...commonDecorators('BILLING.MANAGE'),
     ApiResponse({
       status: 200,
-      description: 'Datos fiscales guardados.',
-      schema: {
-        example: {
-          success: true,
-          message: 'Datos fiscales guardados correctamente',
-          data: TAX_DETAILS_EXAMPLE,
-        },
-      },
+      description: 'Datos fiscales reemplazados.',
+      schema: envelope('Datos fiscales actualizados correctamente'),
     }),
     ApiResponse({
       status: 400,
       description:
-        'Falta un campo, el RFC o el código postal tienen formato inválido, o el régimen y el uso de CFDI no se pueden combinar. También sin X-Account-Id.',
+        'Falta un campo, el RFC o el código postal tienen formato inválido, o el régimen y el uso de CFDI no se pueden combinar.',
     }),
     ApiResponse({
-      status: 403,
+      status: 404,
       description:
-        'El usuario no pertenece a la cuenta activa o su rol no tiene BILLING.MANAGE.',
+        'La cuenta activa no tiene datos fiscales que reemplazar; créalos con POST.',
     }),
   );
 }

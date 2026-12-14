@@ -24,7 +24,7 @@ export interface SatTaxRegime {
 }
 
 /** Una clave de `c_UsoCFDI` con los tipos de contribuyente y regímenes del receptor que la admiten. */
-export interface SatInvoicePurpose {
+export interface SatInvoiceUsage {
   code: string;
   description: string;
   personTypes: readonly TAX_PERSON_TYPE_ENUM[];
@@ -164,10 +164,10 @@ const ALL_REGIMES = SAT_TAX_REGIMES.map((regime) => regime.code);
  *
  * @example
  * ```ts
- * businessPurpose('G03', 'Gastos en general');
+ * businessUsage('G03', 'Gastos en general');
  * ```
  */
-function businessPurpose(code: string, description: string): SatInvoicePurpose {
+function businessUsage(code: string, description: string): SatInvoiceUsage {
   return {
     code,
     description,
@@ -187,13 +187,13 @@ function businessPurpose(code: string, description: string): SatInvoicePurpose {
  *
  * @example
  * ```ts
- * personalDeductionPurpose('D04', 'Donativos');
+ * personalDeductionUsage('D04', 'Donativos');
  * ```
  */
-function personalDeductionPurpose(
+function personalDeductionUsage(
   code: string,
   description: string,
-): SatInvoicePurpose {
+): SatInvoiceUsage {
   return {
     code,
     description,
@@ -203,43 +203,40 @@ function personalDeductionPurpose(
 }
 
 /** `c_UsoCFDI` vigente para CFDI 4.0, sin `CP01` ni `CN01` (ver el encabezado del archivo). */
-export const SAT_INVOICE_PURPOSES: readonly SatInvoicePurpose[] = [
-  businessPurpose('G01', 'Adquisición de mercancías'),
-  businessPurpose('G02', 'Devoluciones, descuentos o bonificaciones'),
-  businessPurpose('G03', 'Gastos en general'),
-  businessPurpose('I01', 'Construcciones'),
-  businessPurpose('I02', 'Mobiliario y equipo de oficina por inversiones'),
-  businessPurpose('I03', 'Equipo de transporte'),
-  businessPurpose('I04', 'Equipo de computo y accesorios'),
-  businessPurpose('I05', 'Dados, troqueles, moldes, matrices y herramental'),
-  businessPurpose('I06', 'Comunicaciones telefónicas'),
-  businessPurpose('I07', 'Comunicaciones satelitales'),
-  businessPurpose('I08', 'Otra maquinaria y equipo'),
-  personalDeductionPurpose(
+export const SAT_INVOICE_USAGES: readonly SatInvoiceUsage[] = [
+  businessUsage('G01', 'Adquisición de mercancías'),
+  businessUsage('G02', 'Devoluciones, descuentos o bonificaciones'),
+  businessUsage('G03', 'Gastos en general'),
+  businessUsage('I01', 'Construcciones'),
+  businessUsage('I02', 'Mobiliario y equipo de oficina por inversiones'),
+  businessUsage('I03', 'Equipo de transporte'),
+  businessUsage('I04', 'Equipo de computo y accesorios'),
+  businessUsage('I05', 'Dados, troqueles, moldes, matrices y herramental'),
+  businessUsage('I06', 'Comunicaciones telefónicas'),
+  businessUsage('I07', 'Comunicaciones satelitales'),
+  businessUsage('I08', 'Otra maquinaria y equipo'),
+  personalDeductionUsage(
     'D01',
     'Honorarios médicos, dentales y gastos hospitalarios',
   ),
-  personalDeductionPurpose(
+  personalDeductionUsage(
     'D02',
     'Gastos médicos por incapacidad o discapacidad',
   ),
-  personalDeductionPurpose('D03', 'Gastos funerales'),
-  personalDeductionPurpose('D04', 'Donativos'),
-  personalDeductionPurpose(
+  personalDeductionUsage('D03', 'Gastos funerales'),
+  personalDeductionUsage('D04', 'Donativos'),
+  personalDeductionUsage(
     'D05',
     'Intereses reales efectivamente pagados por créditos hipotecarios (casa habitación)',
   ),
-  personalDeductionPurpose('D06', 'Aportaciones voluntarias al SAR'),
-  personalDeductionPurpose('D07', 'Primas por seguros de gastos médicos'),
-  personalDeductionPurpose(
-    'D08',
-    'Gastos de transportación escolar obligatoria',
-  ),
-  personalDeductionPurpose(
+  personalDeductionUsage('D06', 'Aportaciones voluntarias al SAR'),
+  personalDeductionUsage('D07', 'Primas por seguros de gastos médicos'),
+  personalDeductionUsage('D08', 'Gastos de transportación escolar obligatoria'),
+  personalDeductionUsage(
     'D09',
     'Depósitos en cuentas para el ahorro, primas que tengan como base planes de pensiones',
   ),
-  personalDeductionPurpose(
+  personalDeductionUsage(
     'D10',
     'Pagos por servicios educativos (colegiaturas)',
   ),
@@ -276,11 +273,9 @@ export function findSatTaxRegime(code: string): SatTaxRegime | undefined {
  *
  * @example
  * ```ts
- * findSatInvoicePurpose('G03')?.taxRegimeCodes.includes('601'); // true
+ * findSatInvoiceUsage('G03')?.taxRegimeCodes.includes('601'); // true
  * ```
  */
-export function findSatInvoicePurpose(
-  code: string,
-): SatInvoicePurpose | undefined {
-  return SAT_INVOICE_PURPOSES.find((purpose) => purpose.code === code);
+export function findSatInvoiceUsage(code: string): SatInvoiceUsage | undefined {
+  return SAT_INVOICE_USAGES.find((usage) => usage.code === code);
 }

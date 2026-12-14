@@ -1,3 +1,4 @@
+import type { AuthorizationContext } from 'src/authorization/interfaces/authorization-context.interface';
 import { AccountEntity } from 'src/account/entities/account.entity';
 import { ACCOUNT_TYPE_ENUM } from 'src/account/enums/account-type.enum';
 import { InconsistentOrganizationAccountException } from '../exceptions/billing.exceptions';
@@ -40,4 +41,34 @@ export function toBillingOwner(account: AccountEntity): BillingOwner {
   }
 
   return { personalAccountId: account.id, organizationId: null };
+}
+
+/**
+ * Traduce el contexto ya autorizado de la petición al propietario facturable, sin volver a
+ * consultar `accounts`.
+ *
+ * `PermissionsGuard` ya comprobó que la cuenta del header es una membresía activa del usuario
+ * (que una cuenta personal es SUYA, y que en una organización tiene membresía y el permiso
+ * pedido). Usar ese contexto, y no algo que venga en el cuerpo, es lo que impide pedir el perfil
+ * de otra cuenta: el propietario sale de la membresía autorizada y de nada más.
+ *
+ * La regla es la misma que `toBillingOwner`. Se apoya en el contrato de `AuthorizationContext`:
+ * `organizationId` es `null` si y sólo si la cuenta activa es PERSONAL.
+ *
+ * @param authorization - Contexto que dejó `PermissionsGuard` en la petición.
+ * @returns El propietario facturable de la cuenta activa.
+ * @throws Nunca lanza.
+ *
+ * @example
+ * ```ts
+ * toBillingOwnerFromAuthorization({ accountId: 'acc-1', organizationId: null, ... });
+ * // { personalAccountId: 'acc-1', organizationId: null }
+ * ```
+ */
+export function toBillingOwnerFromAuthorization(
+  authorization: Pick<AuthorizationContext, 'accountId' | 'organizationId'>,
+): BillingOwner {
+  return authorization.organizationId
+    ? { personalAccountId: null, organizationId: authorization.organizationId }
+    : { personalAccountId: authorization.accountId, organizationId: null };
 }

@@ -8,9 +8,9 @@ import {
   type BillingTaxDetailsInput,
 } from './billing-tax-details.validation';
 import {
-  SAT_INVOICE_PURPOSES,
+  SAT_INVOICE_USAGES,
   SAT_TAX_REGIMES,
-  findSatInvoicePurpose,
+  findSatInvoiceUsage,
 } from './sat-tax-catalogs';
 
 const NATURAL = TAX_PERSON_TYPE_ENUM.NATURAL_PERSON;
@@ -20,7 +20,7 @@ const LEGAL_INPUT: BillingTaxDetailsInput = {
   legalName: 'ACME SA DE CV',
   taxId: 'ACM800101AB1',
   personType: LEGAL,
-  invoicePurpose: 'G03',
+  invoiceUsageCode: 'G03',
   taxRegimeCode: '601',
   taxPostalCode: '06600',
 };
@@ -29,7 +29,7 @@ const NATURAL_INPUT: BillingTaxDetailsInput = {
   legalName: 'ANA LÓPEZ PÉREZ',
   taxId: 'LOPA800101AB1',
   personType: NATURAL,
-  invoicePurpose: 'D01',
+  invoiceUsageCode: 'D01',
   taxRegimeCode: '605',
   taxPostalCode: '01000',
 };
@@ -132,7 +132,7 @@ describe('findBillingTaxDetailsViolation', () => {
     expect(
       findBillingTaxDetailsViolation({
         ...NATURAL_INPUT,
-        invoicePurpose: 'G03',
+        invoiceUsageCode: 'G03',
         taxRegimeCode: '626',
       }),
     ).toBeNull();
@@ -142,14 +142,14 @@ describe('findBillingTaxDetailsViolation', () => {
     expect(
       findBillingTaxDetailsViolation({
         ...NATURAL_INPUT,
-        invoicePurpose: 'G03',
+        invoiceUsageCode: 'G03',
         taxRegimeCode: '605',
       }),
     ).toMatch(/G03 no está permitido para el régimen fiscal 605/);
     expect(
       findBillingTaxDetailsViolation({
         ...NATURAL_INPUT,
-        invoicePurpose: 'G01',
+        invoiceUsageCode: 'G01',
         taxRegimeCode: '616',
       }),
     ).toMatch(/G01 no está permitido para el régimen fiscal 616/);
@@ -163,7 +163,7 @@ describe('findBillingTaxDetailsViolation', () => {
         findBillingTaxDetailsViolation({
           ...base,
           personType,
-          invoicePurpose: 'S01',
+          invoiceUsageCode: 'S01',
           taxRegimeCode: regime.code,
         }),
       ).toBeNull();
@@ -184,7 +184,7 @@ describe('findBillingTaxDetailsViolation', () => {
 describe('assertValidBillingTaxDetails', () => {
   it('lanza InvalidBillingTaxDetailsException con el motivo', () => {
     expect(() =>
-      assertValidBillingTaxDetails({ ...LEGAL_INPUT, invoicePurpose: 'D01' }),
+      assertValidBillingTaxDetails({ ...LEGAL_INPUT, invoiceUsageCode: 'D01' }),
     ).toThrow(InvalidBillingTaxDetailsException);
   });
 
@@ -195,22 +195,20 @@ describe('assertValidBillingTaxDetails', () => {
 
 describe('catálogos del SAT', () => {
   it('todas las claves de uso caben en varchar(3) y no incluyen CP01 ni CN01', () => {
-    for (const purpose of SAT_INVOICE_PURPOSES) {
-      expect(purpose.code).toHaveLength(3);
+    for (const usage of SAT_INVOICE_USAGES) {
+      expect(usage.code).toHaveLength(3);
     }
-    expect(findSatInvoicePurpose('CP01')).toBeUndefined();
-    expect(findSatInvoicePurpose('CN01')).toBeUndefined();
+    expect(findSatInvoiceUsage('CP01')).toBeUndefined();
+    expect(findSatInvoiceUsage('CN01')).toBeUndefined();
   });
 
   it('cada uso sólo nombra regímenes del catálogo compatibles con sus tipos de persona', () => {
-    for (const purpose of SAT_INVOICE_PURPOSES) {
-      for (const code of purpose.taxRegimeCodes) {
+    for (const usage of SAT_INVOICE_USAGES) {
+      for (const code of usage.taxRegimeCodes) {
         const regime = SAT_TAX_REGIMES.find((r) => r.code === code);
         expect(regime).toBeDefined();
         expect(
-          regime!.personTypes.some((type) =>
-            purpose.personTypes.includes(type),
-          ),
+          regime!.personTypes.some((type) => usage.personTypes.includes(type)),
         ).toBe(true);
       }
     }
@@ -218,8 +216,8 @@ describe('catálogos del SAT', () => {
 
   it('no repite claves', () => {
     const regimes = SAT_TAX_REGIMES.map((r) => r.code);
-    const purposes = SAT_INVOICE_PURPOSES.map((p) => p.code);
+    const usages = SAT_INVOICE_USAGES.map((p) => p.code);
     expect(new Set(regimes).size).toBe(regimes.length);
-    expect(new Set(purposes).size).toBe(purposes.length);
+    expect(new Set(usages).size).toBe(usages.length);
   });
 });

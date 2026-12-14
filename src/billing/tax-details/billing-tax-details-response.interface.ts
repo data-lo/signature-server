@@ -8,7 +8,7 @@ export interface BillingTaxDetailsResponse {
   legalName: string;
   taxId: string;
   personType: TAX_PERSON_TYPE_ENUM;
-  invoicePurpose: string;
+  invoiceUsageCode: string;
   taxRegimeCode: string;
   taxPostalCode: string;
   createdAt: Date;
@@ -47,7 +47,7 @@ export function toBillingTaxDetailsResponse(
     legalName: entity.legalName,
     taxId: entity.taxId,
     personType: entity.personType,
-    invoicePurpose: entity.invoicePurpose,
+    invoiceUsageCode: entity.invoiceUsageCode,
     taxRegimeCode: entity.taxRegimeCode,
     taxPostalCode: entity.taxPostalCode,
     createdAt: entity.createdAt,
