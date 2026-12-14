@@ -375,6 +375,110 @@ describe('DocumentService', () => {
     });
   });
 
+  /**
+   * Historia "Corregir las proporciones del QR de firma biométrica": el QR biométrico es la misma
+   * imagen que el de e.firma, pero sólo éste se encajaba sin deformar; el biométrico se estiraba
+   * a la caja apaisada de la rúbrica. Ambos deben llegar a `mergeSignatureIntoPdf` con
+   * `preserveAspectRatio`, y la rúbrica de una firma simple debe seguir llenando su caja.
+   */
+  describe('stampSignaturesOnto: proporciones del QR', () => {
+    const document = {
+      id: 'doc-1',
+      objectKey: 'docs/doc-1.pdf',
+      signatureCoordinates: { x: 50, y: 200, width: 200, height: 80 },
+    } as never;
+
+    /**
+     * Arma un firmante ya firmado del tipo indicado.
+     *
+     * @param signatureType - Tipo de firma.
+     * @param simpleSignature - Posiciones configuradas, o `null` para el apilado automático.
+     * @returns El colaborador listo para estampar.
+     * @throws Nunca lanza.
+     * @example
+     * signedSigner(SIGNATURE_TYPE_ENUM.BIOMETRIC);
+     */
+    const signedSigner = (
+      signatureType: SIGNATURE_TYPE_ENUM,
+      simpleSignature: unknown = null,
+    ) =>
+      ({
+        id: `col-${signatureType}`,
+        signatureType,
+        status: COLLABORATOR_STATUS_ENUM.SIGNED,
+        simpleSignature,
+      }) as never;
+
+    it.each([SIGNATURE_TYPE_ENUM.BIOMETRIC, SIGNATURE_TYPE_ENUM.FIEL])(
+      'encaja sin deformar el QR de una firma %s apilada automáticamente',
+      async (signatureType) => {
+        await service.stampSignaturesOnto(document, [
+          signedSigner(signatureType),
+        ]);
+
+        expect(
+          documentSigningService.mergeSignatureIntoPdf,
+        ).toHaveBeenCalledWith(
+          Buffer.from('pdf'),
+          Buffer.from('qr-png'),
+          { x: 50, y: 200, width: 200, height: 80 },
+          undefined,
+          { preserveAspectRatio: true },
+        );
+      },
+    );
+
+    it('encaja sin deformar el QR biométrico en la caja que dibujó el usuario', async () => {
+      await service.stampSignaturesOnto(document, [
+        signedSigner(SIGNATURE_TYPE_ENUM.BIOMETRIC, {
+          signatureCoordinates: [
+            {
+              page: 2,
+              xRatio: 0.1,
+              yRatio: 0.5,
+              widthRatio: 0.4,
+              heightRatio: 0.1,
+            },
+          ],
+        }),
+      ]);
+
+      expect(documentSigningService.mergeSignatureIntoPdf).toHaveBeenCalledWith(
+        Buffer.from('pdf'),
+        Buffer.from('qr-png'),
+        expect.objectContaining({ width: 240, height: 80 }),
+        1,
+        { preserveAspectRatio: true, normalizeSize: false },
+      );
+    });
+
+    it('en un documento mixto sólo los QR se encajan; la rúbrica llena su caja', async () => {
+      jest
+        .spyOn(service, 'resolveStampImage')
+        .mockImplementation(async (_document, collaborator) =>
+          collaborator.signatureType === SIGNATURE_TYPE_ENUM.SIMPLE
+            ? Buffer.from('rubrica-png')
+            : Buffer.from('qr-png'),
+        );
+
+      await service.stampSignaturesOnto(document, [
+        signedSigner(SIGNATURE_TYPE_ENUM.SIMPLE),
+        signedSigner(SIGNATURE_TYPE_ENUM.FIEL),
+        signedSigner(SIGNATURE_TYPE_ENUM.BIOMETRIC),
+      ]);
+
+      const optionsByImage =
+        documentSigningService.mergeSignatureIntoPdf.mock.calls.map(
+          ([, image, , , options]) => [String(image), options],
+        );
+      expect(optionsByImage).toEqual([
+        ['rubrica-png', { preserveAspectRatio: false }],
+        ['qr-png', { preserveAspectRatio: true }],
+        ['qr-png', { preserveAspectRatio: true }],
+      ]);
+    });
+  });
+
   it('devuelve en la consulta pública los bytes de la captura biométrica en Base64', async () => {
     const attemptRepo = {
       findOne: jest.fn().mockResolvedValue({ livenessImageKey: 'live.jpg' }),
