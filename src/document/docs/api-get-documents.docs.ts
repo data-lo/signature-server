@@ -43,7 +43,7 @@ export function ApiGetDocuments() {
       required: false,
       enum: DOCUMENT_VIEW_ENUM,
       description:
-        'Recorte principal. Por omisión `requires_my_signature`: lo que espera una acción del usuario. `requires_my_signature`: firmante con firma pendiente. `pending`: pendientes (aprobación, firmas o cancelación) en los que el usuario participa o que creó, incluidos los que ya firmó.',
+        'Recorte principal. Por omisión `requires_my_signature`: lo que espera una acción del usuario. `requires_my_signature`: firmante con firma pendiente en un documento que espera aprobación o firmas, sea o no su turno. `pending`: pendientes (aprobación, firmas o cancelación) en los que el usuario participa o que creó y en los que ya no le falta firmar (ya firmó o participa sin firmar). Las dos vistas no se solapan.',
     }),
     ApiQuery({
       name: 'search',

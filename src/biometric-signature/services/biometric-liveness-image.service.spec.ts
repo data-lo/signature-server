@@ -76,4 +76,34 @@ describe('BiometricLivenessImageService', () => {
     );
     expect(downloader.download).not.toHaveBeenCalled();
   });
+
+  it('nombra la captura de la prueba de vida, no la INE, cuando la descarga falla', async () => {
+    const didit = {
+      getSessionDecision: jest.fn().mockResolvedValue({
+        liveness_checks: [
+          { status: 'Approved', reference_image: 'https://didit.me/live.jpg' },
+        ],
+      }),
+    };
+    const downloader = {
+      download: jest
+        .fn()
+        .mockRejectedValue(
+          new Error(
+            'No se pudieron procesar las imágenes de la INE verificada: la imagen retrato respondió HTTP 500.',
+          ),
+        ),
+    };
+    const minio = { putSensitiveObject: jest.fn() };
+    const service = new BiometricLivenessImageService(
+      didit as never,
+      downloader as never,
+      minio as never,
+    );
+
+    await expect(service.store(attempt)).rejects.toThrow(
+      'No se pudo descargar la captura de la prueba de vida de la firma biométrica (intento a-1)',
+    );
+    expect(minio.putSensitiveObject).not.toHaveBeenCalled();
+  });
 });

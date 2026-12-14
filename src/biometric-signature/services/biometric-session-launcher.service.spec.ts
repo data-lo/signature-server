@@ -4,6 +4,10 @@ import { InsufficientBiometricCreditsException } from 'src/billing/exceptions/bi
 import { BIOMETRIC_SIGNATURE_ATTEMPT_STATUS_ENUM } from '../enums/biometric-signature-attempt-status.enum';
 import { BiometricSignatureAttemptService } from './biometric-signature-attempt.service';
 import {
+  BIOMETRIC_VALIDATION_FAILED_MESSAGE,
+  BiometricValidationFailedException,
+} from '../biometric-signature.exceptions';
+import {
   BiometricLaunchParams,
   BiometricSessionLauncherService,
 } from './biometric-session-launcher.service';
@@ -281,10 +285,15 @@ describe('BiometricSessionLauncherService', () => {
     );
   });
 
-  it('si Didit falla antes de crear la sesión, el intento queda en FAILED, libera su crédito y el error se propaga', async () => {
+  it('si Didit falla antes de crear la sesión, el intento queda en FAILED con el detalle, libera su crédito y el firmante recibe el mensaje genérico', async () => {
     didit.openGuestSession.mockRejectedValue(new Error('Didit caído'));
 
-    await expect(launcher.launch(params())).rejects.toThrow('Didit caído');
+    await expect(launcher.launch(params())).rejects.toThrow(
+      new BiometricValidationFailedException(),
+    );
+    await expect(launcher.launch(params())).rejects.toThrow(
+      BIOMETRIC_VALIDATION_FAILED_MESSAGE,
+    );
     expect(repository.update).toHaveBeenCalledWith(
       'a-1',
       expect.objectContaining({
@@ -302,6 +311,8 @@ describe('BiometricSessionLauncherService', () => {
     didit.openGuestSession.mockRejectedValue(new Error('Didit caído'));
     finalizeCredits.onAttemptFailed.mockRejectedValue(new Error('base caída'));
 
-    await expect(launcher.launch(params())).rejects.toThrow('Didit caído');
+    await expect(launcher.launch(params())).rejects.toThrow(
+      BiometricValidationFailedException,
+    );
   });
 });

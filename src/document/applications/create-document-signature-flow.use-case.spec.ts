@@ -18,6 +18,7 @@ import { DocumentTransactionService } from '../document-transaction.service';
 import { ConsumeDocumentCreditUseCase } from 'src/billing/credits/consume-document-credit.use-case';
 import { ReserveDocumentCreditUseCase } from 'src/billing/credits/reserve-document-credit.use-case';
 import { AssertBiometricCreditsAvailableUseCase } from 'src/billing/credits/assert-biometric-credits-available.use-case';
+import { ReserveBiometricSignatureCreditsUseCase } from 'src/billing/credits/reserve-biometric-signature-credits.use-case';
 import {
   INSUFFICIENT_BIOMETRIC_CREDITS_ON_CREATE_MESSAGE,
   InsufficientBiometricCreditsException,
@@ -95,6 +96,7 @@ describe('CreateDocumentSignatureFlowUseCase', () => {
   let documentReviewerService: Record<string, jest.Mock>;
   let assertPlanAction: Record<string, jest.Mock>;
   let assertBiometricCredits: Record<string, jest.Mock>;
+  let reserveBiometricCredits: Record<string, jest.Mock>;
   let directoryCollaborators: Record<string, jest.Mock>;
   let manager: { getRepository: jest.Mock };
 
@@ -282,7 +284,9 @@ describe('CreateDocumentSignatureFlowUseCase', () => {
       execute: jest.fn().mockResolvedValue({ id: 'consumo-1' }),
     };
     reserveDocumentCredit = {
-      execute: jest.fn().mockResolvedValue({ id: 'reserva-1' }),
+      execute: jest
+        .fn()
+        .mockResolvedValue({ id: 'reserva-1', billingProfileId: 'bp-1' }),
     };
     /**
      * Devuelve la cuenta PERSONAL del aprobador ya validado: qué hace que un aprobador sea válido
@@ -296,6 +300,10 @@ describe('CreateDocumentSignatureFlowUseCase', () => {
     assertPlanAction = { execute: jest.fn().mockResolvedValue({}) };
     /** Por omisión hay saldo biométrico de sobra; su regla tiene su propia suite. */
     assertBiometricCredits = { execute: jest.fn().mockResolvedValue(10) };
+    /** La reserva por colaborador (idempotencia, saldo, locks) tiene su propia suite. */
+    reserveBiometricCredits = {
+      reserveForCollaborators: jest.fn().mockResolvedValue([]),
+    };
     /**
      * Qué hace válido a un `linkedUserId` —contacto vigente del Directorio activo, usuario no
      * borrado— tiene su propia suite (`directory-collaborators.service.spec.ts`). Aquí basta con
@@ -353,6 +361,10 @@ describe('CreateDocumentSignatureFlowUseCase', () => {
         {
           provide: AssertBiometricCreditsAvailableUseCase,
           useValue: assertBiometricCredits,
+        },
+        {
+          provide: ReserveBiometricSignatureCreditsUseCase,
+          useValue: reserveBiometricCredits,
         },
         {
           provide: DirectoryCollaboratorsService,
@@ -686,6 +698,124 @@ describe('CreateDocumentSignatureFlowUseCase', () => {
 
         expect(documentRepo.save).toHaveBeenCalledTimes(1);
         expect(reserveDocumentCredit.execute).toHaveBeenCalledTimes(1);
+      });
+
+      /**
+       * Bug corregido: el alta sólo COMPROBABA el saldo biométrico y no apartaba nada, así que el
+       * saldo no bajaba hasta que cada firmante abría su sesión de Didit.
+       */
+      it('aparta un crédito biométrico por firmante (sin el testigo) en la transacción del alta', async () => {
+        await useCase.execute(
+          'creator-1',
+          'account-1',
+          biometricDto,
+          file,
+          '127.0.0.1',
+        );
+
+        const saved = await Promise.all(
+          collaboratorRepo.save.mock.results.map(
+            ({ value }) =>
+              value as Promise<{ id: string; colaboratorType: string }>,
+          ),
+        );
+        const expectedIds = saved
+          .filter((c) => c.colaboratorType === COLABORATOR_TYPE_ENUM.SIGNER)
+          .map((c) => c.id);
+
+        expect(expectedIds).toHaveLength(2);
+        expect(
+          reserveBiometricCredits.reserveForCollaborators,
+        ).toHaveBeenCalledTimes(1);
+        expect(
+          reserveBiometricCredits.reserveForCollaborators,
+        ).toHaveBeenCalledWith(
+          {
+            documentId: expect.any(String),
+            collaboratorIds: expectedIds,
+            // El perfil que paga es el de la reserva documental del mismo documento.
+            billingProfileId: 'bp-1',
+          },
+          manager,
+        );
+      });
+
+      it('con tres firmantes biométricos aparta tres créditos', async () => {
+        const threeSigners: CreateDocumentSignaturesDto = {
+          ...biometricDto,
+          collaborators: [
+            ...biometricDto.collaborators,
+            {
+              source: PAYLOAD_COLLABORATOR_SOURCE_ENUM.MANUAL,
+              addToDirectory: false,
+              collaboratorType: PAYLOAD_COLABORATOR_TYPE_ENUM.SIGNER,
+              firstName: 'Lucía',
+              lastName: 'Pérez',
+              email: 'lucia.perez@mail.com',
+              signatures: [
+                {
+                  signatureId: 'sig-lucia',
+                  page: 2,
+                  xRatio: 0.5,
+                  yRatio: 0.6,
+                  widthRatio: 0.2,
+                  heightRatio: 0.08,
+                },
+              ],
+            },
+          ],
+        };
+
+        await useCase.execute(
+          'creator-1',
+          'account-1',
+          threeSigners,
+          file,
+          '127.0.0.1',
+        );
+
+        const [[input]] = reserveBiometricCredits.reserveForCollaborators.mock
+          .calls as [[{ collaboratorIds: string[] }]];
+        expect(input.collaboratorIds).toHaveLength(3);
+        expect(new Set(input.collaboratorIds).size).toBe(3);
+      });
+
+      it('si no alcanza el saldo para apartar los créditos, el documento no se crea', async () => {
+        reserveBiometricCredits.reserveForCollaborators.mockRejectedValue(
+          insufficient(),
+        );
+
+        await expect(
+          useCase.execute(
+            'creator-1',
+            'account-1',
+            biometricDto,
+            file,
+            '127.0.0.1',
+          ),
+        ).rejects.toBeInstanceOf(InsufficientBiometricCreditsException);
+        expect(documentEventsProducer.flushOutbox).not.toHaveBeenCalled();
+      });
+
+      it('un documento no biométrico no aparta créditos biométricos', async () => {
+        await useCase.execute(
+          'creator-1',
+          'account-1',
+          baseDto,
+          file,
+          '127.0.0.1',
+        );
+        await useCase.execute(
+          'creator-1',
+          'account-1',
+          advancedDto,
+          file,
+          '127.0.0.1',
+        );
+
+        expect(
+          reserveBiometricCredits.reserveForCollaborators,
+        ).not.toHaveBeenCalled();
       });
 
       it('un documento no biométrico no pide créditos biométricos', async () => {

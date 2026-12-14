@@ -36,10 +36,19 @@ export class BiometricLivenessImageService {
       throw new Error(
         'Didit no entregó la captura de la prueba de vida aprobada',
       );
-    const image = await this.downloader.download(
-      approved.reference_image,
-      'retrato',
-    );
+    /**
+     * El descargador es el de las imágenes de la INE y su error dice "No se pudieron procesar las
+     * imágenes de la INE verificada: la imagen retrato…". En una firma biométrica eso manda a
+     * buscar el problema en la verificación de identidad; se reenvuelve con el contexto real.
+     */
+    const image = await this.downloader
+      .download(approved.reference_image, 'retrato')
+      .catch((error: unknown) => {
+        const reason = error instanceof Error ? error.message : String(error);
+        throw new Error(
+          `No se pudo descargar la captura de la prueba de vida de la firma biométrica (intento ${attempt.id}): ${reason}`,
+        );
+      });
     const digest = createHash('sha256').update(image.content).digest('hex');
     const key = `biometric-signatures/${attempt.documentId}/${attempt.id}/${digest}.${image.extension}`;
     try {

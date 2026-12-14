@@ -13,12 +13,12 @@
  */
 export enum DOCUMENT_VIEW_ENUM {
   /**
-   * "Pendientes de mi firma": participo como FIRMANTE, mi firma sigue pendiente y el documento
-   * está abierto a firma (`PENDING_SIGNATURE`). En cuanto firmo, sale de aquí aunque el documento
-   * siga esperando a otros (pasa a verse sólo en `PENDING`).
+   * "Pendientes de firma": participo como FIRMANTE, mi firma sigue pendiente y el documento sigue
+   * esperando firmas (`PENDING_APPROVAL` o `PENDING_SIGNATURE`). En cuanto firmo, sale de aquí y
+   * pasa a `PENDING` si el documento sigue esperando a otros.
    *
-   * NO exige que sea mi turno en el orden de firma. Revisores y testigos no entran: no se les pide
-   * una firma.
+   * NO exige que sea mi turno: ni en el orden de una firma secuencial ni mientras el documento
+   * espera la aprobación del revisor. Revisores y testigos no entran: no se les pide una firma.
    */
   REQUIRES_MY_SIGNATURE = 'requires_my_signature',
 
@@ -32,11 +32,14 @@ export enum DOCUMENT_VIEW_ENUM {
   CREATED_BY_ME = 'created_by_me',
 
   /**
-   * "Pendientes": documentos pendientes (esperan aprobación, firmas o la resolución de una
-   * cancelación) en los que participo —como firmante, revisor, testigo o porque los creé—.
-   * Incluye los que esperan mi firma y los que ya firmé pero siguen esperando a otros. Deja fuera
-   * los borradores (`CREATED`), los estados finales y los documentos de la organización en los que
-   * no participo (ésos sólo se ven en `ALL`).
+   * "En proceso": documentos pendientes (esperan aprobación, firmas o la resolución de una
+   * cancelación) en los que participo —como firmante, revisor, testigo o porque los creé— y en
+   * los que ya no me falta firmar: ya firmé y esperan a otros, o participo sin tener que firmar.
+   *
+   * Es el complemento de `REQUIRES_MY_SIGNATURE`: lo que espera mi firma está allá y no aquí.
+   * Deja fuera los borradores (`CREATED`), los estados finales —entre ellos los firmados por
+   * todos— y los documentos de la organización en los que no participo (ésos sólo se ven en
+   * `ALL`).
    */
   PENDING = 'pending',
 
