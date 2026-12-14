@@ -119,7 +119,7 @@ export class VerifyPublicDocumentUseCase {
   /**
    * Si el documento existe Y tiene una huella del XML registrada.
    *
-   * Sin huella registrada (sellado antes de la migración 100, firma biométrica, sellado todavía
+   * Sin huella registrada (sellado antes de la migración 100 sin backfill, sellado todavía
    * pendiente) no hay contra qué comparar: afirmar que el archivo fue alterado sería falso, así que
    * ese caso queda en `NOT_FOUND` ("no existe un documento verificable").
    */
@@ -137,8 +137,8 @@ export class VerifyPublicDocumentUseCase {
 
   /**
    * Busca el PDF en el historial `document_final_digests` (índice `IDX_document_final_digests_digest`),
-   * no en `documents.final_document_digest`: esa columna sólo tiene la última versión publicada, y el
-   * sellado la reemplaza. Buscar ahí dejaba sin verificar la copia del correo de cierre y cualquier
+   * no en `documents.final_document_digest`: esa columna sólo tiene la versión vigente. Buscar ahí
+   * dejaba sin verificar las copias del cierre registradas antes de este cambio y cualquier
    * descarga anterior al sellado.
    */
   private findByFinalDocumentDigest(

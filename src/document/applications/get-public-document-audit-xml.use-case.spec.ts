@@ -16,6 +16,7 @@ import { SIGNATURE_TYPE_ENUM } from '../enum/signature-type.enum';
 import { COLLABORATOR_STATUS_ENUM } from '../enum/collaborator-status.enum';
 import { SealEntity } from '../seal/entities/seal.entity';
 import { SealDocumentUseCase } from '../seal/use-cases/seal-document.use-case';
+import { AuditRecordStorageService } from '../audit-xml/audit-record-storage.service';
 import { DocumentAuditXmlService } from '../audit-xml/document-audit-xml.service';
 import { GetPublicDocumentAuditXmlUseCase } from './get-public-document-audit-xml.use-case';
 
@@ -83,6 +84,8 @@ describe('GetPublicDocumentAuditXmlUseCase', () => {
   let minioService: {
     getFileInBytesFormat: jest.Mock;
     getSensitiveObject: jest.Mock;
+    findSensitiveObject: jest.Mock;
+    putSensitiveObject: jest.Mock;
     uploadPdfAObject: jest.Mock;
     uploadObject: jest.Mock;
   };
@@ -130,6 +133,9 @@ describe('GetPublicDocumentAuditXmlUseCase', () => {
             Buffer.from(key === FRONT_IMAGE_KEY ? JPEG_BYTES : PNG_BYTES),
           ),
         ),
+      // Sin XML guardado por omisión: el documento no está certificado o es anterior al cambio.
+      findSensitiveObject: jest.fn().mockResolvedValue(null),
+      putSensitiveObject: jest.fn(),
       uploadPdfAObject: jest.fn(),
       uploadObject: jest.fn(),
     };
@@ -139,6 +145,7 @@ describe('GetPublicDocumentAuditXmlUseCase', () => {
       providers: [
         GetPublicDocumentAuditXmlUseCase,
         DocumentAuditXmlService,
+        AuditRecordStorageService,
         {
           provide: getRepositoryToken(CollaboratorEntity),
           useValue: collaboratorRepository,
@@ -170,14 +177,65 @@ describe('GetPublicDocumentAuditXmlUseCase', () => {
   });
 
   /**
-   * El criterio central de la historia: el XML se arma bajo demanda y no se guarda. Si alguna vez
-   * alguien agrega un `upload` "para no regenerarlo", esta prueba lo detiene.
+   * Descargar nunca escribe: el XML lo guarda sólo la certificación, junto con su huella. Un XML
+   * guardado al descargar quedaría sin huella registrada, o con una que no le corresponde.
    */
   it('no escribe nada en MinIO al generar el archivo', async () => {
     await useCase.execute(DOCUMENT_ID);
 
     expect(minioService.uploadPdfAObject).not.toHaveBeenCalled();
     expect(minioService.uploadObject).not.toHaveBeenCalled();
+    expect(minioService.putSensitiveObject).not.toHaveBeenCalled();
+  });
+
+  /**
+   * Criterio 3: un documento certificado descarga EXACTAMENTE el XML guardado en MinIO —los bytes
+   * cuya huella reconoce Verify—, aunque hoy un armado nuevo diera otro contenido.
+   */
+  describe('documento certificado (XML guardado)', () => {
+    const STORED_XML = Buffer.from(
+      '<?xml version="1.0" encoding="UTF-8"?>\n<documentAudit guardado="si" />\n',
+      'utf-8',
+    );
+
+    beforeEach(() => {
+      minioService.findSensitiveObject.mockResolvedValue(
+        Buffer.from(STORED_XML),
+      );
+    });
+
+    it('entrega los bytes guardados en el bucket privado, sin volver a armarlos', async () => {
+      const result = await useCase.execute(DOCUMENT_ID);
+
+      expect(minioService.findSensitiveObject).toHaveBeenCalledWith(
+        BUCKET_TYPES_ENUM.AUDIT_RECORDS,
+        `${DOCUMENT_ID}.xml`,
+      );
+      expect(result.content.equals(STORED_XML)).toBe(true);
+      expect(result.contentType).toBe('application/xml');
+      expect(collaboratorRepository.createQueryBuilder).not.toHaveBeenCalled();
+      expect(minioService.getFileInBytesFormat).not.toHaveBeenCalled();
+    });
+
+    it('no sirve el XML guardado de un documento que ya no está firmado (p. ej. cancelado)', async () => {
+      documentService.findOne.mockResolvedValue(
+        signedDocument({ status: DOCUMENT_STATUS_ENUM.CANCELLED }),
+      );
+
+      await expect(useCase.execute(DOCUMENT_ID)).rejects.toThrow(
+        NotFoundException,
+      );
+      expect(minioService.findSensitiveObject).not.toHaveBeenCalled();
+    });
+
+    it('si MinIO falla al leerlo, no entrega un XML armado distinto del registrado', async () => {
+      minioService.findSensitiveObject.mockRejectedValue(
+        new Error('MinIO caído'),
+      );
+
+      await expect(useCase.execute(DOCUMENT_ID)).rejects.toThrow('MinIO caído');
+      expect(collaboratorRepository.createQueryBuilder).not.toHaveBeenCalled();
+    });
   });
 
   it('rechaza el documento que todavía no está firmado', async () => {

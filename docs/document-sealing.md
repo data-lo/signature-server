@@ -4,7 +4,7 @@ Guía interna para quien despliega, diagnostica o recupera el sellado de documen
 
 ## Qué hace
 
-Cuando firma el último firmante, el cierre del documento **no** llama al SAT ni a Seal Service. Registra un trabajo en `document_sealing_jobs`, en la misma transacción que deja el documento en `CERTIFICATION_PENDING` (o `CERTIFICATION_FAILED` si el trabajo nace bloqueado), y publica en `finalized_documents` **sólo el documento con las firmas**, sin hoja de evidencia. Esa versión es la que se consulta, se descarga y se adjunta en el correo de finalización mientras el documento está en `CERTIFICATION_PENDING` o `CERTIFICATION_FAILED`; su SHA-256 queda en `document_final_digests` (`DOCUMENT_CLOSED`) y sigue verificando después. Un documento sin contrato de sellado (una mezcla de tipos de firma) termina en `COMPLETED` y se publica con la hoja al cerrar. Un worker hace el resto:
+Cuando firma el último firmante, el cierre del documento **no** llama al SAT ni a Seal Service. Registra un trabajo en `document_sealing_jobs`, en la misma transacción que deja el documento en `CERTIFICATION_PENDING` (o `CERTIFICATION_FAILED` si el trabajo nace bloqueado), y publica en `finalized_documents` **sólo el documento con las firmas**, sin hoja de evidencia. Esa versión es la que se consulta, se descarga y se adjunta en el correo de finalización mientras el documento está en `CERTIFICATION_PENDING` o `CERTIFICATION_FAILED`; su SHA-256 **no** se registra, así que `/verify` no la reconoce (las copias del cierre registradas antes de este cambio se conservan y siguen verificando). Un documento sin contrato de sellado (una mezcla de tipos de firma) termina en `COMPLETED` y se publica con la hoja al cerrar. Un worker hace el resto:
 
 ```text
 cierre ──► document_sealing_jobs (PENDING)
@@ -17,8 +17,10 @@ cierre ──► document_sealing_jobs (PENDING)
 
 - **VERIFYING_OCSP** (firma avanzada): consulta al SAT el OCSP de cada firmante que no lo tiene (o que tiene `unknown`) con el certificado público guardado. Guarda cada respuesta en cuanto llega, exige `good` para todos y congela el payload en el bucket privado `sealing-requests`.
 - **GENERATING_SEAL**: envía el payload congelado a Seal Service con `Idempotency-Key: signature-server:document:<documentId>:v1` y guarda la constancia en `document_seals`. La firma simple empieza aquí: su payload se congela al cerrar el documento.
-- **UPDATING_EVIDENCE_PDF**: lee el PDF de `signed_documents` (sin hoja), comprueba que conserve `signed_hash`, anexa la hoja de evidencia con la constancia y publica en `finalized_documents` en el lugar de la versión del cierre; su SHA-256 se agrega al historial (`EVIDENCE_UPDATED`). Repetirlo no acumula hojas.
-- **Cierre**: una transacción condicionada al lease deja el trabajo `COMPLETED` y limpia `documents.sealing_pending_at`.
+- **UPDATING_EVIDENCE_PDF**: lee el PDF de `signed_documents` (sin hoja), comprueba que conserve `signed_hash`, anexa la hoja de evidencia con la constancia y publica en `finalized_documents` en el lugar de la versión del cierre; su SHA-256 se agrega al historial (`EVIDENCE_UPDATED`) y a `documents.final_document_digest`. Después arma el XML de auditoría (evidencia de firmas, constancia y PDF final), guarda esos bytes en el bucket privado `audit-records` (`<documentId>.xml`) y registra su SHA-256 en `document_seals.verification_record_digest`. Si algo falla, el trabajo se reintenta y no se completa. En el reintento, el PDF final se reutiliza si el objeto almacenado coincide con su huella registrada (así no cambia de bytes ni suma huellas), y el XML guardado se reutiliza salvo que en ese intento se haya publicado un PDF nuevo. Repetirlo no acumula hojas.
+- **Cierre**: una transacción condicionada al lease deja el trabajo `COMPLETED` y limpia `documents.sealing_pending_at`. Para entonces el PDF final, el XML y sus dos huellas ya existen.
+
+La descarga pública del XML (`GET /document/public/:id/audit-xml`) entrega los bytes guardados en `audit-records`, que son los del digest registrado. Para documentos sin XML guardado (sellados antes de este cambio, o sin sellado) lo arma al vuelo, como antes.
 
 Nunca se vuelve a firmar el documento, no cambia `signed_hash` y no se piden credenciales de e.firma: el OCSP sólo necesita el certificado público.
 
@@ -67,6 +69,7 @@ Backoff tras cada fallo reintentable: 1 min, 5 min, 15 min, 1 h, 4 h, 12 h, 12 h
 | `SEALING_HEARTBEAT_SECONDS`                | `30`               | Renovación del reclamo; debe ser menor que el lease.                                         |
 | `SEAL_SERVICE_URL`, `SEAL_SERVICE_API_KEY` | —                  | Seal Service.                                                                                |
 | `MINIO_SEALING_REQUESTS_BUCKET`            | `sealing-requests` | Bucket privado de payloads congelados.                                                       |
+| `MINIO_AUDIT_RECORDS_BUCKET`               | `audit-records`    | Bucket privado de XML de auditoría de documentos certificados (nombre provisional).          |
 
 Un valor inválido detiene el arranque. Varias instancias pueden tener el worker activo: Postgres reparte los trabajos.
 

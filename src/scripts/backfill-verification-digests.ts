@@ -23,12 +23,17 @@ import { computeFinalDocumentDigest } from '../document/utils/final-document-dig
  *
  * Dos fases, en este orden (el XML de auditoría incluye el PDF final):
  *
- * 1. **PDF final** — documentos firmados por todos (`CERTIFICATION_PENDING`,
- *    `CERTIFICATION_FAILED`, `COMPLETED`) o en `CANCELLATION_PENDING` sin `final_document_digest`: se
- *    lee el objeto de `finalized_documents` (el que se descarga y el que se envió por correo), se
- *    calcula su SHA-256 y se guarda como versión vigente y en el historial (`BACKFILL`).
- * 2. **XML de auditoría** — sellos sin `verification_record_digest` de documentos firmados por todos
- *   sin sellado pendiente: se arma el XML (igual que la descarga pública) y se guarda su SHA-256.
+ * 1. **PDF final** — documentos en `COMPLETED` o `CANCELLATION_PENDING` sin `final_document_digest`
+ *    y sin un trabajo de sellado sin terminar: se lee el objeto de `finalized_documents` (el que se
+ *    descarga), se calcula su SHA-256 y se guarda como versión vigente y en el historial (`BACKFILL`).
+ * 2. **XML de auditoría** — sellos sin `verification_record_digest` de documentos en las mismas
+ *    condiciones: se arma el XML (igual que la descarga pública), se guarda en `AUDIT_RECORDS` y se
+ *    registra su SHA-256 (ver `RecordVerificationRecordDigestUseCase`).
+ *
+ * **Nunca registra un documento en certificación** (`CERTIFICATION_PENDING`/`CERTIFICATION_FAILED`
+ * o con un trabajo de sellado sin completar): historia "Registrar evidencia para Verify al completar
+ * la certificación". Lo que se publica mientras tanto es el PDF firmado sin hoja de sellos, y Verify
+ * no debe reconocerlo; esas huellas las registra el sellado al terminar.
  *
  * Límite conocido: el XML se arma con datos vivos del perfil (ver `DocumentAuditXmlService`); la
  * huella describe el XML tal como se descarga HOY.
@@ -40,6 +45,16 @@ import { computeFinalDocumentDigest } from '../document/utils/final-document-dig
  *   npm run verification:backfill -- --limit=200
  *   npm run verification:backfill:prod -- --dry-run   # sobre dist/
  */
+
+/**
+ * Condición SQL (sobre el alias `d` de `documents`): el documento no tiene un trabajo de sellado sin
+ * completar. Un documento sin trabajo (sellado anterior a los trabajos, o sin contrato de sellado)
+ * también la cumple.
+ */
+export const WITHOUT_UNFINISHED_SEALING_JOB = `NOT EXISTS (
+          SELECT 1 FROM document_sealing_jobs j
+           WHERE j.document_id = d.id AND j.status <> 'COMPLETED'
+        )`;
 
 /** Cómo terminó cada candidato. */
 export type DigestBackfillOutcome = 'WOULD_RECORD' | 'RECORDED' | 'FAILED';
@@ -128,8 +143,9 @@ export async function backfillVerificationDigests(
   const finalDocuments = (await deps.dataSource.query(
     `SELECT d.id, d.object_key
        FROM documents d
-      WHERE d.status IN ('CERTIFICATION_PENDING', 'CERTIFICATION_FAILED', 'COMPLETED', 'CANCELLATION_PENDING')
+      WHERE d.status IN ('COMPLETED', 'CANCELLATION_PENDING')
         AND d.final_document_digest IS NULL
+        AND ${WITHOUT_UNFINISHED_SEALING_JOB}
       ORDER BY d.signed_at NULLS LAST, d.id
       LIMIT $1`,
     [options.limit],
@@ -143,9 +159,10 @@ export async function backfillVerificationDigests(
     `SELECT s.document_id, s.id AS seal_id
        FROM document_seals s
        JOIN documents d ON d.id = s.document_id
-      WHERE d.status IN ('CERTIFICATION_PENDING', 'CERTIFICATION_FAILED', 'COMPLETED')
+      WHERE d.status IN ('COMPLETED', 'CANCELLATION_PENDING')
         AND d.sealing_pending_at IS NULL
         AND s.verification_record_digest IS NULL
+        AND ${WITHOUT_UNFINISHED_SEALING_JOB}
       ORDER BY s.created_at, s.id
       LIMIT $1`,
     [options.limit],

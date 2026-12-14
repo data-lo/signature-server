@@ -11,14 +11,14 @@ import { FINAL_DOCUMENT_DIGEST_SOURCE_ENUM } from '../enum/final-document-digest
 import { DocumentEntity } from './document.entity';
 
 /**
- * Huella (SHA-256 hex) de CADA versión del PDF final que la plataforma publicó para un documento.
+ * Huella (SHA-256 hex) de cada versión del PDF final que la plataforma registró como verificable.
  *
- * El PDF final se publica más de una vez: al cerrar (con sellado pendiente, el documento firmado
- * sin hoja; es el que se envía por correo) y al terminar el sellado (con la hoja de evidencia y la
- * constancia). `documents.final_document_digest` sólo
- * guarda la última; si `/verify` buscara sólo ahí, la copia del correo —para la mayoría de los
- * firmantes, la única que conservan— respondería `NOT_FOUND` en cuanto el sellado republica el
- * PDF. Esta tabla conserva todas: cualquier versión emitida verifica.
+ * Con sellado, sólo se registra el PDF con la hoja de evidencia y la constancia
+ * (`EVIDENCE_UPDATED`): el documento firmado sin hoja que se publica al cerrar NO entra, así que
+ * Verify no lo reconoce. Sin contrato de sellado, la versión del cierre ya es la final
+ * (`DOCUMENT_CLOSED`). `documents.final_document_digest` sólo guarda la vigente; esta tabla conserva
+ * también las anteriores (copias del cierre registradas antes de este cambio, backfill), para que
+ * cualquier versión ya registrada siga verificando.
  *
  * Única por `(document_id, digest)`: registrar la misma versión dos veces (reintento del cierre o
  * de la fase del sellado) no duplica filas.

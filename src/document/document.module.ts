@@ -45,6 +45,7 @@ import { GetPublicSealArtifactUseCase } from './applications/get-public-seal-art
 import { GetPublicDocumentAuditXmlUseCase } from './applications/get-public-document-audit-xml.use-case';
 import { PublicDocumentVerificationController } from './public-verification/public-document-verification.controller';
 import { VerifyPublicDocumentUseCase } from './public-verification/verify-public-document.use-case';
+import { AuditRecordStorageService } from './audit-xml/audit-record-storage.service';
 import { DocumentAuditXmlService } from './audit-xml/document-audit-xml.service';
 import { RecordVerificationRecordDigestUseCase } from './audit-xml/record-verification-record-digest.use-case';
 import { GetPublicAdvancedSignatureUseCase } from './applications/get-public-advanced-signature.use-case';
@@ -137,6 +138,7 @@ import { BillingProfileEntity } from 'src/billing/profiles/billing-profile.entit
     GetPublicDocumentAuditXmlUseCase,
     VerifyPublicDocumentUseCase,
     DocumentAuditXmlService,
+    AuditRecordStorageService,
     RecordVerificationRecordDigestUseCase,
     GetPublicAdvancedSignatureUseCase,
     CreateDocumentUseCase,

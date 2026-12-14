@@ -38,4 +38,12 @@ export enum BUCKET_TYPES_ENUM {
    * servicios internos con `putSensitiveObject` / `getSensitiveObject`.
    */
   SEALING_REQUESTS = 'sealing_requests',
+  /**
+   * XML de auditoría de cada documento certificado, tal como se registró su huella para Verify
+   * (`document_seals.verification_record_digest`). Bucket PRIVADO como `SEALING_REQUESTS`: el XML
+   * incrusta los PDFs, la CURP y la INE de los firmantes. Lo escribe la fase `UPDATING_EVIDENCE_PDF`
+   * y lo lee la descarga pública del XML con `findSensitiveObject`, para entregar exactamente los
+   * bytes registrados. Ver `AuditRecordStorageService`.
+   */
+  AUDIT_RECORDS = 'audit_records',
 }
