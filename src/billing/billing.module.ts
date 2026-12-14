@@ -42,6 +42,12 @@ import { CloseBiometricReservationsUseCase } from './credits/close-biometric-res
 import { FinalizeBiometricSignatureCreditsUseCase } from './credits/finalize-biometric-signature-credits.use-case';
 import { ReleaseExpiredCreditReservationsUseCase } from './credits/release-expired-credit-reservations.use-case';
 import { ReleaseExpiredCreditReservationsJob } from './credits/release-expired-credit-reservations.job';
+import { BillingTaxDetailsEntity } from './tax-details/billing-tax-details.entity';
+import { BillingTaxDetailsController } from './tax-details/billing-tax-details.controller';
+import { InternalBillingTaxDetailsController } from './tax-details/internal-billing-tax-details.controller';
+import { GetBillingTaxDetailsUseCase } from './tax-details/get-billing-tax-details.use-case';
+import { UpsertBillingTaxDetailsUseCase } from './tax-details/upsert-billing-tax-details.use-case';
+import { GetBillingProfileTaxDetailsUseCase } from './tax-details/get-billing-profile-tax-details.use-case';
 
 /**
  * Dominio de facturación: catálogo comercial, perfiles, órdenes de compra y saldo de documentos.
@@ -73,6 +79,7 @@ import { ReleaseExpiredCreditReservationsJob } from './credits/release-expired-c
       CreditLedgerEntryEntity,
       CreditReservationEntity,
       SubscriptionBillingHistoryEntity,
+      BillingTaxDetailsEntity,
       // Sólo para comprobar la membresía de la cuenta activa (ver `BillingOwnerService`);
       // este módulo nunca escribe en `accounts`.
       AccountEntity,
@@ -92,6 +99,8 @@ import { ReleaseExpiredCreditReservationsJob } from './credits/release-expired-c
   controllers: [
     InternalSubscriptionBillingController,
     InternalPlanDescriptionsController,
+    BillingTaxDetailsController,
+    InternalBillingTaxDetailsController,
   ],
   providers: [
     CatalogSyncService,
@@ -122,6 +131,10 @@ import { ReleaseExpiredCreditReservationsJob } from './credits/release-expired-c
     FinalizeBiometricSignatureCreditsUseCase,
     ReleaseExpiredCreditReservationsUseCase,
     ReleaseExpiredCreditReservationsJob,
+    // Datos fiscales: captura del cliente y consulta interna para facturar a mano.
+    GetBillingTaxDetailsUseCase,
+    UpsertBillingTaxDetailsUseCase,
+    GetBillingProfileTaxDetailsUseCase,
   ],
   exports: [
     BillingEntitlementsModule,

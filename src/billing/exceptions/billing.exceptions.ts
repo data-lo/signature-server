@@ -430,3 +430,32 @@ export class InvalidDocumentCreditQuantityException extends BadRequestException 
     });
   }
 }
+
+/**
+ * Los datos fiscales capturados no se sostienen: RFC con formato inválido o que no corresponde al
+ * tipo de persona, código postal que no tiene cinco dígitos, o una clave de régimen o de uso de
+ * CFDI que no existe o que el catálogo del SAT no permite combinar.
+ *
+ * Lleva el primer problema encontrado como mensaje, porque es lo que el usuario tiene que
+ * corregir en el formulario. Vive en el dominio (ver `assertValidBillingTaxDetails`) y no sólo en
+ * el DTO para que ningún camino que escriba en `billing_tax_details` se la salte.
+ */
+export class InvalidBillingTaxDetailsException extends BadRequestException {
+  constructor(reason: string) {
+    super(reason);
+  }
+}
+
+/**
+ * El perfil de facturación no tiene datos fiscales capturados.
+ *
+ * Sólo la lanza la consulta interna por id de perfil: allí quien pregunta espera un registro y un
+ * 404 le dice que el cliente todavía no los capturó. La consulta del propio cliente responde
+ * `null` en su lugar, porque para él "aún no los capturaste" es un estado normal del formulario.
+ */
+export class BillingTaxDetailsNotFoundException extends NotFoundException {
+  constructor(billingProfileId: string) {
+    super('El perfil de facturación no tiene datos fiscales capturados.');
+    this.cause = `Sin billing_tax_details para billing_profile ${billingProfileId}.`;
+  }
+}
