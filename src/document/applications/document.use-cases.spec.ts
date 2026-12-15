@@ -95,7 +95,7 @@ import { RESOURCE_KEY_ENUM } from 'src/roles/enums/resource-key.enum';
  * El contexto que `PermissionsGuard` dejaría en la petición para un miembro raso: puede leer
  * documentos, pero sólo los propios o aquellos en los que participa (`DOCUMENT.READ_OWN`).
  *
- * Es el alcance con el que estas pruebas ejercitan `GET /document/:id`, porque es el que hace
+ * Es el alcance con el que estas pruebas ejercitan `GET /signing-workflows/:workflowId`, porque es el que hace
  * trabajo: con `ORGANIZATION` la Policy dejaría pasar cualquier documento del tenant y estos
  * escenarios —creador, firmante, invitado por correo, ajeno— dejarían de distinguirse.
  */
@@ -5280,7 +5280,7 @@ describe('casos de uso de documentos', () => {
       ];
 
     it.each(detailBucketCases)(
-      'findDetailForUser (GET /document/:id) con status=%s sirve el archivo desde %s',
+      'findDetailForUser (GET /signing-workflows/:workflowId) con status=%s sirve el archivo desde %s',
       async (status, expectedBucket) => {
         documentRepository.findOne.mockResolvedValue({
           id: 'doc-1',

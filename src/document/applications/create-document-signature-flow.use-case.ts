@@ -202,7 +202,7 @@ export interface CreateDocumentSignaturesResult {
 }
 
 /**
- * Orquesta POST /api/v1/documents/signatures (ver historias "Backend: Orquestación para
+ * Orquesta POST /api/v1/signing-workflows (ver historias "Backend: Orquestación para
  * Creación de Documento y Flujo de Firmas" + "Frontend: Carga de Documentos y Configuración de
  * Firmantes" — la segunda redefinió el contrato de la primera: un solo arreglo `collaborators`
  * con collaboratorType SIGNER/WITNESS, en vez de dos arreglos separados, y multipart con el
