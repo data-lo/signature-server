@@ -44,6 +44,7 @@ import { IntegrationSettingsModule } from './integration-settings/integration-se
 import { OutboundWebhooksModule } from './outbound-webhooks/outbound-webhooks.module';
 import { RequestContextModule } from './observability/request-context/request-context.module';
 import { IntegrationAccessLogModule } from './observability/integration-access-log/integration-access-log.module';
+import { SigningWorkflowsModule } from './signing-workflows/signing-workflows.module';
 
 @Module({
   imports: [
@@ -132,6 +133,8 @@ import { IntegrationAccessLogModule } from './observability/integration-access-l
     MetricsModule.forRoot(),
     IntegrationSettingsModule,
     OutboundWebhooksModule,
+    /** Firma por lotes (`/signing-batches`), todavía provisional: responde 501. */
+    SigningWorkflowsModule,
   ],
   controllers: [AppController],
   providers: [
