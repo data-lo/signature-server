@@ -31,7 +31,7 @@ import { DOCUMENT_STATUS_ENUM } from './../src/document/enum/document-status.enu
 import { COLABORATOR_TYPE_ENUM } from './../src/document/enum/colaborator-type.enum';
 import { COLLABORATOR_STATUS_ENUM } from './../src/document/enum/collaborator-status.enum';
 import { SIGNATURE_TYPE_ENUM } from './../src/document/enum/signature-type.enum';
-import { SIGNING_AUTHORIZATION_ENUM } from './../src/document/enum/signing-authorization.enum';
+import { SIGNING_MODE_ENUM } from './../src/document/enum/signing-mode.enum';
 import { VERIFICATION_EVENT_ENUM } from './../src/document/enum/verification-event.enum';
 import { EmailService } from './../src/common/email/email.service';
 import { AuditService } from './../src/audit/audit.service';
@@ -416,7 +416,7 @@ describe('Firma electrónica sin cuenta: Firma Avanzada de invitado (e2e)', () =
         resolvedAt: expect.any(Date),
         ipAddress: GUEST_IP,
         geolocation: expect.objectContaining({ latitude: 19.4326 }),
-        signingAuthorization: SIGNING_AUTHORIZATION_ENUM.GUEST_EMAIL_OTP,
+        signingMode: SIGNING_MODE_ENUM.WITHOUT_ACCOUNT,
         advancedSignature: EFIRMA_RESULT,
       }),
     );
@@ -433,7 +433,7 @@ describe('Firma electrónica sin cuenta: Firma Avanzada de invitado (e2e)', () =
           }),
         ],
         signatureType: SIGNATURE_TYPE_ENUM.FIEL,
-        signingAuthorization: SIGNING_AUTHORIZATION_ENUM.GUEST_EMAIL_OTP,
+        signingMode: SIGNING_MODE_ENUM.WITHOUT_ACCOUNT,
       }),
     );
   });

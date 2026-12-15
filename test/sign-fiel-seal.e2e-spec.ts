@@ -42,7 +42,7 @@ import { SignatureService } from './../src/signature/signature.service';
 import { EmailService } from './../src/common/email/email.service';
 import { AuditService } from './../src/audit/audit.service';
 import { RequestIpInterceptor } from './../src/common/interceptors/request-ip.interceptor';
-import { SIGNING_AUTHORIZATION_ENUM } from './../src/document/enum/signing-authorization.enum';
+import { SIGNING_MODE_ENUM } from './../src/document/enum/signing-mode.enum';
 import { DocumentEventsProducer } from './../src/kafka/document-events.producer';
 import { AccountMemberService } from './../src/account/account-member.service';
 import { VerificationCodeService } from './../src/document/verification-code.service';
@@ -488,7 +488,7 @@ describe('Firma con e.firma (FIEL) y registro del sellado (e2e)', () => {
       );
     });
 
-    it('audita la firma con cuenta: IP de la petición, tipo FIEL y método ACCOUNT_SESSION', async () => {
+    it('audita la firma con cuenta: IP de la petición, tipo FIEL y método WITH_ACCOUNT', async () => {
       await withEfirmaFiles(
         signRequest().set('X-Forwarded-For', '203.0.113.7'),
       ).expect(200);
@@ -500,13 +500,13 @@ describe('Firma con e.firma (FIEL) y registro del sellado (e2e)', () => {
           users: [expect.objectContaining({ userId: SIGNER_USER_ID })],
           signedAt: expect.any(Date),
           signatureType: SIGNATURE_TYPE_ENUM.FIEL,
-          signingAuthorization: SIGNING_AUTHORIZATION_ENUM.ACCOUNT_SESSION,
+          signingMode: SIGNING_MODE_ENUM.WITH_ACCOUNT,
         }),
       );
       expect(documentRepository.save).toHaveBeenCalledWith(
         expect.objectContaining({
           ipAddress: '203.0.113.7',
-          signingAuthorization: SIGNING_AUTHORIZATION_ENUM.ACCOUNT_SESSION,
+          signingMode: SIGNING_MODE_ENUM.WITH_ACCOUNT,
         }),
       );
     });

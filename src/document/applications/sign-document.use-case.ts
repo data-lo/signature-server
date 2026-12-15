@@ -33,7 +33,7 @@ import { isSignerTurn } from '../utils/next-signer.util';
 import { VerificationCodeService } from '../verification-code.service';
 import { AdvancedSignatureInput, DocumentService } from '../document.service';
 import { DocumentAuthorizationPolicy } from '../policies/document-authorization.policy';
-import { SIGNING_AUTHORIZATION_ENUM } from '../enum/signing-authorization.enum';
+import { SIGNING_MODE_ENUM } from '../enum/signing-mode.enum';
 import { GUEST_SIGNING_ACCESS_PURPOSE_ENUM } from '../enum/guest-signing-access-purpose.enum';
 import {
   GuestSigningAccessService,
@@ -109,8 +109,8 @@ interface SignatureCompletion {
   advancedSignatureResult: SignatureResult | null;
   /** IP desde la que se autorizó la firma, cuando se conoce. */
   ipAddress: string | null;
-  /** Cómo se acreditó el firmante; queda en `collaborators.signing_authorization`. */
-  signingAuthorization: SIGNING_AUTHORIZATION_ENUM;
+  /** Con cuenta o como invitado; queda en `collaborators.signing_mode`. */
+  signingMode: SIGNING_MODE_ENUM;
   /**
    * Acceso de invitado con el que se firma. Si viene, el claim corre en una transacción que además
    * lo consume y exige que el colaborador siga sin cuenta: o quedan las tres cosas o ninguna.
@@ -422,9 +422,9 @@ export class SignDocumentUseCase {
       geolocation,
       advancedSignatureResult,
       ipAddress: command.metadata.ipAddress,
-      signingAuthorization: isPublic
-        ? SIGNING_AUTHORIZATION_ENUM.GUEST_EMAIL_OTP
-        : SIGNING_AUTHORIZATION_ENUM.ACCOUNT_SESSION,
+      signingMode: isPublic
+        ? SIGNING_MODE_ENUM.WITHOUT_ACCOUNT
+        : SIGNING_MODE_ENUM.WITH_ACCOUNT,
       ...(isPublic
         ? {
             guestAccessId: actor.sessionAccessId,
@@ -612,9 +612,9 @@ export class SignDocumentUseCase {
       geolocation: attempt.geolocation,
       advancedSignatureResult: null,
       ipAddress: attempt.ipAddress,
-      signingAuthorization: attempt.userId
-        ? SIGNING_AUTHORIZATION_ENUM.ACCOUNT_SESSION
-        : SIGNING_AUTHORIZATION_ENUM.GUEST_EMAIL_OTP,
+      signingMode: attempt.userId
+        ? SIGNING_MODE_ENUM.WITH_ACCOUNT
+        : SIGNING_MODE_ENUM.WITHOUT_ACCOUNT,
     });
   }
 
@@ -738,7 +738,7 @@ export class SignDocumentUseCase {
       geolocation: request.geolocation,
       advancedSignatureResult,
       ipAddress: request.ipAddress,
-      signingAuthorization: SIGNING_AUTHORIZATION_ENUM.GUEST_EMAIL_OTP,
+      signingMode: SIGNING_MODE_ENUM.WITHOUT_ACCOUNT,
       guestAccessId: access.id,
     });
   }
@@ -914,7 +914,7 @@ export class SignDocumentUseCase {
         {
           status: COLLABORATOR_STATUS_ENUM.SIGNED,
           resolvedAt,
-          signingAuthorization: SIGNING_AUTHORIZATION_ENUM.GUEST_EMAIL_OTP,
+          signingMode: SIGNING_MODE_ENUM.WITHOUT_ACCOUNT,
         },
       );
       if (claim.affected !== 1) {
@@ -983,7 +983,7 @@ export class SignDocumentUseCase {
     geolocation,
     advancedSignatureResult,
     ipAddress,
-    signingAuthorization,
+    signingMode,
     guestAccessId,
     guestAccountId = null,
     auditActor,
@@ -1005,7 +1005,7 @@ export class SignDocumentUseCase {
         {
           status: COLLABORATOR_STATUS_ENUM.SIGNED,
           resolvedAt,
-          signingAuthorization,
+          signingMode,
         },
       );
       if (claim.affected !== 1) {
@@ -1030,7 +1030,7 @@ export class SignDocumentUseCase {
     }
     myParticipant.status = COLLABORATOR_STATUS_ENUM.SIGNED;
     myParticipant.resolvedAt = resolvedAt;
-    myParticipant.signingAuthorization = signingAuthorization;
+    myParticipant.signingMode = signingMode;
     // Evidencia declarada por el dispositivo, no verificada por el servidor.
     myParticipant.geolocation = geolocation;
     if (ipAddress) {
@@ -1147,7 +1147,7 @@ export class SignDocumentUseCase {
       geolocation,
       // Método de validación del firmante: distingue una firma con cuenta de una sin cuenta.
       signatureType: myParticipant.signatureType ?? undefined,
-      signingAuthorization,
+      signingMode,
       ...(auditActor ? { actor: auditActor, result: 'SUCCESS' as const } : {}),
       evidence: {
         ...(document.originalHash

@@ -168,8 +168,20 @@ export class AuditDocument extends Document {
   signatureType?: string;
 
   /**
-   * Método con el que el firmante acreditó su identidad: `ACCOUNT_SESSION` (sesión en su cuenta) o
-   * `GUEST_EMAIL_OTP` (invitado sin cuenta, con código al correo). Sólo en `DOCUMENT_SIGNED`.
+   * Modalidad con la que firmó: `WITH_ACCOUNT` (sesión en su cuenta) o `WITHOUT_ACCOUNT`
+   * (invitado sin cuenta, con código al correo). Sólo en `DOCUMENT_SIGNED`.
+   */
+  @Prop()
+  signingMode?: string;
+
+  /**
+   * @deprecated Sólo en los `DOCUMENT_SIGNED` registrados antes de la migración
+   * `RenameSigningAuthorizationToSigningMode`, con los valores viejos: `ACCOUNT_SESSION` (hoy
+   * `WITH_ACCOUNT`) y `GUEST_EMAIL_OTP` (hoy `WITHOUT_ACCOUNT`). Ningún evento nuevo lo escribe.
+   *
+   * Esos eventos no se reescriben: `integrityHash`, `chainHash` y `cipher` se calcularon sobre su
+   * contenido exacto, y renombrar la clave o cambiar el valor rompería la verificación de toda la
+   * cadena del documento. Se leen tal como se guardaron, por eso el campo sigue declarado.
    */
   @Prop()
   signingAuthorization?: string;

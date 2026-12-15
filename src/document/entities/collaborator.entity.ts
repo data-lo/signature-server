@@ -13,7 +13,7 @@ import { SimpleSignatureEntity } from 'src/signature/entities/simple-signature.e
 import { COLABORATOR_TYPE_ENUM } from '../enum/colaborator-type.enum';
 import { COLLABORATOR_STATUS_ENUM } from '../enum/collaborator-status.enum';
 import { SIGNATURE_TYPE_ENUM } from '../enum/signature-type.enum';
-import { SIGNING_AUTHORIZATION_ENUM } from '../enum/signing-authorization.enum';
+import { SIGNING_MODE_ENUM } from '../enum/signing-mode.enum';
 import type { SignatureResult } from 'src/efirma/interfaces/signature-result.interface';
 
 /**
@@ -164,22 +164,23 @@ export class CollaboratorEntity {
   advancedSignature: SignatureResult | null;
 
   /**
-   * Cómo acreditó su identidad al firmar: con sesión en su cuenta o, siendo invitado sin cuenta,
-   * con un acceso emitido tras validar un código en su correo (ver migración
-   * `CreateGuestSigningAccesses`). Se escribe junto con la firma y NULL hasta entonces —y en las
-   * firmas anteriores a esa migración—.
+   * Modalidad con la que firmó: con su cuenta (`WITH_ACCOUNT`) o como invitado sin cuenta, con un
+   * acceso emitido tras validar un código en su correo (`WITHOUT_ACCOUNT`). Se escribe junto con
+   * la firma y es NULL hasta entonces —y en las firmas anteriores a la migración
+   * `CreateGuestSigningAccesses`—. Se llamaba `signing_authorization` (ver migración
+   * `RenameSigningAuthorizationToSigningMode`).
    *
    * No se deduce de `accountId` porque éste puede cambiar después: un invitado que firmó sin
    * cuenta y luego se registra deja de verse como invitado, y la evidencia de su firma no puede
    * cambiar con él.
    */
   @Column({
-    name: 'signing_authorization',
+    name: 'signing_mode',
     type: 'enum',
-    enum: SIGNING_AUTHORIZATION_ENUM,
+    enum: SIGNING_MODE_ENUM,
     nullable: true,
   })
-  signingAuthorization: SIGNING_AUTHORIZATION_ENUM | null;
+  signingMode: SIGNING_MODE_ENUM | null;
 
   @Column({
     name: 'signature_type',

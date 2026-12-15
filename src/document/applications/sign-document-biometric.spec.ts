@@ -5,7 +5,7 @@ import { COLLABORATOR_STATUS_ENUM } from '../enum/collaborator-status.enum';
 import { COLABORATOR_TYPE_ENUM } from '../enum/colaborator-type.enum';
 import { VERIFICATION_EVENT_ENUM } from '../enum/verification-event.enum';
 import { BIOMETRIC_SIGNATURE_ATTEMPT_STATUS_ENUM } from 'src/biometric-signature/enums/biometric-signature-attempt-status.enum';
-import { SIGNING_AUTHORIZATION_ENUM } from '../enum/signing-authorization.enum';
+import { SIGNING_MODE_ENUM } from '../enum/signing-mode.enum';
 import { SignDocumentUseCase } from './sign-document.use-case';
 
 const GEO = { latitude: 19.43, longitude: -99.13 };
@@ -113,7 +113,7 @@ describe('SignDocumentUseCase — firma biométrica', () => {
       { id: 'c-1', status: COLLABORATOR_STATUS_ENUM.PENDING },
       expect.objectContaining({
         status: COLLABORATOR_STATUS_ENUM.SIGNED,
-        signingAuthorization: SIGNING_AUTHORIZATION_ENUM.ACCOUNT_SESSION,
+        signingMode: SIGNING_MODE_ENUM.WITH_ACCOUNT,
       }),
     );
     // Es el último firmante: su evidencia viaja a `finalizeSignedDocument`, que la guarda en la
@@ -140,7 +140,7 @@ describe('SignDocumentUseCase — firma biométrica', () => {
     expect(collaboratorRepository.update).toHaveBeenCalledWith(
       { id: 'c-1', status: COLLABORATOR_STATUS_ENUM.PENDING },
       expect.objectContaining({
-        signingAuthorization: SIGNING_AUTHORIZATION_ENUM.GUEST_EMAIL_OTP,
+        signingMode: SIGNING_MODE_ENUM.WITHOUT_ACCOUNT,
       }),
     );
     expect(producer.emitSigned).toHaveBeenCalledWith(

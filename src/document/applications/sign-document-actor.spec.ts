@@ -8,7 +8,7 @@ import { COLLABORATOR_STATUS_ENUM } from '../enum/collaborator-status.enum';
 import { DOCUMENT_STATUS_ENUM } from '../enum/document-status.enum';
 import { GUEST_SIGNING_ACCESS_PURPOSE_ENUM } from '../enum/guest-signing-access-purpose.enum';
 import { SIGNATURE_TYPE_ENUM } from '../enum/signature-type.enum';
-import { SIGNING_AUTHORIZATION_ENUM } from '../enum/signing-authorization.enum';
+import { SIGNING_MODE_ENUM } from '../enum/signing-mode.enum';
 import { VERIFICATION_EVENT_ENUM } from '../enum/verification-event.enum';
 import { InvalidGuestSigningAccessException } from '../exceptions/guest-signing-access.exceptions';
 import {
@@ -161,7 +161,7 @@ describe('SignDocumentUseCase — firma por SigningActor', () => {
         expect.objectContaining({ id: 'c-1', accountId: 'acc-prov' }),
         expect.objectContaining({
           status: COLLABORATOR_STATUS_ENUM.SIGNED,
-          signingAuthorization: SIGNING_AUTHORIZATION_ENUM.GUEST_EMAIL_OTP,
+          signingMode: SIGNING_MODE_ENUM.WITHOUT_ACCOUNT,
         }),
       );
       expect(documentService.snapshotSignatureImage).toHaveBeenCalled();
@@ -459,7 +459,7 @@ describe('SignDocumentUseCase — firma por SigningActor', () => {
       expect(collaboratorRepository.update).toHaveBeenCalledWith(
         { id: 'c-1', status: COLLABORATOR_STATUS_ENUM.PENDING },
         expect.objectContaining({
-          signingAuthorization: SIGNING_AUTHORIZATION_ENUM.ACCOUNT_SESSION,
+          signingMode: SIGNING_MODE_ENUM.WITH_ACCOUNT,
         }),
       );
       // Firmar con la cuenta cierra también una sesión pública abierta para la misma invitación.
