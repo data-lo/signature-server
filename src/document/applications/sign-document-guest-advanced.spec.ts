@@ -6,6 +6,7 @@ import { COLLABORATOR_STATUS_ENUM } from '../enum/collaborator-status.enum';
 import { COLABORATOR_TYPE_ENUM } from '../enum/colaborator-type.enum';
 import { VERIFICATION_EVENT_ENUM } from '../enum/verification-event.enum';
 import { SIGNING_AUTHORIZATION_ENUM } from '../enum/signing-authorization.enum';
+import { SIGNING_MODE_ENUM } from '../enum/signing-mode.enum';
 import { GUEST_SIGNING_ACCESS_PURPOSE_ENUM } from '../enum/guest-signing-access-purpose.enum';
 import { CollaboratorEntity } from '../entities/collaborator.entity';
 import { hashInvitationEmail } from '../services/guest-signing-access.service';
@@ -149,6 +150,8 @@ describe('SignDocumentUseCase — Firma Avanzada de invitado sin cuenta', () => 
       expect.objectContaining({
         status: COLLABORATOR_STATUS_ENUM.SIGNED,
         signingAuthorization: SIGNING_AUTHORIZATION_ENUM.GUEST_EMAIL_OTP,
+        signingMode: SIGNING_MODE_ENUM.INDIVIDUAL,
+        signatureBatchId: null,
       }),
     );
     // Revoca los demás accesos abiertos del colaborador dentro de la misma transacción.
