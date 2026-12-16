@@ -183,7 +183,7 @@ export function toAuditActor(
  *
  * @remarks
  * Tres entradas, un mismo final:
- * - `execute`: la firma que entra por `PATCH /document/:id/sign` (simple y FIEL), del usuario
+ * - `execute`: la firma que entra por `POST /signing-workflows/:workflowId/sign` (simple y FIEL), del usuario
  *   autenticado. Nunca firma a un colaborador BIOMETRIC.
  * - `executeBiometric`: la firma biométrica, desde el webhook de Didit. Resuelve al firmante por el
  *   colaborador del intento aprobado, así que sirve también a invitados sin cuenta.
@@ -236,7 +236,7 @@ export class SignDocumentUseCase {
   ) {}
 
   /**
-   * Registra la firma simple o FIEL del usuario autenticado (`PATCH /document/:id/sign`). Arma el
+   * Registra la firma simple o FIEL del usuario autenticado (`POST /signing-workflows/:workflowId/sign`). Arma el
    * actor `AUTHENTICATED_ACCOUNT` y delega en `sign`: la firma autenticada es la misma de siempre.
    *
    * @param documentId Documento que se firma.
@@ -246,7 +246,7 @@ export class SignDocumentUseCase {
    * @param geolocation Ubicación declarada por el dispositivo del firmante, obligatoria como
    *   evidencia de la firma.
    * @param authorization Contexto que dejó `PermissionsGuard` cuando la firma entra por
-   *   `PATCH /document/:id/sign`. Es OPCIONAL, y no por comodidad: este caso de uso también se
+   *   `POST /signing-workflows/:workflowId/sign`. Es OPCIONAL, y no por comodidad: este caso de uso también se
    *   invoca desde flujos que no vienen de esa ruta y que por lo tanto no tienen contexto de
    *   autorización. Cuando llega, `DocumentAuthorizationPolicy` comprueba además el alcance
    *   `SELF` del catálogo; cuando no, siguen rigiendo las validaciones de firmante y de turno
@@ -295,7 +295,7 @@ export class SignDocumentUseCase {
 
   /**
    * Registra la firma simple o FIEL de un actor ya autenticado por su audiencia: un usuario con
-   * sesión (`PATCH /document/:id/sign`) o el firmante de una invitación con sesión pública
+   * sesión (`POST /signing-workflows/:workflowId/sign`) o el firmante de una invitación con sesión pública
    * (`/public/signing-sessions/current/{simple|advanced}/sign`). Es la misma firma para los dos:
    * cambia sólo cómo se resuelve el colaborador, qué código acredita al firmante y qué evidencia
    * queda (ver `SigningActor`).

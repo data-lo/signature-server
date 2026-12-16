@@ -13,6 +13,7 @@ import { OrganizationsController } from './../src/account/organizations.controll
 import { PermissionsGuard } from './../src/authorization/guards/permissions.guard';
 import { AuthorizationService } from './../src/authorization/services/authorization.service';
 import { DocumentController } from './../src/document/document.controller';
+import { SigningWorkflowsController } from './../src/document/signing-workflows.controller';
 import { OrganizationPermissionsController } from './../src/organization-permissions/organization-permissions.controller';
 import { PaymentsController } from './../src/payments/payments.controller';
 import { OrganizationRolesController } from './../src/roles/organization-roles.controller';
@@ -26,7 +27,10 @@ import {
   STATIC_ROLE_PERMISSION_MATRIX,
 } from './../src/roles/static-permission-catalog';
 
-import { DOCUMENT_CONTROLLER_USE_CASE_STUBS } from './document-controller-use-case-stubs';
+import {
+  DOCUMENT_CONTROLLER_USE_CASE_STUBS,
+  SIGNING_WORKFLOWS_CONTROLLER_USE_CASE_STUBS,
+} from './document-controller-use-case-stubs';
 import { ArchiveCompletedDocumentUseCase } from './../src/document/applications/archive-document.use-case';
 import { SignDocumentUseCase } from './../src/document/applications/sign-document.use-case';
 import { GetDocumentUseCase } from './../src/document/applications/get-document.use-case';
@@ -215,9 +219,11 @@ describe('Autorización por permisos (e2e)', () => {
         OrganizationRolesController,
         PaymentsController,
         DocumentController,
+        SigningWorkflowsController,
       ],
       providers: [
         ...DOCUMENT_CONTROLLER_USE_CASE_STUBS,
+        ...SIGNING_WORKFLOWS_CONTROLLER_USE_CASE_STUBS,
         ...useCaseStubs,
         AuthorizationService,
         {
@@ -297,10 +303,10 @@ describe('Autorización por permisos (e2e)', () => {
      */
     it('DOCUMENT: el guard deja pasar tanto al propietario como al miembro raso', async () => {
       activeRole = SYSTEM_ROLE_NAME_ENUM.OWNER;
-      await get('/document/doc-1').expect(200);
+      await get('/signing-workflows/doc-1').expect(200);
 
       activeRole = SYSTEM_ROLE_NAME_ENUM.MEMBER;
-      await get('/document/doc-1').expect(200);
+      await get('/signing-workflows/doc-1').expect(200);
     });
   });
 
@@ -316,7 +322,7 @@ describe('Autorización por permisos (e2e)', () => {
         execute: jest.Mock;
       };
 
-      await get('/document/doc-1').expect(200);
+      await get('/signing-workflows/doc-1').expect(200);
 
       expect(getDocument.execute).toHaveBeenCalledWith({
         documentId: 'doc-1',
@@ -339,7 +345,7 @@ describe('Autorización por permisos (e2e)', () => {
       };
       getDocument.execute.mockClear();
 
-      await get('/document/doc-1').expect(200);
+      await get('/signing-workflows/doc-1').expect(200);
 
       expect(getDocument.execute).toHaveBeenCalledWith(
         expect.objectContaining({

@@ -2,6 +2,7 @@ import { Module, forwardRef } from '@nestjs/common';
 import { DocumentService } from './document.service';
 import { DocumentController } from './document.controller';
 import { DocumentSignaturesController } from './document-signatures.controller';
+import { SigningWorkflowsController } from './signing-workflows.controller';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { DocumentEntity } from './entities/document.entity';
 import { CollaboratorEntity } from './entities/collaborator.entity';
@@ -96,6 +97,7 @@ import { BillingProfileEntity } from 'src/billing/profiles/billing-profile.entit
   controllers: [
     DocumentController,
     DocumentSignaturesController,
+    SigningWorkflowsController,
     PublicSigningController,
     // Verificación pública por archivo (`POST /document/public/verify`), sin sesión.
     PublicDocumentVerificationController,

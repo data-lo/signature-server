@@ -30,7 +30,7 @@ import { FinalizeBiometricSignatureCreditsUseCase } from 'src/billing/credits/fi
 import { DOCUMENT_CLOSURE_REASON_ENUM } from 'src/billing/enums/document-closure-reason.enum';
 
 /**
- * `PATCH /document/:id/reject`: el firmante autenticado se niega a firmar, si es su turno.
+ * `POST /signing-workflows/:workflowId/decline`: el firmante autenticado se niega a firmar, si es su turno.
  *
  * Rechazar cierra el documento para todos y no sólo para quien rechazó: un documento que
  * necesita todas las firmas ya no puede completarse, y dejarlo abierto haría que los demás
