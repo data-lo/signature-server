@@ -34,6 +34,10 @@ import { VerificationCodeService } from '../verification-code.service';
 import { AdvancedSignatureInput, DocumentService } from '../document.service';
 import { DocumentAuthorizationPolicy } from '../policies/document-authorization.policy';
 import { SIGNING_AUTHORIZATION_ENUM } from '../enum/signing-authorization.enum';
+import {
+  buildSigningModeEvidence,
+  SigningModeEvidence,
+} from '../utils/signing-mode-evidence.util';
 import { GUEST_SIGNING_ACCESS_PURPOSE_ENUM } from '../enum/guest-signing-access-purpose.enum';
 import {
   GuestSigningAccessService,
@@ -123,6 +127,12 @@ interface SignatureCompletion {
   guestAccountId?: string | null;
   /** Actor para la auditoría de la firma. */
   auditActor?: AuditActorContext;
+  /**
+   * Lote de firma masiva del que sale esta firma. Sin él la firma queda como `INDIVIDUAL`; con él,
+   * como `BATCH` apuntando al lote (ver `buildSigningModeEvidence`). Las entradas de hoy no lo
+   * mandan: lo usará el flujo de firma masiva.
+   */
+  signatureBatchId?: string | null;
 }
 
 /** Lo que se firma, sin el actor: documento, e.firma, ubicación y evidencia de la petición. */
@@ -880,6 +890,7 @@ export class SignDocumentUseCase {
    * @param resolvedAt - Momento de la firma.
    * @param accountId - Cuenta que el colaborador debe seguir teniendo: `null` (sin cuenta) para el
    *   invitado, la del usuario provisional en la firma pública.
+   * @param signingModeEvidence - Modo y lote que se guardan con la firma.
    * @returns Nada.
    *
    * @throws {InvalidGuestSigningAccessException} Si el acceso dejó de estar activo.
@@ -887,7 +898,7 @@ export class SignDocumentUseCase {
    *
    * @example
    * ```ts
-   * await this.claimWithGuestAccess('c-1', 'a-1', new Date());
+   * await this.claimWithGuestAccess('c-1', 'a-1', new Date(), null, buildSigningModeEvidence());
    * ```
    */
   private async claimWithGuestAccess(
@@ -895,6 +906,7 @@ export class SignDocumentUseCase {
     accessId: string,
     resolvedAt: Date,
     accountId: string | null = null,
+    signingModeEvidence: SigningModeEvidence = buildSigningModeEvidence(),
   ): Promise<void> {
     await this.collaboratorRepository.manager.transaction(async (manager) => {
       const consumed = await this.guestSigningAccessService.consume(
@@ -915,6 +927,7 @@ export class SignDocumentUseCase {
           status: COLLABORATOR_STATUS_ENUM.SIGNED,
           resolvedAt,
           signingAuthorization: SIGNING_AUTHORIZATION_ENUM.GUEST_EMAIL_OTP,
+          ...signingModeEvidence,
         },
       );
       if (claim.affected !== 1) {
@@ -987,9 +1000,12 @@ export class SignDocumentUseCase {
     guestAccessId,
     guestAccountId = null,
     auditActor,
+    signatureBatchId,
   }: SignatureCompletion): Promise<BaseResponse<SignedDocumentData>> {
     const documentId = document.id;
     const resolvedAt = new Date();
+    // Modo y lote van en el mismo UPDATE que marca la firma: o queda todo o nada.
+    const signingModeEvidence = buildSigningModeEvidence(signatureBatchId);
 
     if (guestAccessId) {
       await this.claimWithGuestAccess(
@@ -997,6 +1013,7 @@ export class SignDocumentUseCase {
         guestAccessId,
         resolvedAt,
         guestAccountId,
+        signingModeEvidence,
       );
     } else {
       // `affected !== 1` significa que otra petición ya reclamó el turno.
@@ -1006,6 +1023,7 @@ export class SignDocumentUseCase {
           status: COLLABORATOR_STATUS_ENUM.SIGNED,
           resolvedAt,
           signingAuthorization,
+          ...signingModeEvidence,
         },
       );
       if (claim.affected !== 1) {
@@ -1031,6 +1049,9 @@ export class SignDocumentUseCase {
     myParticipant.status = COLLABORATOR_STATUS_ENUM.SIGNED;
     myParticipant.resolvedAt = resolvedAt;
     myParticipant.signingAuthorization = signingAuthorization;
+    // También en memoria: el `save` posterior del colaborador no debe devolverlos a NULL.
+    myParticipant.signingMode = signingModeEvidence.signingMode;
+    myParticipant.signatureBatchId = signingModeEvidence.signatureBatchId;
     // Evidencia declarada por el dispositivo, no verificada por el servidor.
     myParticipant.geolocation = geolocation;
     if (ipAddress) {
