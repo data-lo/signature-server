@@ -9,6 +9,7 @@ import { PERMISSION_SCOPE_ENUM } from 'src/roles/enums/permission-scope.enum';
 import { RESOURCE_KEY_ENUM } from 'src/roles/enums/resource-key.enum';
 
 import { DocumentSignaturesController } from '../document-signatures.controller';
+import { SigningWorkflowsController } from '../signing-workflows.controller';
 import { GetDocumentApproversUseCase } from './get-document-approvers.use-case';
 
 /**
@@ -102,6 +103,13 @@ describe('GetDocumentApproversUseCase', () => {
         REQUIRED_PERMISSION_METADATA,
         DocumentSignaturesController.prototype[handler],
       );
+    const requiredWorkflowPermission = (
+      handler: keyof SigningWorkflowsController,
+    ) =>
+      reflector.get(
+        REQUIRED_PERMISSION_METADATA,
+        SigningWorkflowsController.prototype[handler],
+      );
 
     it('GET /documents/approvers exige DOCUMENT.CREATE, no MEMBER.READ', () => {
       expect(requiredPermission('findApprovers')).toEqual({
@@ -110,8 +118,8 @@ describe('GetDocumentApproversUseCase', () => {
       });
     });
 
-    it('POST /documents/signatures exige DOCUMENT.CREATE', () => {
-      expect(requiredPermission('create')).toEqual({
+    it('POST /signing-workflows exige DOCUMENT.CREATE', () => {
+      expect(requiredWorkflowPermission('create')).toEqual({
         resource: RESOURCE_KEY_ENUM.DOCUMENT,
         action: ACTION_KEY_ENUM.CREATE,
       });

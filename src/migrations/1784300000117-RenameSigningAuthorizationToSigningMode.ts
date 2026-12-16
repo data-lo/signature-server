@@ -30,7 +30,7 @@ export class RenameSigningAuthorizationToSigningMode1784300000117 implements Mig
    * @returns Nada.
    *
    * @throws {QueryFailedError} Si no existe `collaborators_signing_authorization_enum` o alguno de
-   *   sus valores, o si `collaborators` ya tiene una columna `signing_mode`.
+   *   sus valores, o si `collaborators` no tiene la columna de firma individual o en lote.
    *
    * @example
    * ```ts
@@ -38,6 +38,10 @@ export class RenameSigningAuthorizationToSigningMode1784300000117 implements Mig
    * ```
    */
   public async up(queryRunner: QueryRunner): Promise<void> {
+    // La migración 116 ya usó signing_mode para la firma individual o en lote.
+    await queryRunner.query(
+      `ALTER TABLE "collaborators" RENAME COLUMN "signing_mode" TO "signing_scope"`,
+    );
     await queryRunner.query(
       `ALTER TYPE "public"."collaborators_signing_authorization_enum" RENAME TO "collaborators_signing_mode_enum"`,
     );
@@ -77,6 +81,9 @@ export class RenameSigningAuthorizationToSigningMode1784300000117 implements Mig
     );
     await queryRunner.query(
       `ALTER TYPE "public"."collaborators_signing_mode_enum" RENAME TO "collaborators_signing_authorization_enum"`,
+    );
+    await queryRunner.query(
+      `ALTER TABLE "collaborators" RENAME COLUMN "signing_scope" TO "signing_mode"`,
     );
   }
 }

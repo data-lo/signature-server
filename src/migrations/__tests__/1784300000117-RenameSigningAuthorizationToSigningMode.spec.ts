@@ -22,6 +22,9 @@ describe('RenameSigningAuthorizationToSigningMode1784300000117', () => {
 
     expect(queryRunner.query.mock.calls).toEqual([
       [
+        'ALTER TABLE "collaborators" RENAME COLUMN "signing_mode" TO "signing_scope"',
+      ],
+      [
         'ALTER TYPE "public"."collaborators_signing_authorization_enum" RENAME TO "collaborators_signing_mode_enum"',
       ],
       [
@@ -60,6 +63,9 @@ describe('RenameSigningAuthorizationToSigningMode1784300000117', () => {
       ],
       [
         'ALTER TYPE "public"."collaborators_signing_mode_enum" RENAME TO "collaborators_signing_authorization_enum"',
+      ],
+      [
+        'ALTER TABLE "collaborators" RENAME COLUMN "signing_scope" TO "signing_mode"',
       ],
     ]);
   });

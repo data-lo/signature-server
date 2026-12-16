@@ -14,6 +14,8 @@ import { COLABORATOR_TYPE_ENUM } from '../enum/colaborator-type.enum';
 import { COLLABORATOR_STATUS_ENUM } from '../enum/collaborator-status.enum';
 import { SIGNATURE_TYPE_ENUM } from '../enum/signature-type.enum';
 import { SIGNING_MODE_ENUM } from '../enum/signing-mode.enum';
+import { SIGNING_SCOPE_ENUM } from '../enum/signing-scope.enum';
+import { SignatureBatchEntity } from '../signature-batch/entities/signature-batch.entity';
 import type { SignatureResult } from 'src/efirma/interfaces/signature-result.interface';
 
 /**
@@ -189,6 +191,34 @@ export class CollaboratorEntity {
     nullable: true,
   })
   signatureType: SIGNATURE_TYPE_ENUM | null;
+
+  /**
+   * Si la firma exitosa se registró sola (`INDIVIDUAL`) o como parte de un lote de firma masiva
+   * (`BATCH`). Se escribe en el mismo `UPDATE` que marca al colaborador como SIGNED, junto con el
+   * resto de la evidencia, y es `NULL` mientras no haya firmado (ver migración
+   * `AddSigningModeToCollaborators`).
+   *
+   * La base rechaza las combinaciones inválidas (`CHK_collaborators_signing_mode_batch`): `BATCH`
+   * exige `signatureBatchId`, y `INDIVIDUAL` o `NULL` exigen que sea `NULL`.
+   */
+  @Column({
+    name: 'signing_scope',
+    type: 'varchar',
+    length: 16,
+    nullable: true,
+  })
+  signingScope: SIGNING_SCOPE_ENUM | null;
+
+  /**
+   * Lote en el que se registró la firma exitosa, sólo cuando `signingScope` es `BATCH`. Es
+   * evidencia: la base impide borrar un lote que una firma referencia.
+   */
+  @Column({ name: 'signature_batch_id', type: 'uuid', nullable: true })
+  signatureBatchId: string | null;
+
+  @ManyToOne(() => SignatureBatchEntity, { nullable: true })
+  @JoinColumn({ name: 'signature_batch_id' })
+  signatureBatch: SignatureBatchEntity | null;
 
   @Column({
     name: 'colaborator_type',

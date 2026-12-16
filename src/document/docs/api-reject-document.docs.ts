@@ -6,14 +6,18 @@ import {
   NotFoundResponse,
 } from 'src/interfaces/api-response.dto';
 
-/** `PATCH /document/:id/reject` — rechazo con motivo, en el turno del firmante. */
+/** `POST /signing-workflows/:workflowId/decline` — rechazo con motivo, en el turno del firmante. */
 export function ApiRejectDocument() {
   return applyDecorators(
     ApiOperation({
       summary:
-        'Rechazar el documento con un motivo (solo si es tu turno como firmante)',
+        'Rechazar el flujo de firma del documento con un motivo (solo si es tu turno como firmante)',
     }),
-    ApiParam({ name: 'id', description: 'UUID del documento', format: 'uuid' }),
+    ApiParam({
+      name: 'workflowId',
+      description: 'UUID del flujo de firma (es el id del documento)',
+      format: 'uuid',
+    }),
     ApiBody({ type: RejectDocumentDto }),
     ApiResponse({
       status: 200,

@@ -1,7 +1,11 @@
+import { SignatureBatchEntity } from './signature-batch/entities/signature-batch.entity';
+import { SignatureBatchItemEntity } from './signature-batch/entities/signature-batch-item.entity';
+import { SignatureBatchDocumentSelectionService } from './signature-batch/services/signature-batch-document-selection.service';
 import { Module, forwardRef } from '@nestjs/common';
 import { DocumentService } from './document.service';
 import { DocumentController } from './document.controller';
 import { DocumentSignaturesController } from './document-signatures.controller';
+import { SigningWorkflowsController } from './signing-workflows.controller';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { DocumentEntity } from './entities/document.entity';
 import { CollaboratorEntity } from './entities/collaborator.entity';
@@ -96,6 +100,7 @@ import { BillingProfileEntity } from 'src/billing/profiles/billing-profile.entit
   controllers: [
     DocumentController,
     DocumentSignaturesController,
+    SigningWorkflowsController,
     PublicSigningController,
     // Verificación pública por archivo (`POST /document/public/verify`), sin sesión.
     PublicDocumentVerificationController,
@@ -132,6 +137,8 @@ import { BillingProfileEntity } from 'src/billing/profiles/billing-profile.entit
      * archivo que no se deja cargar.
      */
     DocumentReadAccessService,
+    // Validación de la selección de documentos de una firma masiva (sin endpoint todavía).
+    SignatureBatchDocumentSelectionService,
     GetDocumentFileUrlUseCase,
     GetPublicDocumentUseCase,
     GetPublicSealArtifactUseCase,
@@ -189,6 +196,9 @@ import { BillingProfileEntity } from 'src/billing/profiles/billing-profile.entit
     TypeOrmModule.forFeature([
       DocumentEntity,
       CollaboratorEntity,
+      // Firma masiva: cada solicitud y el intento de cada documento incluido.
+      SignatureBatchEntity,
+      SignatureBatchItemEntity,
       VerificationCodeEntity,
       /**
        * La inyecta `ArchiveCompletedDocumentUseCase`, y además tiene que estar nombrada acá

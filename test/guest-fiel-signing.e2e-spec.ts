@@ -88,7 +88,7 @@ interface StoredAccess {
  * sustituyen los bordes: la base (repositorios y accesos en memoria), el correo, la validación
  * criptográfica de la e.firma (exigiría un `.cer`/`.key` reales del SAT), el estampado y Kafka.
  *
- * El escenario con cuenta (`PATCH /document/:id/sign`) lo cubre `sign-fiel-seal.e2e-spec.ts`.
+ * El escenario con cuenta (`POST /signing-workflows/:workflowId/sign`) lo cubre `sign-fiel-seal.e2e-spec.ts`.
  */
 describe('Firma electrónica sin cuenta: Firma Avanzada de invitado (e2e)', () => {
   let app: INestApplication;

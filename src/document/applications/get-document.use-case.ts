@@ -25,7 +25,7 @@ import { VerificationCodeService } from '../verification-code.service';
 import { DocumentService } from '../document.service';
 
 /**
- * `GET /document/:id`: el detalle que alimenta la pantalla de firma.
+ * `GET /signing-workflows/:workflowId`: el detalle que alimenta la pantalla de firma.
  *
  * Además del documento, resuelve qué es el usuario dentro de él —creador, firmante en turno,
  * firmante que ya respondió, testigo—, porque de eso depende todo lo que la pantalla le

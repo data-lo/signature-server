@@ -6,6 +6,7 @@ import { COLABORATOR_TYPE_ENUM } from '../enum/colaborator-type.enum';
 import { VERIFICATION_EVENT_ENUM } from '../enum/verification-event.enum';
 import { BIOMETRIC_SIGNATURE_ATTEMPT_STATUS_ENUM } from 'src/biometric-signature/enums/biometric-signature-attempt-status.enum';
 import { SIGNING_MODE_ENUM } from '../enum/signing-mode.enum';
+import { SIGNING_SCOPE_ENUM } from '../enum/signing-scope.enum';
 import { SignDocumentUseCase } from './sign-document.use-case';
 
 const GEO = { latitude: 19.43, longitude: -99.13 };
@@ -114,6 +115,8 @@ describe('SignDocumentUseCase — firma biométrica', () => {
       expect.objectContaining({
         status: COLLABORATOR_STATUS_ENUM.SIGNED,
         signingMode: SIGNING_MODE_ENUM.WITH_ACCOUNT,
+        signingScope: SIGNING_SCOPE_ENUM.INDIVIDUAL,
+        signatureBatchId: null,
       }),
     );
     // Es el último firmante: su evidencia viaja a `finalizeSignedDocument`, que la guarda en la
