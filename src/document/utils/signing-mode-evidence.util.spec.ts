@@ -1,4 +1,4 @@
-import { SIGNING_MODE_ENUM } from '../enum/signing-mode.enum';
+import { SIGNING_SCOPE_ENUM } from '../enum/signing-scope.enum';
 import { buildSigningModeEvidence } from './signing-mode-evidence.util';
 
 /**
@@ -10,7 +10,7 @@ describe('buildSigningModeEvidence', () => {
     'sin lote (%s) la firma es INDIVIDUAL y no apunta a ningún lote',
     (batchId) => {
       expect(buildSigningModeEvidence(batchId)).toEqual({
-        signingMode: SIGNING_MODE_ENUM.INDIVIDUAL,
+        signingScope: SIGNING_SCOPE_ENUM.INDIVIDUAL,
         signatureBatchId: null,
       });
     },
@@ -18,7 +18,7 @@ describe('buildSigningModeEvidence', () => {
 
   it('con lote la firma es BATCH y apunta a ese lote', () => {
     expect(buildSigningModeEvidence('batch-1')).toEqual({
-      signingMode: SIGNING_MODE_ENUM.BATCH,
+      signingScope: SIGNING_SCOPE_ENUM.BATCH,
       signatureBatchId: 'batch-1',
     });
   });

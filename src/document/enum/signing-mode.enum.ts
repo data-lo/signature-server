@@ -1,15 +1,20 @@
 /**
- * Cómo quedó registrada la firma exitosa de un colaborador (`collaborators.signing_mode`).
+ * Modalidad con la que firmó el colaborador (`collaborators.signing_mode`): con su cuenta o como
+ * invitado sin cuenta.
  *
- * - `INDIVIDUAL`: firmó ese documento por sí solo, con cualquiera de los flujos actuales.
- * - `BATCH`: la firma salió de una solicitud de firma masiva; `signature_batch_id` apunta al lote.
+ * Es evidencia del acto de firma, no un estado: se escribe una sola vez, al registrar la firma, y
+ * no guarda ningún secreto (ni el código, ni el token, ni la llave). Hace falta guardarla porque
+ * derivarla de `account_id` deja de ser cierto si el invitado vincula una cuenta después: esa
+ * vinculación no la toca, y la firma conserva la modalidad con la que se hizo.
  *
- * La columna es `VARCHAR` con un `CHECK` (no un enum de Postgres), como pide el modelo de datos de
- * la firma masiva. `NULL` significa "sin firma registrada con este dato": colaboradores que no han
- * firmado y firmas anteriores a la migración `AddSigningModeToCollaborators` que no entraron al
- * backfill.
+ * Hasta la migración `RenameSigningAuthorizationToSigningMode` se llamaba `signing_authorization`
+ * con los valores `ACCOUNT_SESSION` (hoy `WITH_ACCOUNT`) y `GUEST_EMAIL_OTP` (hoy
+ * `WITHOUT_ACCOUNT`). Los eventos de auditoría anteriores conservan el nombre y los valores
+ * viejos (ver `AuditDocument.signingAuthorization`).
  */
 export enum SIGNING_MODE_ENUM {
-  INDIVIDUAL = 'INDIVIDUAL',
-  BATCH = 'BATCH',
+  /** Firmó con sesión iniciada en su cuenta (dashboard privado). */
+  WITH_ACCOUNT = 'WITH_ACCOUNT',
+  /** Firmó sin cuenta, con un acceso temporal emitido tras validar un código en su correo. */
+  WITHOUT_ACCOUNT = 'WITHOUT_ACCOUNT',
 }
