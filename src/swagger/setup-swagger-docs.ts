@@ -25,6 +25,7 @@ import { IntegrationSettingsModule } from 'src/integration-settings/integration-
 import { OutboundWebhooksModule } from 'src/outbound-webhooks/outbound-webhooks.module';
 import { BillingModule } from 'src/billing/billing.module';
 import { SignatureModule } from 'src/signature/signature.module';
+import { SigningWorkflowsModule } from 'src/signing-workflows/signing-workflows.module';
 import { UserModule } from 'src/user/user.module';
 
 /** Ruta del Swagger general, con el prefijo global (`SwaggerModule.setup` no lo agrega). */
@@ -47,6 +48,8 @@ export const GENERAL_SWAGGER_MODULES: Type[] = [
   // Datos fiscales del cliente (`/billing/tax-details`); sus rutas internas llevan
   // `@ApiExcludeController()`.
   BillingModule,
+  // Firma por lotes (`/signing-batches`), provisional: responde 501.
+  SigningWorkflowsModule,
 ];
 
 /** Opciones de `setupSwaggerDocs`; por omisión, las del servidor real. */
