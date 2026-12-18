@@ -84,6 +84,7 @@ import { GuestSigningAccessEntity } from './entities/guest-signing-access.entity
 import { DocumentIndexingJobEntity } from './entities/document-indexing-job.entity';
 import { DocumentSealingJobEntity } from './seal/entities/document-sealing-job.entity';
 import { DocumentFinalDigestEntity } from './entities/document-final-digest.entity';
+import { ReminderScheduleEntity } from './reminders/reminder-schedule.entity';
 import { RefreshSealedDocumentEvidenceService } from './services/refresh-sealed-document-evidence.service';
 import { ProcessPendingSealingJobsJob } from './seal/jobs/process-pending-sealing-jobs.job';
 import { GuestSigningAccessService } from './services/guest-signing-access.service';
@@ -222,6 +223,8 @@ import { BillingProfileEntity } from 'src/billing/profiles/billing-profile.entit
       DocumentSealingJobEntity,
       // Historial de huellas del PDF final: lo escribe el cierre/sellado y lo consulta `/verify`.
       DocumentFinalDigestEntity,
+      // Programación de recordatorios de firma por colaborador (`reminder_schedules`).
+      ReminderScheduleEntity,
       IntegrationIdempotencyKeyEntity,
       // La consulta `ListUserIntegrationDocumentsUseCase` para validar la membresía del usuario
       // pedido dentro de la organización de la API key.
