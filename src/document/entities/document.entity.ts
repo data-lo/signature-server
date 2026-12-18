@@ -225,6 +225,16 @@ export class DocumentEntity {
   @Column({ default: true, name: 'is_indexable' })
   isIndexable: boolean;
 
+  /**
+   * Si el documento envía recordatorios a los firmantes pendientes.
+   *
+   * **Nace en `false`**: sólo el autor lo enciende, al crear el documento desde la app
+   * (`documentData.remindersEnabled`). Un documento creado por la API de integración siempre
+   * queda en `false`, y los documentos anteriores a `AddRemindersEnabledToDocuments` también.
+   */
+  @Column({ default: false, name: 'reminders_enabled' })
+  remindersEnabled: boolean;
+
   @OneToMany(
     () => CollaboratorEntity,
     (collaborator) => collaborator.document,
