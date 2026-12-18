@@ -535,3 +535,52 @@ export const signingSetupReminderTemplate = (
       ${note('Te enviaremos este recordatorio cada dos días mientras tu firma siga pendiente. Si ya la configuraste, puedes ignorar este mensaje.')}
     `,
   });
+
+/**
+ * Recordatorio diario a un firmante de que un documento sigue esperando su firma. Lo envía el
+ * proceso de recordatorios cada 24 horas mientras le corresponda firmar.
+ *
+ * Todos los datos dinámicos se escapan, incluido el enlace (dentro de `href`, `&` debe ir como
+ * `&amp;`). Sin nombre del firmante el saludo queda en «Hola.»; sin nombre del solicitante se
+ * muestra su correo. Un único botón, «Firmar documento», hacia el acceso individual del firmante.
+ *
+ * @param signerName - Nombre del firmante, para el saludo. Vacío o `null` → «Hola.».
+ * @param documentName - Nombre del archivo.
+ * @param requesterEmail - Correo de quien pidió la firma; se muestra si falta su nombre.
+ * @param accessUrl - Enlace individual del firmante al flujo de firma (`buildDocumentAccessUrl`).
+ * @param requesterName - Nombre de quien pidió la firma, si se conoce.
+ * @returns El HTML completo del correo.
+ * @throws Nunca: sólo interpola texto.
+ *
+ * @example
+ * ```ts
+ * const html = documentSignatureReminderTemplate(
+ *   'María',
+ *   'Contrato de servicios.pdf',
+ *   'juan@empresa.com',
+ *   buildDocumentAccessUrl('doc-1', 'collab-1', 'maria@correo.com'),
+ *   'Juan',
+ * );
+ * ```
+ */
+export const documentSignatureReminderTemplate = (
+  signerName: string | null | undefined,
+  documentName: string,
+  requesterEmail: string,
+  accessUrl: string,
+  requesterName?: string | null,
+): string => {
+  const name = signerName?.trim();
+  const requester = requesterName?.trim() || requesterEmail.trim();
+  const safeUrl = escapeHtml(accessUrl);
+  return emailLayout({
+    title: 'Tienes un documento pendiente de firma',
+    body: `
+      ${paragraph(name ? `Hola, ${escapeHtml(name)}.` : 'Hola.')}
+      ${paragraph(`${escapeHtml(requester)} te ha pedido que firmes «${escapeHtml(documentName)}».`)}
+      ${buttons(primaryButton(safeUrl, 'Firmar documento'))}
+      ${linkFallback(safeUrl)}
+      ${note('Recibirás un recordatorio cada 24 horas mientras te corresponda firmar. Si ya firmaste, puedes ignorar este correo.')}
+    `,
+  });
+};
