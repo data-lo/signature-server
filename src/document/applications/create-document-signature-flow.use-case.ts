@@ -513,6 +513,13 @@ export class CreateDocumentSignatureFlowUseCase {
           isSequential,
           isIndexable,
           /**
+           * Sólo el alta interna decide los recordatorios: un alta por API key guarda `false`
+           * aunque el contrato de integración llegara a traer el campo. Comparar con `=== true`
+           * deja el campo ausente en `false` sin depender del default de la columna.
+           */
+          remindersEnabled:
+            !origin?.apiKeyId && dto.documentData.remindersEnabled === true,
+          /**
            * El tipo de firma se guarda EN el documento, y no sólo copiado en cada firmante como
            * hasta ahora: es una decisión del documento y quien la necesite —el recibo de crédito,
            * aquí abajo— debe poder leerla de una sola fila en vez de deducirla de sus
