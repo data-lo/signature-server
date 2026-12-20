@@ -1,6 +1,12 @@
 import { BadRequestException } from '@nestjs/common';
 
-import { SignaturePositionDto } from '../dto/create-document-signatures.dto';
+export interface RelativeSignatureBox {
+  page: number;
+  xRatio: number;
+  yRatio: number;
+  widthRatio: number;
+  heightRatio: number;
+}
 
 /**
  * Tolerancia para `ratio + tamaño ≤ 1`. El frontend acomoda la caja con `1 - widthRatio` (ver
@@ -8,7 +14,16 @@ import { SignaturePositionDto } from '../dto/create-document-signatures.dto';
  * `1.0000000000000002`: sin margen se rechazaría una firma pegada al borde que es perfectamente
  * válida.
  */
-const RATIO_EPSILON = 1e-9;
+export const RATIO_EPSILON = 1e-9;
+
+export function isSignaturePositionWithinPageBounds(
+  position: RelativeSignatureBox,
+): boolean {
+  return (
+    position.xRatio + position.widthRatio <= 1 + RATIO_EPSILON &&
+    position.yRatio + position.heightRatio <= 1 + RATIO_EPSILON
+  );
+}
 
 /**
  * Comprueba que cada posición de firma caiga dentro del documento: en una página que exista y
@@ -33,7 +48,7 @@ const RATIO_EPSILON = 1e-9;
  * ```
  */
 export function assertSignaturePositionsInsideDocument(
-  positions: SignaturePositionDto[],
+  positions: RelativeSignatureBox[],
   totalPages: number,
 ): void {
   const violation = findSignaturePositionOutsideDocument(positions, totalPages);
@@ -53,9 +68,11 @@ export type SignaturePositionOutsideReason =
   | 'OUT_OF_PAGE_BOUNDS';
 
 /** La primera posición que no cabe en el documento, con su índice en el arreglo recibido. */
-export interface SignaturePositionOutsideDocument {
+export interface SignaturePositionOutsideDocument<
+  T extends RelativeSignatureBox = RelativeSignatureBox,
+> {
   index: number;
-  position: SignaturePositionDto;
+  position: T;
   reason: SignaturePositionOutsideReason;
 }
 
@@ -76,21 +93,18 @@ export interface SignaturePositionOutsideDocument {
  * // { index: 0, position: { page: 7, … }, reason: 'PAGE_OUT_OF_RANGE' }
  * ```
  */
-export function findSignaturePositionOutsideDocument(
-  positions: SignaturePositionDto[],
+export function findSignaturePositionOutsideDocument<
+  T extends RelativeSignatureBox,
+>(
+  positions: T[],
   totalPages: number,
-): SignaturePositionOutsideDocument | null {
+): SignaturePositionOutsideDocument<T> | null {
   for (const [index, position] of positions.entries()) {
     if (position.page > totalPages) {
       return { index, position, reason: 'PAGE_OUT_OF_RANGE' };
     }
 
-    const exceedsWidth =
-      position.xRatio + position.widthRatio > 1 + RATIO_EPSILON;
-    const exceedsHeight =
-      position.yRatio + position.heightRatio > 1 + RATIO_EPSILON;
-
-    if (exceedsWidth || exceedsHeight) {
+    if (!isSignaturePositionWithinPageBounds(position)) {
       return { index, position, reason: 'OUT_OF_PAGE_BOUNDS' };
     }
   }

@@ -1,7 +1,20 @@
-import { INestApplication, NotImplementedException } from '@nestjs/common';
+import {
+  INestApplication,
+  Module,
+  NotImplementedException,
+} from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import * as request from 'supertest';
+
+import { AccountMemberService } from 'src/account/account-member.service';
+import { AccountModule } from 'src/account/account.module';
+import { BillingModule } from 'src/billing/billing.module';
+import { AssertBiometricCreditsAvailableUseCase } from 'src/billing/credits/assert-biometric-credits-available.use-case';
+import { AssertPlanActionUseCase } from 'src/billing/entitlements/assert-plan-action.use-case';
+import { BillingEntitlementsModule } from 'src/billing/entitlements/billing-entitlements.module';
+import { DocumentReviewerModule } from 'src/document/services/document-reviewer.module';
+import { DocumentReviewerService } from 'src/document/services/document-reviewer.service';
 
 import { SigningBatchesController } from './signing-batches.controller';
 import { SigningWorkflowsModule } from './signing-workflows.module';
@@ -9,11 +22,28 @@ import { SIGNING_BATCHES_NOT_IMPLEMENTED_MESSAGE } from './docs/not-implemented-
 
 const BATCH_ID = '2be3b9d7-4c5d-4e6f-8a9b-0c1d2e3f4a5b';
 
+@Module({
+  providers: [
+    { provide: AccountMemberService, useValue: {} },
+    { provide: AssertPlanActionUseCase, useValue: {} },
+    { provide: AssertBiometricCreditsAvailableUseCase, useValue: {} },
+    { provide: DocumentReviewerService, useValue: {} },
+  ],
+  exports: [
+    AccountMemberService,
+    AssertPlanActionUseCase,
+    AssertBiometricCreditsAvailableUseCase,
+    DocumentReviewerService,
+  ],
+})
+class SigningWorkflowDependenciesStubModule {}
+
 /**
  * Historia "Crear las rutas para firma por lotes": las dos rutas existen y responden 501 de forma
  * explícita mientras no haya casos de uso, y la API las documenta así.
  *
- * Se monta sólo `SigningWorkflowsModule`, sin los guards globales: la autenticación es la misma
+ * Se monta sólo `SigningWorkflowsModule`, con sus dependencias externas sustituidas por dobles
+ * (las de creación de flujos necesitan base de datos), sin los guards globales: la autenticación es la misma
  * de todas las rutas del dashboard y no es lo que esta historia cambia.
  */
 describe('SigningBatchesController', () => {
@@ -22,7 +52,16 @@ describe('SigningBatchesController', () => {
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({
       imports: [SigningWorkflowsModule],
-    }).compile();
+    })
+      .overrideModule(AccountModule)
+      .useModule(SigningWorkflowDependenciesStubModule)
+      .overrideModule(BillingEntitlementsModule)
+      .useModule(SigningWorkflowDependenciesStubModule)
+      .overrideModule(BillingModule)
+      .useModule(SigningWorkflowDependenciesStubModule)
+      .overrideModule(DocumentReviewerModule)
+      .useModule(SigningWorkflowDependenciesStubModule)
+      .compile();
     app = moduleRef.createNestApplication();
     app.setGlobalPrefix('api/v1');
     await app.init();

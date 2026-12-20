@@ -4,6 +4,7 @@ import { SignaturePositionDto } from '../dto/create-document-signatures.dto';
 import {
   assertSignaturePositionsInsideDocument,
   findSignaturePositionOutsideDocument,
+  isSignaturePositionWithinPageBounds,
 } from './signature-position.util';
 
 function position(
@@ -80,5 +81,29 @@ describe('findSignaturePositionOutsideDocument', () => {
         1,
       ),
     ).toMatchObject({ index: 0, reason: 'OUT_OF_PAGE_BOUNDS' });
+  });
+});
+
+describe('isSignaturePositionWithinPageBounds', () => {
+  const base = {
+    page: 1,
+    xRatio: 0.5,
+    yRatio: 0.5,
+    widthRatio: 0.2,
+    heightRatio: 0.2,
+  };
+
+  it.each([
+    ['dentro de la página', base, true],
+    ['tocando el borde derecho', { ...base, xRatio: 0.8 }, true],
+    [
+      'excedido sólo por precisión',
+      { ...base, xRatio: 0.8, widthRatio: 0.2 + 1e-12 },
+      true,
+    ],
+    ['se sale por la derecha', { ...base, xRatio: 0.9 }, false],
+    ['se sale por abajo', { ...base, yRatio: 0.9 }, false],
+  ])('%s: %p', (_case, position, expected) => {
+    expect(isSignaturePositionWithinPageBounds(position)).toBe(expected);
   });
 });

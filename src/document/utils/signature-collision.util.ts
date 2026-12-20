@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { SignaturePositionDto } from '../dto/create-document-signatures.dto';
+import { RelativeSignatureBox } from './signature-position.util';
 
 /**
  * AABB (axis-aligned bounding box) en ratios 0-1 — mismo algoritmo que
@@ -9,14 +9,15 @@ import { SignaturePositionDto } from '../dto/create-document-signatures.dto';
  * Bordes que solo se tocan (`a.xRatio + a.widthRatio === b.xRatio`) NO cuentan como colisión.
  */
 function boxesOverlap(
-  a: SignaturePositionDto,
-  b: SignaturePositionDto,
+  a: RelativeSignatureBox,
+  b: RelativeSignatureBox,
+  tolerance = 0,
 ): boolean {
   return (
-    a.xRatio < b.xRatio + b.widthRatio &&
-    a.xRatio + a.widthRatio > b.xRatio &&
-    a.yRatio < b.yRatio + b.heightRatio &&
-    a.yRatio + a.heightRatio > b.yRatio
+    a.xRatio < b.xRatio + b.widthRatio - tolerance &&
+    a.xRatio + a.widthRatio > b.xRatio + tolerance &&
+    a.yRatio < b.yRatio + b.heightRatio - tolerance &&
+    a.yRatio + a.heightRatio > b.yRatio + tolerance
   );
 }
 
@@ -28,7 +29,7 @@ function boxesOverlap(
  * o de dos distintos.
  */
 export function assertNoOverlappingSignaturePositions(
-  positionsByPage: Map<number, SignaturePositionDto[]>,
+  positionsByPage: Map<number, RelativeSignatureBox[]>,
 ): void {
   if (findOverlappingSignaturePositions(positionsByPage)) {
     throw new BadRequestException(
@@ -54,13 +55,13 @@ export function assertNoOverlappingSignaturePositions(
  * overlap; // [a, b] si se solapan
  * ```
  */
-export function findOverlappingSignaturePositions(
-  positionsByPage: Map<number, SignaturePositionDto[]>,
-): [SignaturePositionDto, SignaturePositionDto] | null {
+export function findOverlappingSignaturePositions<
+  T extends RelativeSignatureBox,
+>(positionsByPage: Map<number, T[]>, tolerance = 0): [T, T] | null {
   for (const positions of positionsByPage.values()) {
     for (let i = 0; i < positions.length; i += 1) {
       for (let j = i + 1; j < positions.length; j += 1) {
-        if (boxesOverlap(positions[i], positions[j])) {
+        if (boxesOverlap(positions[i], positions[j], tolerance)) {
           return [positions[i], positions[j]];
         }
       }

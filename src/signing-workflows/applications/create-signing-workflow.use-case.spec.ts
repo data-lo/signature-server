@@ -1,9 +1,19 @@
+import { BadRequestException } from '@nestjs/common';
+import { MODULE_METADATA } from '@nestjs/common/constants';
 import { Test } from '@nestjs/testing';
+
+import { AccountMemberService } from 'src/account/account-member.service';
+import { ACCOUNT_TYPE_ENUM } from 'src/account/enums/account-type.enum';
+import { AssertBiometricCreditsAvailableUseCase } from 'src/billing/credits/assert-biometric-credits-available.use-case';
+import { AssertPlanActionUseCase } from 'src/billing/entitlements/assert-plan-action.use-case';
+import { DocumentReviewerService } from 'src/document/services/document-reviewer.service';
 
 import { SIGNATURE_TYPE_ENUM } from 'src/document/enum/signature-type.enum';
 
 import { CreateSigningWorkflowCommand } from '../commands/create-signing-workflow.command';
 import { SigningWorkflowConfiguration } from '../interfaces/signing-workflow-configuration.interface';
+import { WorkflowCreationEvaluator } from '../evaluators/workflow-creation.evaluator';
+import { WorkflowCreationPolicy } from '../policies/workflow-creation.policy';
 import { SigningWorkflowsModule } from '../signing-workflows.module';
 import { ApprovalConfiguration } from '../types/approval-configuration.type';
 import { ParticipantIdentity } from '../types/participant-identity.type';
@@ -77,21 +87,64 @@ function buildCommand(): CreateSigningWorkflowCommand {
 }
 
 describe('CreateSigningWorkflowUseCase', () => {
-  it('se registra como provider de SigningWorkflowsModule', async () => {
-    const moduleRef = await Test.createTestingModule({
-      imports: [SigningWorkflowsModule],
-    }).compile();
-
-    expect(moduleRef.get(CreateSigningWorkflowUseCase)).toBeInstanceOf(
-      CreateSigningWorkflowUseCase,
+  it('se registra en SigningWorkflowsModule junto con el evaluador y la política', () => {
+    expect(
+      Reflect.getMetadata(MODULE_METADATA.PROVIDERS, SigningWorkflowsModule),
+    ).toEqual(
+      expect.arrayContaining([
+        CreateSigningWorkflowUseCase,
+        WorkflowCreationEvaluator,
+        WorkflowCreationPolicy,
+      ]),
     );
   });
 
-  it('execute recibe un único comando y todavía no hace nada', async () => {
-    const useCase = new CreateSigningWorkflowUseCase();
+  it('Nest resuelve el caso de uso con el evaluador y la política reales', async () => {
+    const moduleRef = await Test.createTestingModule({
+      providers: [
+        CreateSigningWorkflowUseCase,
+        WorkflowCreationEvaluator,
+        WorkflowCreationPolicy,
+        {
+          provide: AccountMemberService,
+          useValue: {
+            assertIsActiveMember: jest.fn().mockResolvedValue({
+              id: '550e8400-e29b-41d4-a716-446655440001',
+              accountType: ACCOUNT_TYPE_ENUM.ORGANIZATION,
+              organizationId: '550e8400-e29b-41d4-a716-446655440003',
+            }),
+          },
+        },
+        { provide: DocumentReviewerService, useValue: {} },
+        { provide: AssertPlanActionUseCase, useValue: {} },
+        { provide: AssertBiometricCreditsAvailableUseCase, useValue: {} },
+      ],
+    }).compile();
+
+    await expect(
+      moduleRef.get(CreateSigningWorkflowUseCase).execute(buildCommand()),
+    ).resolves.toBeUndefined();
+  });
+
+  it('execute recibe un único comando y delega la evaluación', async () => {
+    const evaluate = jest.fn().mockResolvedValue({});
+    const useCase = new CreateSigningWorkflowUseCase({
+      evaluate,
+    } as unknown as WorkflowCreationEvaluator);
 
     expect(useCase.execute).toHaveLength(1);
-    await expect(useCase.execute(buildCommand())).resolves.toBeUndefined();
+    const command = buildCommand();
+    await expect(useCase.execute(command)).resolves.toBeUndefined();
+    expect(evaluate).toHaveBeenCalledWith(command);
+  });
+
+  it('si la evaluación falla, execute propaga el error', async () => {
+    const error = new BadRequestException('inválido');
+    const useCase = new CreateSigningWorkflowUseCase({
+      evaluate: jest.fn().mockRejectedValue(error),
+    } as unknown as WorkflowCreationEvaluator);
+
+    await expect(useCase.execute(buildCommand())).rejects.toBe(error);
   });
 
   it('el comando agrupa actor, documento, configuración, participantes y archivo', () => {
