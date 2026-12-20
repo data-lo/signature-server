@@ -52,3 +52,37 @@ describe('signature-collision.util', () => {
     );
   });
 });
+
+describe('findOverlappingSignaturePositions con tolerancia', () => {
+  const left = {
+    page: 1,
+    xRatio: 0.1,
+    yRatio: 0.1,
+    widthRatio: 0.2,
+    heightRatio: 0.1,
+  };
+  const right = { ...left, xRatio: 0.3 - 1e-12 };
+
+  it('sin tolerancia conserva el criterio estricto actual', () => {
+    expect(
+      findOverlappingSignaturePositions(new Map([[1, [left, right]]])),
+    ).toEqual([left, right]);
+  });
+
+  it('con tolerancia, un borde compartido por error de punto flotante no se solapa', () => {
+    expect(
+      findOverlappingSignaturePositions(new Map([[1, [left, right]]]), 1e-9),
+    ).toBeNull();
+  });
+
+  it('con tolerancia, un solape real se sigue detectando', () => {
+    const overlapping = { ...left, xRatio: 0.2 };
+
+    expect(
+      findOverlappingSignaturePositions(
+        new Map([[1, [left, overlapping]]]),
+        1e-9,
+      ),
+    ).toEqual([left, overlapping]);
+  });
+});
