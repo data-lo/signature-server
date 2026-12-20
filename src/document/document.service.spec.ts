@@ -1,6 +1,8 @@
 import { createHash } from 'crypto';
 import { NotFoundException } from '@nestjs/common';
 import { CloseBiometricReservationsUseCase } from 'src/billing/credits/close-biometric-reservations.use-case';
+import { ReminderScheduleService } from './reminders/reminder-schedule.service';
+import { COLABORATOR_TYPE_ENUM } from './enum/colaborator-type.enum';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { DocumentService } from './document.service';
@@ -70,6 +72,7 @@ describe('DocumentService', () => {
   let summaryDocumentService: Record<string, jest.Mock>;
   let advancedSummaryDocumentService: Record<string, jest.Mock>;
   let signatureQrService: Record<string, jest.Mock>;
+  let reminderSchedules: { scheduleAfterInvitation: jest.Mock };
 
   beforeEach(async () => {
     documentRepository = createMockRepository();
@@ -132,6 +135,7 @@ describe('DocumentService', () => {
     };
     emailService = {
       sendDocumentPendingNotification: jest.fn(),
+      sendDocumentInvitationNotification: jest.fn(),
       sendDocumentSignedNotification: jest.fn(),
       sendDocumentCompletedToCreatorNotification: jest.fn(),
       sendDocumentRejectedNotification: jest.fn(),
@@ -218,6 +222,9 @@ describe('DocumentService', () => {
         .fn()
         .mockResolvedValue(Buffer.from('hoja-de-firmas-avanzada')),
     };
+    reminderSchedules = {
+      scheduleAfterInvitation: jest.fn().mockResolvedValue(true),
+    };
     signatureQrService = {
       generateAdvancedSignaturePng: jest
         .fn()
@@ -231,6 +238,7 @@ describe('DocumentService', () => {
           provide: CloseBiometricReservationsUseCase,
           useValue: { execute: jest.fn().mockResolvedValue({ consumed: 0 }) },
         },
+        { provide: ReminderScheduleService, useValue: reminderSchedules },
         {
           provide: getRepositoryToken(DocumentEntity),
           useValue: documentRepository,
@@ -500,6 +508,85 @@ describe('DocumentService', () => {
     );
     expect(result.certificateSerialNumber).toBeNull();
     expect([...bytes].every((byte) => byte === 0)).toBe(true);
+  });
+
+  // Historia "Implementar la programación inicial de recordatorios": sólo una invitación aceptada
+  // programa el primer recordatorio; la decisión de si aplica es de `ReminderScheduleService`.
+  describe('programación del primer recordatorio tras invitar', () => {
+    const document = {
+      id: 'doc-1',
+      fileName: 'contrato.pdf',
+      createdBy: 'creator-1',
+      isSequential: true,
+      remindersEnabled: true,
+      createdViaApiKeyId: null,
+      status: DOCUMENT_STATUS_ENUM.PENDING_SIGNATURE,
+    };
+    const signer = (id: string, signingOrder: number) => ({
+      id,
+      documentId: 'doc-1',
+      colaboratorType: COLABORATOR_TYPE_ENUM.SIGNER,
+      status: COLLABORATOR_STATUS_ENUM.PENDING,
+      signatureType: SIGNATURE_TYPE_ENUM.SIMPLE,
+      signingOrder,
+      email: `${id}@correo.com`,
+    });
+
+    it('notifyNextSigner programa al firmante en turno después del envío', async () => {
+      collaboratorRepository.find.mockResolvedValue([
+        signer('s2', 2),
+        signer('s1', 1),
+      ]);
+      documentRepository.findOne.mockResolvedValue(document);
+
+      await service.notifyNextSigner('doc-1');
+
+      expect(emailService.sendDocumentPendingNotification).toHaveBeenCalled();
+      expect(reminderSchedules.scheduleAfterInvitation).toHaveBeenCalledTimes(
+        1,
+      );
+      expect(reminderSchedules.scheduleAfterInvitation).toHaveBeenCalledWith({
+        documentId: 'doc-1',
+        collaboratorId: 's1',
+      });
+    });
+
+    it('notifyNextSigner no programa si el correo falla', async () => {
+      collaboratorRepository.find.mockResolvedValue([signer('s1', 1)]);
+      documentRepository.findOne.mockResolvedValue(document);
+      emailService.sendDocumentPendingNotification.mockRejectedValue(
+        new Error('SendGrid caído'),
+      );
+
+      await expect(service.notifyNextSigner('doc-1')).rejects.toThrow(
+        'SendGrid caído',
+      );
+      expect(reminderSchedules.scheduleAfterInvitation).not.toHaveBeenCalled();
+    });
+
+    it('sendSimpleSignatureInvitations programa sólo las invitaciones aceptadas', async () => {
+      documentRepository.findOne.mockResolvedValue({
+        ...document,
+        isSequential: false,
+      });
+      collaboratorRepository.find.mockResolvedValue([
+        signer('s1', 1),
+        signer('s2', 2),
+      ]);
+      emailService.sendDocumentInvitationNotification
+        .mockRejectedValueOnce(new Error('rebotó'))
+        .mockResolvedValueOnce(undefined);
+
+      await service.sendSimpleSignatureInvitations('doc-1');
+
+      expect(reminderSchedules.scheduleAfterInvitation).toHaveBeenCalledTimes(
+        1,
+      );
+      expect(reminderSchedules.scheduleAfterInvitation).toHaveBeenCalledWith({
+        documentId: 'doc-1',
+        collaboratorId: 's2',
+      });
+    });
   });
 
   describe('findOne', () => {
