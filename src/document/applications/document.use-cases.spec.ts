@@ -1,5 +1,6 @@
 import { createHash } from 'crypto';
 import { CloseBiometricReservationsUseCase } from 'src/billing/credits/close-biometric-reservations.use-case';
+import { ReminderScheduleService } from 'src/document/reminders/reminder-schedule.service';
 import {
   BadRequestException,
   ForbiddenException,
@@ -489,6 +490,12 @@ describe('casos de uso de documentos', () => {
         {
           provide: CloseBiometricReservationsUseCase,
           useValue: { execute: jest.fn().mockResolvedValue({ consumed: 0 }) },
+        },
+        {
+          provide: ReminderScheduleService,
+          useValue: {
+            scheduleAfterInvitation: jest.fn().mockResolvedValue(false),
+          },
         },
         DocumentAuthorizationPolicy,
         DocumentReadAccessService,

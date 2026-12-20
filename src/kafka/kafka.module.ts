@@ -40,6 +40,7 @@ import { SendPendingSignatureNotificationUseCase } from './applications/send-pen
 import { SendOrganizationInvitationEmailUseCase } from './applications/send-organization-invitation-email.use-case';
 import { NotifyOrganizationAdminsOfNewMemberUseCase } from './applications/notify-organization-admins-of-new-member.use-case';
 import { SigningInvitationModule } from 'src/signing-invitation/signing-invitation.module';
+import { RemindersModule } from 'src/document/reminders/reminders.module';
 
 @Module({
   imports: [
@@ -57,6 +58,8 @@ import { SigningInvitationModule } from 'src/signing-invitation/signing-invitati
     forwardRef(() => EventModule),
     DocumentTransactionModule,
     AuditChainModule,
+    // Programa el primer recordatorio cuando la invitación inicial sale por `notification.created`.
+    RemindersModule,
     ClientsModule.registerAsync([
       {
         name: KAFKA_SERVICE,
