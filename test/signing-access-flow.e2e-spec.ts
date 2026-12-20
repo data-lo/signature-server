@@ -683,12 +683,12 @@ describe('Acceso a la firma desde correo y portal del tercero (e2e)', () => {
       expect(replay.body).toEqual(signed.body);
 
       const [ana] = await dataSource.query(
-        `SELECT status, signing_authorization FROM collaborators WHERE id = $1`,
+        `SELECT status, signing_mode FROM collaborators WHERE id = $1`,
         [ids.ana],
       );
       expect(ana).toEqual({
         status: 'SIGNED',
-        signing_authorization: 'GUEST_EMAIL_OTP',
+        signing_mode: 'WITHOUT_ACCOUNT',
       });
       const operations = audits.map(({ operation }) => operation);
       expect(operations).toEqual(

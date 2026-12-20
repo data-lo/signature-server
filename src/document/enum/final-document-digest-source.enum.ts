@@ -2,9 +2,11 @@
  * En qué momento se publicó la versión del PDF final cuya huella se registró en
  * `document_final_digests`.
  *
- * - `DOCUMENT_CLOSED`: al cerrar el documento (hoja de firmas sin constancia). Es la copia que viaja
- *   en el correo de finalización.
- * - `EVIDENCE_UPDATED`: al terminar el sellado (hoja con la constancia NOM-151).
+ * - `DOCUMENT_CLOSED`: al cerrar un documento sin contrato de sellado (ya lleva la hoja). Con
+ *   sellado ya no se registra al cerrar; las filas anteriores (el documento firmado sin hoja del
+ *   correo de cierre) se conservan y siguen verificando.
+ * - `EVIDENCE_UPDATED`: al terminar el sellado (hoja con la constancia NOM-151), antes de marcar el
+ *   documento `COMPLETED`.
  * - `BACKFILL`: recalculada desde el objeto almacenado para un documento firmado antes de que
  *   existieran las huellas.
  * - `LEGACY_COLUMN`: copiada de `documents.final_document_digest` al crear la tabla (migración 103).

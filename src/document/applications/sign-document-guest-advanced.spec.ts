@@ -5,7 +5,8 @@ import { SIGNATURE_TYPE_ENUM } from '../enum/signature-type.enum';
 import { COLLABORATOR_STATUS_ENUM } from '../enum/collaborator-status.enum';
 import { COLABORATOR_TYPE_ENUM } from '../enum/colaborator-type.enum';
 import { VERIFICATION_EVENT_ENUM } from '../enum/verification-event.enum';
-import { SIGNING_AUTHORIZATION_ENUM } from '../enum/signing-authorization.enum';
+import { SIGNING_MODE_ENUM } from '../enum/signing-mode.enum';
+import { SIGNING_SCOPE_ENUM } from '../enum/signing-scope.enum';
 import { GUEST_SIGNING_ACCESS_PURPOSE_ENUM } from '../enum/guest-signing-access-purpose.enum';
 import { CollaboratorEntity } from '../entities/collaborator.entity';
 import { hashInvitationEmail } from '../services/guest-signing-access.service';
@@ -148,7 +149,9 @@ describe('SignDocumentUseCase — Firma Avanzada de invitado sin cuenta', () => 
       },
       expect.objectContaining({
         status: COLLABORATOR_STATUS_ENUM.SIGNED,
-        signingAuthorization: SIGNING_AUTHORIZATION_ENUM.GUEST_EMAIL_OTP,
+        signingMode: SIGNING_MODE_ENUM.WITHOUT_ACCOUNT,
+        signingScope: SIGNING_SCOPE_ENUM.INDIVIDUAL,
+        signatureBatchId: null,
       }),
     );
     // Revoca los demás accesos abiertos del colaborador dentro de la misma transacción.
@@ -176,7 +179,7 @@ describe('SignDocumentUseCase — Firma Avanzada de invitado sin cuenta', () => 
         advancedSignature: EFIRMA_RESULT,
         ipAddress: '10.0.0.9',
         geolocation: GEO,
-        signingAuthorization: SIGNING_AUTHORIZATION_ENUM.GUEST_EMAIL_OTP,
+        signingMode: SIGNING_MODE_ENUM.WITHOUT_ACCOUNT,
       }),
     );
     expect(JSON.stringify(saved)).not.toContain('secreta');
@@ -197,7 +200,7 @@ describe('SignDocumentUseCase — Firma Avanzada de invitado sin cuenta', () => 
         signedAt: expect.any(Date),
         geolocation: GEO,
         signatureType: SIGNATURE_TYPE_ENUM.FIEL,
-        signingAuthorization: SIGNING_AUTHORIZATION_ENUM.GUEST_EMAIL_OTP,
+        signingMode: SIGNING_MODE_ENUM.WITHOUT_ACCOUNT,
       }),
     );
   });
@@ -373,7 +376,7 @@ describe('SignDocumentUseCase — Firma Avanzada de invitado sin cuenta', () => 
     );
   });
 
-  it('el token de un invitado no sirve en la ruta privada: un FIEL con cuenta firma con ACCOUNT_SESSION', async () => {
+  it('el token de un invitado no sirve en la ruta privada: un FIEL con cuenta firma con WITH_ACCOUNT', async () => {
     Object.assign(signer, {
       accountId: 'acc-personal',
       account: { userId: 'u-1', user: { id: 'u-1' } },
@@ -388,7 +391,7 @@ describe('SignDocumentUseCase — Firma Avanzada de invitado sin cuenta', () => 
     expect(collaboratorRepository.update).toHaveBeenCalledWith(
       { id: 'c-1', status: COLLABORATOR_STATUS_ENUM.PENDING },
       expect.objectContaining({
-        signingAuthorization: SIGNING_AUTHORIZATION_ENUM.ACCOUNT_SESSION,
+        signingMode: SIGNING_MODE_ENUM.WITH_ACCOUNT,
       }),
     );
     expect(accesses.revokeOpenForCollaborator).toHaveBeenCalledWith(
@@ -398,7 +401,7 @@ describe('SignDocumentUseCase — Firma Avanzada de invitado sin cuenta', () => 
     expect(collaboratorRepository.manager.transaction).not.toHaveBeenCalled();
   });
 
-  it('la firma FIEL con cuenta audita ACCOUNT_SESSION con la IP de la petición', async () => {
+  it('la firma FIEL con cuenta audita WITH_ACCOUNT con la IP de la petición', async () => {
     Object.assign(signer, {
       accountId: 'acc-personal',
       account: { userId: 'u-1', user: { id: 'u-1' } },
@@ -422,7 +425,7 @@ describe('SignDocumentUseCase — Firma Avanzada de invitado sin cuenta', () => 
         ipAddress: '10.0.0.4',
         users: [expect.objectContaining({ userId: 'u-1' })],
         signatureType: SIGNATURE_TYPE_ENUM.FIEL,
-        signingAuthorization: SIGNING_AUTHORIZATION_ENUM.ACCOUNT_SESSION,
+        signingMode: SIGNING_MODE_ENUM.WITH_ACCOUNT,
       }),
     );
     // Es el último firmante: su evidencia viaja a `finalizeSignedDocument`, que la guarda en la

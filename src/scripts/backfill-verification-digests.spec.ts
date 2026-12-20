@@ -6,6 +6,7 @@ import {
   backfillVerificationDigests,
   parseDigestBackfillArgs,
   type DigestBackfillDependencies,
+  WITHOUT_UNFINISHED_SEALING_JOB,
 } from './backfill-verification-digests';
 
 const FINAL_PDF = Buffer.from('%PDF-1.7 final con hoja');
@@ -64,7 +65,12 @@ describe('backfillVerificationDigests', () => {
     expect(summary.counts.AUDIT_XML.RECORDED).toBe(1);
   });
 
-  it('candidatos: firmados sin huella, y sellos sin huella de documentos sin sellado pendiente', async () => {
+  /**
+   * Historia "Registrar evidencia para Verify al completar la certificación": el backfill nunca
+   * registra un documento en certificación. Mientras está pendiente o falló, lo publicado es el PDF
+   * firmado sin hoja de sellos, y Verify no debe reconocerlo.
+   */
+  it('candidatos: sólo documentos certificados (o sin sellado), nunca en certificación', async () => {
     const { deps, query } = dependencies([], []);
 
     await backfillVerificationDigests(
@@ -74,13 +80,22 @@ describe('backfillVerificationDigests', () => {
 
     const [pdfSql, pdfParams] = query.mock.calls[0];
     expect(pdfSql).toContain(
-      "d.status IN ('CERTIFICATION_PENDING', 'CERTIFICATION_FAILED', 'COMPLETED', 'CANCELLATION_PENDING')",
+      "d.status IN ('COMPLETED', 'CANCELLATION_PENDING')",
     );
+    expect(pdfSql).not.toContain('CERTIFICATION_PENDING');
+    expect(pdfSql).not.toContain('CERTIFICATION_FAILED');
     expect(pdfSql).toContain('d.final_document_digest IS NULL');
+    expect(pdfSql).toContain(WITHOUT_UNFINISHED_SEALING_JOB);
     expect(pdfParams).toEqual([50]);
     const [xmlSql] = query.mock.calls[1];
+    expect(xmlSql).toContain(
+      "d.status IN ('COMPLETED', 'CANCELLATION_PENDING')",
+    );
+    expect(xmlSql).not.toContain('CERTIFICATION_PENDING');
     expect(xmlSql).toContain('s.verification_record_digest IS NULL');
     expect(xmlSql).toContain('d.sealing_pending_at IS NULL');
+    expect(xmlSql).toContain(WITHOUT_UNFINISHED_SEALING_JOB);
+    expect(WITHOUT_UNFINISHED_SEALING_JOB).toContain("j.status <> 'COMPLETED'");
   });
 
   it('con --dry-run no escribe nada', async () => {

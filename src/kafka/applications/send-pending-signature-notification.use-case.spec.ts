@@ -14,6 +14,8 @@ import { SIGNATURE_TYPE_ENUM } from 'src/document/enum/signature-type.enum';
 import { EmailService } from 'src/common/email/email.service';
 import type { NotificationEventPayload } from '../notification-events.topics';
 import { SigningLinkService } from 'src/signing-invitation/signing-link.service';
+import { ReminderScheduleService } from 'src/document/reminders/reminder-schedule.service';
+import { SendSignatureReminderUseCase } from './send-signature-reminder.use-case';
 
 function createMockRepository() {
   return {
@@ -56,6 +58,7 @@ describe('NotificationEventsConsumer', () => {
   let userRepository: ReturnType<typeof createMockRepository>;
   let notificationRepository: ReturnType<typeof createMockRepository>;
   let emailService: Record<string, jest.Mock>;
+  let reminderSchedules: { scheduleAfterInvitation: jest.Mock };
 
   const payload: NotificationEventPayload = {
     notificationId: 'notification-1',
@@ -93,6 +96,9 @@ describe('NotificationEventsConsumer', () => {
     });
     collaboratorRepository.update.mockResolvedValue({ affected: 1 });
     notificationRepository.update.mockResolvedValue({ affected: 1 });
+    reminderSchedules = {
+      scheduleAfterInvitation: jest.fn().mockResolvedValue(true),
+    };
 
     const module: TestingModule = await Test.createTestingModule({
       controllers: [NotificationEventsConsumer],
@@ -115,6 +121,11 @@ describe('NotificationEventsConsumer', () => {
           useValue: notificationRepository,
         },
         { provide: EmailService, useValue: emailService },
+        { provide: ReminderScheduleService, useValue: reminderSchedules },
+        {
+          provide: SendSignatureReminderUseCase,
+          useValue: { execute: jest.fn() },
+        },
         // Enlace de firma real: `/access-document` salvo en documentos de integración.
         {
           provide: SigningLinkService,
@@ -171,6 +182,83 @@ describe('NotificationEventsConsumer', () => {
       'contrato.pdf',
       'http://app/sign/token',
     );
+  });
+
+  /**
+   * Historia "Implementar la programación inicial de recordatorios": la invitación inicial que sale
+   * de aquí programa el primer recordatorio, y sólo si el envío se aceptó.
+   */
+  describe('programación del primer recordatorio', () => {
+    it('firmante en turno: programa después del correo de documento pendiente', async () => {
+      const signer = buildCollaborator();
+      collaboratorRepository.findOne.mockResolvedValue(signer);
+      collaboratorRepository.find.mockResolvedValue([signer]);
+
+      await consumer.handleCreated(payload);
+
+      expect(reminderSchedules.scheduleAfterInvitation).toHaveBeenCalledWith({
+        documentId: 'doc-1',
+        collaboratorId: 'collaborator-1',
+      });
+    });
+
+    it('firmante SIMPLE sin orden: programa después de la invitación', async () => {
+      documentRepository.findOne.mockResolvedValue(
+        buildDocument({ isSequential: false }),
+      );
+      collaboratorRepository.findOne.mockResolvedValue(
+        buildCollaborator({ signatureType: SIGNATURE_TYPE_ENUM.SIMPLE }),
+      );
+
+      await consumer.handleCreated(payload);
+
+      expect(reminderSchedules.scheduleAfterInvitation).toHaveBeenCalledWith({
+        documentId: 'doc-1',
+        collaboratorId: 'collaborator-1',
+      });
+    });
+
+    it('si la invitación falla, no programa nada', async () => {
+      documentRepository.findOne.mockResolvedValue(
+        buildDocument({ isSequential: false }),
+      );
+      collaboratorRepository.findOne.mockResolvedValue(
+        buildCollaborator({ signatureType: SIGNATURE_TYPE_ENUM.SIMPLE }),
+      );
+      emailService.sendDocumentInvitationNotification.mockRejectedValue(
+        new Error('SendGrid caído'),
+      );
+      jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+      await consumer.handleCreated(payload);
+
+      expect(reminderSchedules.scheduleAfterInvitation).not.toHaveBeenCalled();
+    });
+
+    it('firmante fuera de turno: no hay invitación ni programación', async () => {
+      const firstSigner = buildCollaborator({
+        id: 'collaborator-0',
+        signingOrder: 0,
+      });
+      const thisSigner = buildCollaborator({ signingOrder: 1 });
+      collaboratorRepository.findOne.mockResolvedValue(thisSigner);
+      collaboratorRepository.find.mockResolvedValue([firstSigner, thisSigner]);
+
+      await consumer.handleCreated(payload);
+
+      expect(reminderSchedules.scheduleAfterInvitation).not.toHaveBeenCalled();
+    });
+
+    it('testigo: no se programa recordatorio', async () => {
+      collaboratorRepository.findOne.mockResolvedValue(
+        buildCollaborator({ colaboratorType: COLABORATOR_TYPE_ENUM.WITNESS }),
+      );
+      collaboratorRepository.update.mockResolvedValue({ affected: 1 });
+
+      await consumer.handleCreated(payload);
+
+      expect(reminderSchedules.scheduleAfterInvitation).not.toHaveBeenCalled();
+    });
   });
 
   it('documento secuencial: NO envía el correo a un firmante que no es el siguiente pendiente', async () => {

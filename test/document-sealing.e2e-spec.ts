@@ -5,14 +5,24 @@ import { DataSource, QueryFailedError, Repository } from 'typeorm';
 import { HashService } from './../src/common/hash/hash.service';
 import { BUCKET_TYPES_ENUM } from './../src/common/minio/enums/bucket-types.enum';
 import { PdfSignatureService } from './../src/common/document-signing/document-signing.service';
+import { GetPublicDocumentAuditXmlUseCase } from './../src/document/applications/get-public-document-audit-xml.use-case';
 import { GetPublicDocumentUseCase } from './../src/document/applications/get-public-document.use-case';
 import { DocumentService } from './../src/document/document.service';
+import {
+  AuditRecordStorageService,
+  auditRecordObjectKey,
+} from './../src/document/audit-xml/audit-record-storage.service';
 import { DocumentAuditXmlService } from './../src/document/audit-xml/document-audit-xml.service';
 import { RecordVerificationRecordDigestUseCase } from './../src/document/audit-xml/record-verification-record-digest.use-case';
 import { CollaboratorEntity } from './../src/document/entities/collaborator.entity';
 import { DocumentEntity } from './../src/document/entities/document.entity';
 import { VerificationCodeEntity } from './../src/document/entities/verification-code.entity';
 import { PUBLIC_SEALING_STATUS_ENUM } from './../src/document/interfaces/responses/document-public-view-response';
+import {
+  VERIFICATION_ARTIFACT_TYPE_ENUM,
+  VERIFICATION_STATUS_ENUM,
+} from './../src/document/public-verification/public-verification.types';
+import { VerifyPublicDocumentUseCase } from './../src/document/public-verification/verify-public-document.use-case';
 import {
   DEFAULT_SEALING_WORKER_SETTINGS,
   SealingWorkerConfig,
@@ -165,7 +175,7 @@ describe('Sellado de documentos: recuperación con proveedores controlados (e2e)
 
   /**
    * `RecordVerificationRecordDigestUseCase` real: arma el XML de auditoría desde la base y el MinIO
-   * en memoria y guarda su digest en `document_seals`.
+   * en memoria, lo guarda en `audit_records` y registra el digest de esos bytes en `document_seals`.
    */
   function digestRecorderFor(
     dataSource: DataSource,
@@ -174,8 +184,48 @@ describe('Sellado de documentos: recuperación con proveedores controlados (e2e)
     return new RecordVerificationRecordDigestUseCase(
       auditXmlFor(dataSource, sealDocument),
       sealDocument,
+      new AuditRecordStorageService(minio as never),
     );
   }
+
+  /** Verify público real sobre la base aislada. */
+  function verify(
+    artifactType: VERIFICATION_ARTIFACT_TYPE_ENUM,
+    content: Buffer,
+  ) {
+    return new VerifyPublicDocumentUseCase(
+      db.dataSource.getRepository(DocumentEntity),
+    ).execute({
+      ok: true,
+      artifactType,
+      digest: sha256(content),
+      documentId: null,
+    });
+  }
+
+  /** Descarga pública del XML de auditoría, con el MinIO en memoria. */
+  function downloadAuditXml(documentId: string) {
+    const seals = db.dataSource.getRepository(SealEntity);
+    return new GetPublicDocumentAuditXmlUseCase(
+      auditXmlFor(db.dataSource, new SealDocumentUseCase({} as never, seals)),
+      new AuditRecordStorageService(minio as never),
+      documentServiceFor(db.dataSource),
+    ).execute(documentId);
+  }
+
+  /** Bytes del XML de auditoría guardado en el bucket privado. */
+  const storedAuditXml = (documentId: string) =>
+    minio.read(
+      BUCKET_TYPES_ENUM.AUDIT_RECORDS,
+      auditRecordObjectKey(documentId),
+    );
+
+  /** Filas del historial de huellas del PDF final de un documento. */
+  const finalDigestHistory = (documentId: string) =>
+    db.dataSource.query(
+      `SELECT digest, source FROM document_final_digests WHERE document_id = $1 ORDER BY created_at`,
+      [documentId],
+    );
 
   function auditXmlFor(
     dataSource: DataSource,
@@ -232,6 +282,8 @@ describe('Sellado de documentos: recuperación con proveedores controlados (e2e)
     const xml = await verificationRecordDigests(documentId);
     expect(xml.stored).toMatch(/^[0-9a-f]{64}$/);
     expect(xml.rebuilt).toBe(xml.stored);
+    // El digest describe los bytes guardados en MinIO, que son los que se descargan.
+    expect(sha256(storedAuditXml(documentId)!)).toBe(xml.stored);
 
     const tamperedPdf = Buffer.from(finalPdf);
     tamperedPdf[Math.floor(tamperedPdf.length / 2)] ^= 0x01;
@@ -779,6 +831,9 @@ describe('Sellado de documentos: recuperación con proveedores controlados (e2e)
         objectKey,
       )!;
 
+      // El PDF final ya publicado y registrado se reutiliza: mismos bytes, misma huella.
+      expect(secondFinal.equals(firstFinal)).toBe(true);
+      expect(await finalDigestHistory(documentId)).toHaveLength(1);
       expect(await pageCount(secondFinal)).toBe(await pageCount(firstFinal));
       expect(await pageCount(secondFinal)).toBeGreaterThan(
         await pageCount(pdf),
@@ -1037,6 +1092,155 @@ describe('Sellado de documentos: recuperación con proveedores controlados (e2e)
       );
       await expectVerificationDigestsMatchStoredFiles(documentId, objectKey);
       expect(provider.emissions).toBe(1);
+    });
+  });
+
+  describe('evidencia para Verify', () => {
+    it('el PDF previo al sellado no se reconoce; al certificar, PDF final y XML son VALID', async () => {
+      const { worker } = buildWorker();
+      const { documentId, jobId, objectKey, pdf } = await advancedDocument([
+        { pem: TEST_CERTIFICATE_PEM_1, withOcsp: true },
+      ]);
+      // Como lo deja el cierre con sellado: el PDF firmado publicado sin hoja ni huella.
+      minio.write(BUCKET_TYPES_ENUM.FINALIZED_DOCUMENTS, objectKey, pdf);
+
+      expect(
+        (await verify(VERIFICATION_ARTIFACT_TYPE_ENUM.FINAL_DOCUMENT, pdf)).data
+          .status,
+      ).toBe(VERIFICATION_STATUS_ENUM.NOT_FOUND);
+      expect(await finalDigestHistory(documentId)).toEqual([]);
+
+      await worker.drain();
+
+      expect((await jobRow(jobId)).document_status).toBe('COMPLETED');
+      const finalPdf = minio.read(
+        BUCKET_TYPES_ENUM.FINALIZED_DOCUMENTS,
+        objectKey,
+      )!;
+      const xml = storedAuditXml(documentId)!;
+      expect(
+        (await verify(VERIFICATION_ARTIFACT_TYPE_ENUM.FINAL_DOCUMENT, finalPdf))
+          .data,
+      ).toEqual(
+        expect.objectContaining({
+          status: VERIFICATION_STATUS_ENUM.VALID,
+          document: expect.objectContaining({ id: documentId }),
+        }),
+      );
+      expect(
+        (await verify(VERIFICATION_ARTIFACT_TYPE_ENUM.AUDIT_XML, xml)).data,
+      ).toEqual(
+        expect.objectContaining({
+          status: VERIFICATION_STATUS_ENUM.VALID,
+          document: expect.objectContaining({ id: documentId }),
+        }),
+      );
+      // El PDF firmado sin hoja sigue sin reconocerse.
+      expect(
+        (await verify(VERIFICATION_ARTIFACT_TYPE_ENUM.FINAL_DOCUMENT, pdf)).data
+          .status,
+      ).toBe(VERIFICATION_STATUS_ENUM.NOT_FOUND);
+      expect(await finalDigestHistory(documentId)).toEqual([
+        { digest: sha256(finalPdf), source: 'EVIDENCE_UPDATED' },
+      ]);
+
+      // La descarga entrega exactamente los bytes guardados.
+      const download = await downloadAuditXml(documentId);
+      expect(Buffer.from(download.content).equals(xml)).toBe(true);
+      await expectVerificationDigestsMatchStoredFiles(documentId, objectKey);
+    });
+
+    it('falla guardar el XML: no se completa y el reintento no duplica huellas ni cambia el PDF', async () => {
+      const { worker } = buildWorker();
+      const { documentId, jobId, objectKey } = await advancedDocument([
+        { pem: TEST_CERTIFICATE_PEM_1, withOcsp: true },
+      ]);
+      minio.failNext('putSensitive', BUCKET_TYPES_ENUM.AUDIT_RECORDS);
+
+      await worker.drain();
+
+      expect(await jobRow(jobId)).toEqual(
+        expect.objectContaining({
+          status: 'RETRY_SCHEDULED',
+          phase: 'UPDATING_EVIDENCE_PDF',
+          last_error_code: 'VERIFICATION_RECORD_DIGEST_FAILED',
+          document_status: 'CERTIFICATION_PENDING',
+        }),
+      );
+      expect(storedAuditXml(documentId)).toBeUndefined();
+      const [{ verification_record_digest: pending }] =
+        await db.dataSource.query(
+          `SELECT verification_record_digest FROM document_seals WHERE document_id = $1`,
+          [documentId],
+        );
+      expect(pending).toBeNull();
+      const firstFinal = minio.read(
+        BUCKET_TYPES_ENUM.FINALIZED_DOCUMENTS,
+        objectKey,
+      )!;
+
+      await elapse();
+      await worker.drain();
+
+      expect((await jobRow(jobId)).document_status).toBe('COMPLETED');
+      const finalPdf = minio.read(
+        BUCKET_TYPES_ENUM.FINALIZED_DOCUMENTS,
+        objectKey,
+      )!;
+      expect(finalPdf.equals(firstFinal)).toBe(true);
+      expect(await finalDigestHistory(documentId)).toEqual([
+        { digest: sha256(finalPdf), source: 'EVIDENCE_UPDATED' },
+      ]);
+      expect(
+        (
+          await verify(
+            VERIFICATION_ARTIFACT_TYPE_ENUM.AUDIT_XML,
+            storedAuditXml(documentId)!,
+          )
+        ).data.status,
+      ).toBe(VERIFICATION_STATUS_ENUM.VALID);
+      expect(provider.emissions).toBe(1);
+      await expectVerificationDigestsMatchStoredFiles(documentId, objectKey);
+    });
+
+    it('las huellas históricas siguen verificables', async () => {
+      const { worker } = buildWorker();
+      const { documentId } = await advancedDocument([
+        { pem: TEST_CERTIFICATE_PEM_1, withOcsp: true },
+      ]);
+      // Copia del correo de cierre registrada antes de este cambio.
+      const legacyCopy = Buffer.from('copia del cierre anterior');
+      await db.dataSource.query(
+        `INSERT INTO document_final_digests (document_id, digest, source) VALUES ($1, $2, 'DOCUMENT_CLOSED')`,
+        [documentId, sha256(legacyCopy)],
+      );
+
+      await worker.drain();
+
+      expect(
+        (
+          await verify(
+            VERIFICATION_ARTIFACT_TYPE_ENUM.FINAL_DOCUMENT,
+            legacyCopy,
+          )
+        ).data.status,
+      ).toBe(VERIFICATION_STATUS_ENUM.VALID);
+
+      // Documento sellado antes de guardar el XML: la descarga lo arma y coincide con su digest.
+      const stored = storedAuditXml(documentId)!;
+      minio.objects.delete(
+        `${BUCKET_TYPES_ENUM.AUDIT_RECORDS}/${auditRecordObjectKey(documentId)}`,
+      );
+      const download = await downloadAuditXml(documentId);
+      expect(Buffer.from(download.content).equals(stored)).toBe(true);
+      expect(
+        (
+          await verify(
+            VERIFICATION_ARTIFACT_TYPE_ENUM.AUDIT_XML,
+            Buffer.from(download.content),
+          )
+        ).data.status,
+      ).toBe(VERIFICATION_STATUS_ENUM.VALID);
     });
   });
 });

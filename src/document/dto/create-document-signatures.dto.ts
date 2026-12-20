@@ -443,6 +443,29 @@ export class DocumentDataDto {
   @IsOptional()
   @IsBoolean()
   isIndexable?: boolean;
+
+  /**
+   * Si el documento debe enviar recordatorios a los firmantes pendientes.
+   *
+   * **Por omisión `false`**: un cliente que no manda el campo obtiene un documento sin
+   * recordatorios. Sólo lo decide el alta interna (`POST /signing-workflows`); en un alta por API
+   * key el caso de uso guarda `false` aunque llegue `true`.
+   *
+   * Se valida sólo cuando el campo es distinto de `undefined`, con `ValidateIf` y no con
+   * `IsOptional`: `IsOptional` también deja pasar `null`, y un `null` debe ser un 400. No hay
+   * conversión implícita, así que `"false"`, `"true"`, `1` o `0` se rechazan tal cual llegan en
+   * el JSON de `documentData`, antes de crear el documento o tocar créditos.
+   */
+  @ApiPropertyOptional({
+    type: Boolean,
+    default: false,
+    example: true,
+    description:
+      'Si el documento envía recordatorios a los firmantes pendientes. Si se omite, el backend guarda `false`. Sólo acepta booleanos JSON: `"false"`, `1` o `null` se rechazan con 400.',
+  })
+  @ValidateIf((data: DocumentDataDto) => data.remindersEnabled !== undefined)
+  @IsBoolean({ message: 'remindersEnabled debe ser un booleano' })
+  remindersEnabled?: boolean;
 }
 
 export class CollaboratorPayloadDto {

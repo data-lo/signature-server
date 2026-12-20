@@ -116,7 +116,8 @@ export class GetPublicDocumentUseCase {
       };
     }
 
-    // Versión definitiva (documento + hoja de firmas): es la única que se comparte hacia afuera.
+    // Versión publicada en `finalized_documents`: el documento firmado mientras se certifica y,
+    // con el sellado terminado, documento + hoja de evidencia. Es la única que se comparte hacia afuera.
     const { secureUrl, expiresIn } = await this.minioService.getFile(
       document.objectKey,
       BUCKET_TYPES_ENUM.FINALIZED_DOCUMENTS,

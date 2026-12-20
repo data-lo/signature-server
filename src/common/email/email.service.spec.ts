@@ -1,6 +1,15 @@
-import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  jest,
+} from '@jest/globals';
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
+import * as sgMail from '@sendgrid/mail';
+import { InternalServerErrorException } from '@nestjs/common';
 import { EmailService } from './email.service';
 
 describe('EmailService', () => {
@@ -133,6 +142,67 @@ describe('EmailService', () => {
           accessUrl,
         ),
       ).rejects.toThrow('Failed to send email');
+    });
+  });
+
+  /**
+   * Recordatorio diario al firmante. Se espía `sgMail.send` y no `sendEmail` para comprobar el
+   * mensaje que de verdad sale: remitente verificado, un solo destinatario, sin copias ni adjuntos.
+   */
+  describe('sendDocumentSignatureReminderNotification', () => {
+    const accessUrl =
+      'http://localhost:3000/access-document?docId=doc-1&collabId=collab-1&email=maria%40correo.com';
+
+    // `sgMail` es un módulo compartido: el espía no debe sobrevivir a esta sección.
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    const send = () =>
+      service.sendDocumentSignatureReminderNotification(
+        'maria@correo.com',
+        'María',
+        'Contrato de servicios.pdf',
+        'juan@empresa.com',
+        accessUrl,
+        'Juan',
+      );
+
+    it('manda asunto, destinatario, enlace individual, remitente y replyTo', async () => {
+      const sgSend = jest.spyOn(sgMail, 'send').mockResolvedValue([] as never);
+
+      await send();
+
+      expect(sgSend).toHaveBeenCalledTimes(1);
+      const message = sgSend.mock.calls[0][0] as sgMail.MailDataRequired;
+      expect(message).toEqual(
+        expect.objectContaining({
+          to: 'maria@correo.com',
+          from: 'test@example.com',
+          subject: 'Tienes un documento pendiente de firma',
+          replyTo: 'juan@empresa.com',
+        }),
+      );
+      expect(message.html).toContain(
+        `href="${accessUrl.replace(/&/g, '&amp;')}"`,
+      );
+      expect(message.html).toContain('Firmar documento');
+      expect(message).not.toHaveProperty('cc');
+      expect(message).not.toHaveProperty('bcc');
+      expect(message).not.toHaveProperty('attachments');
+    });
+
+    it('propaga el error de SendGrid, con el original en cause', async () => {
+      const sendGridError = Object.assign(new Error('Unauthorized'), {
+        code: 401,
+      });
+      jest.spyOn(sgMail, 'send').mockRejectedValue(sendGridError as never);
+
+      const failure = await send().catch((error: unknown) => error);
+
+      expect(failure).toBeInstanceOf(InternalServerErrorException);
+      expect((failure as Error).message).toBe('Failed to send email');
+      expect((failure as Error).cause).toBe(sendGridError);
     });
   });
 });

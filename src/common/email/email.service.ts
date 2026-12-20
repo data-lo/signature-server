@@ -21,6 +21,7 @@ import {
   documentSignedTemplate,
   documentWitnessAddedTemplate,
   documentRejectedToWitnessTemplate,
+  documentSignatureReminderTemplate,
   organizationInvitationTemplate,
   organizationMemberJoinedTemplate,
   passwordResetOtpTemplate,
@@ -86,7 +87,11 @@ export class EmailService {
       this.logger.error(
         `Failed to send email to ${to} (${emailType}): ${error?.response?.body ? JSON.stringify(error.response.body) : error?.message || error}`,
       );
-      throw new InternalServerErrorException('Failed to send email');
+      // `cause` conserva el error de SendGrid para quien llama (p. ej. el proceso de recordatorios,
+      // que decide si reintenta); el mensaje público no cambia.
+      throw new InternalServerErrorException('Failed to send email', {
+        cause: error,
+      });
     }
   }
 
@@ -539,6 +544,59 @@ export class EmailService {
       EmailSubject.SIGNING_SETUP_REMINDER,
       signingSetupReminderTemplate(firstName, pendingStep, setupUrl),
       EmailType.NOTIFICATION,
+    );
+  }
+
+  /**
+   * Recuerda a un firmante que un documento sigue esperando su firma, con un único botón hacia su
+   * enlace individual. Lo envía el proceso de recordatorios cada 24 horas.
+   *
+   * Va sólo a `to`: sin copias a terceros ni PDF adjunto. El remitente es el verificado de
+   * SendGrid y `replyTo` es el solicitante, igual que en la invitación a firmar.
+   *
+   * @param to - Correo del firmante.
+   * @param signerName - Nombre del firmante, para el saludo; puede faltar.
+   * @param documentName - Nombre del archivo.
+   * @param requesterEmail - Correo de quien pidió la firma; va como `replyTo`.
+   * @param accessUrl - Enlace individual del firmante (`buildDocumentAccessUrl`).
+   * @param requesterName - Nombre de quien pidió la firma; sin él se muestra su correo.
+   * @returns Nada, una vez que SendGrid aceptó el mensaje.
+   *
+   * @throws {InternalServerErrorException} Si SendGrid rechaza o no recibe el envío; el error
+   *   original viaja en `cause`.
+   *
+   * @example
+   * ```ts
+   * await emailService.sendDocumentSignatureReminderNotification(
+   *   'maria@correo.com',
+   *   'María',
+   *   'Contrato de servicios.pdf',
+   *   'juan@empresa.com',
+   *   buildDocumentAccessUrl('doc-1', 'collab-1', 'maria@correo.com'),
+   *   'Juan',
+   * );
+   * ```
+   */
+  async sendDocumentSignatureReminderNotification(
+    to: string,
+    signerName: string | null | undefined,
+    documentName: string,
+    requesterEmail: string,
+    accessUrl: string,
+    requesterName?: string | null,
+  ): Promise<void> {
+    await this.sendEmail(
+      to,
+      EmailSubject.DOCUMENT_SIGNATURE_REMINDER,
+      documentSignatureReminderTemplate(
+        signerName,
+        documentName,
+        requesterEmail,
+        accessUrl,
+        requesterName,
+      ),
+      EmailType.NOTIFICATION,
+      requesterEmail,
     );
   }
 }

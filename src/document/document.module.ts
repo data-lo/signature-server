@@ -1,7 +1,11 @@
+import { SignatureBatchEntity } from './signature-batch/entities/signature-batch.entity';
+import { SignatureBatchItemEntity } from './signature-batch/entities/signature-batch-item.entity';
+import { SignatureBatchDocumentSelectionService } from './signature-batch/services/signature-batch-document-selection.service';
 import { Module, forwardRef } from '@nestjs/common';
 import { DocumentService } from './document.service';
 import { DocumentController } from './document.controller';
 import { DocumentSignaturesController } from './document-signatures.controller';
+import { SigningWorkflowsController } from './signing-workflows.controller';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { DocumentEntity } from './entities/document.entity';
 import { CollaboratorEntity } from './entities/collaborator.entity';
@@ -45,6 +49,7 @@ import { GetPublicSealArtifactUseCase } from './applications/get-public-seal-art
 import { GetPublicDocumentAuditXmlUseCase } from './applications/get-public-document-audit-xml.use-case';
 import { PublicDocumentVerificationController } from './public-verification/public-document-verification.controller';
 import { VerifyPublicDocumentUseCase } from './public-verification/verify-public-document.use-case';
+import { AuditRecordStorageService } from './audit-xml/audit-record-storage.service';
 import { DocumentAuditXmlService } from './audit-xml/document-audit-xml.service';
 import { RecordVerificationRecordDigestUseCase } from './audit-xml/record-verification-record-digest.use-case';
 import { GetPublicAdvancedSignatureUseCase } from './applications/get-public-advanced-signature.use-case';
@@ -79,6 +84,10 @@ import { GuestSigningAccessEntity } from './entities/guest-signing-access.entity
 import { DocumentIndexingJobEntity } from './entities/document-indexing-job.entity';
 import { DocumentSealingJobEntity } from './seal/entities/document-sealing-job.entity';
 import { DocumentFinalDigestEntity } from './entities/document-final-digest.entity';
+import { ReminderScheduleEntity } from './reminders/reminder-schedule.entity';
+import { RemindersModule } from './reminders/reminders.module';
+import { ProcessDueRemindersUseCase } from './reminders/process-due-reminders.use-case';
+import { SignatureRemindersJob } from './reminders/signature-reminders.job';
 import { RefreshSealedDocumentEvidenceService } from './services/refresh-sealed-document-evidence.service';
 import { ProcessPendingSealingJobsJob } from './seal/jobs/process-pending-sealing-jobs.job';
 import { GuestSigningAccessService } from './services/guest-signing-access.service';
@@ -95,6 +104,7 @@ import { BillingProfileEntity } from 'src/billing/profiles/billing-profile.entit
   controllers: [
     DocumentController,
     DocumentSignaturesController,
+    SigningWorkflowsController,
     PublicSigningController,
     // Verificación pública por archivo (`POST /document/public/verify`), sin sesión.
     PublicDocumentVerificationController,
@@ -107,6 +117,13 @@ import { BillingProfileEntity } from 'src/billing/profiles/billing-profile.entit
   ],
   providers: [
     DocumentService,
+    /**
+     * Recordatorios de firma: el job de cada 10 minutos y el caso de uso que reserva los vencidos.
+     * Viven aquí y no en `RemindersModule` para usar el productor de Kafka de este módulo al crear
+     * el evento de envío.
+     */
+    ProcessDueRemindersUseCase,
+    SignatureRemindersJob,
     /**
      * Fase `UPDATING_EVIDENCE_PDF` del trabajo de sellado: se registra al arrancar en
      * `ProcessDocumentSealingJobUseCase` (de `SealModule`), que no puede importar este módulo.
@@ -131,12 +148,15 @@ import { BillingProfileEntity } from 'src/billing/profiles/billing-profile.entit
      * archivo que no se deja cargar.
      */
     DocumentReadAccessService,
+    // Validación de la selección de documentos de una firma masiva (sin endpoint todavía).
+    SignatureBatchDocumentSelectionService,
     GetDocumentFileUrlUseCase,
     GetPublicDocumentUseCase,
     GetPublicSealArtifactUseCase,
     GetPublicDocumentAuditXmlUseCase,
     VerifyPublicDocumentUseCase,
     DocumentAuditXmlService,
+    AuditRecordStorageService,
     RecordVerificationRecordDigestUseCase,
     GetPublicAdvancedSignatureUseCase,
     CreateDocumentUseCase,
@@ -187,6 +207,9 @@ import { BillingProfileEntity } from 'src/billing/profiles/billing-profile.entit
     TypeOrmModule.forFeature([
       DocumentEntity,
       CollaboratorEntity,
+      // Firma masiva: cada solicitud y el intento de cada documento incluido.
+      SignatureBatchEntity,
+      SignatureBatchItemEntity,
       VerificationCodeEntity,
       /**
        * La inyecta `ArchiveCompletedDocumentUseCase`, y además tiene que estar nombrada acá
@@ -210,6 +233,8 @@ import { BillingProfileEntity } from 'src/billing/profiles/billing-profile.entit
       DocumentSealingJobEntity,
       // Historial de huellas del PDF final: lo escribe el cierre/sellado y lo consulta `/verify`.
       DocumentFinalDigestEntity,
+      // Programación de recordatorios de firma por colaborador (`reminder_schedules`).
+      ReminderScheduleEntity,
       IntegrationIdempotencyKeyEntity,
       // La consulta `ListUserIntegrationDocumentsUseCase` para validar la membresía del usuario
       // pedido dentro de la organización de la API key.
@@ -258,6 +283,8 @@ import { BillingProfileEntity } from 'src/billing/profiles/billing-profile.entit
      * pasan.
      */
     forwardRef(() => BillingModule),
+    /** `ReminderScheduleService`: programa el primer recordatorio tras cada invitación de firma. */
+    RemindersModule,
   ],
   /**
    * Lo demás lo consume `BiometricSignatureModule`: la firma biométrica valida al firmante con las

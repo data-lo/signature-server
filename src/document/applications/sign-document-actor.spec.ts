@@ -8,7 +8,8 @@ import { COLLABORATOR_STATUS_ENUM } from '../enum/collaborator-status.enum';
 import { DOCUMENT_STATUS_ENUM } from '../enum/document-status.enum';
 import { GUEST_SIGNING_ACCESS_PURPOSE_ENUM } from '../enum/guest-signing-access-purpose.enum';
 import { SIGNATURE_TYPE_ENUM } from '../enum/signature-type.enum';
-import { SIGNING_AUTHORIZATION_ENUM } from '../enum/signing-authorization.enum';
+import { SIGNING_MODE_ENUM } from '../enum/signing-mode.enum';
+import { SIGNING_SCOPE_ENUM } from '../enum/signing-scope.enum';
 import { VERIFICATION_EVENT_ENUM } from '../enum/verification-event.enum';
 import { InvalidGuestSigningAccessException } from '../exceptions/guest-signing-access.exceptions';
 import {
@@ -161,7 +162,9 @@ describe('SignDocumentUseCase — firma por SigningActor', () => {
         expect.objectContaining({ id: 'c-1', accountId: 'acc-prov' }),
         expect.objectContaining({
           status: COLLABORATOR_STATUS_ENUM.SIGNED,
-          signingAuthorization: SIGNING_AUTHORIZATION_ENUM.GUEST_EMAIL_OTP,
+          signingMode: SIGNING_MODE_ENUM.WITHOUT_ACCOUNT,
+          signingScope: SIGNING_SCOPE_ENUM.INDIVIDUAL,
+          signatureBatchId: null,
         }),
       );
       expect(documentService.snapshotSignatureImage).toHaveBeenCalled();
@@ -433,6 +436,47 @@ describe('SignDocumentUseCase — firma por SigningActor', () => {
       signer.account = { user: { id: 'user-1' } };
     });
 
+    /**
+     * Ninguna entrada de hoy manda lote; lo hará la firma masiva. Se inyecta en la llamada real a
+     * `completeSignature` para comprobar que el mismo UPDATE que marca la firma la registra como
+     * BATCH con su lote, y que el colaborador en memoria —que se guarda después— no lo pierde.
+     */
+    it('con lote de firma masiva registra la firma como BATCH apuntando al lote', async () => {
+      const completeSignature = (
+        useCase as unknown as {
+          completeSignature: (completion: object) => Promise<unknown>;
+        }
+      ).completeSignature.bind(useCase);
+      jest.spyOn(useCase as never, 'completeSignature').mockImplementation(((
+        completion: object,
+      ) =>
+        completeSignature({
+          ...completion,
+          signatureBatchId: 'batch-1',
+        })) as never);
+
+      await useCase.execute(
+        'd-1',
+        'user-1',
+        undefined,
+        GEO,
+        authorization,
+        '10.0.0.1',
+        'Mozilla/5.0',
+      );
+
+      expect(collaboratorRepository.update).toHaveBeenCalledWith(
+        { id: 'c-1', status: COLLABORATOR_STATUS_ENUM.PENDING },
+        expect.objectContaining({
+          status: COLLABORATOR_STATUS_ENUM.SIGNED,
+          signingScope: SIGNING_SCOPE_ENUM.BATCH,
+          signatureBatchId: 'batch-1',
+        }),
+      );
+      expect(signer.signingScope).toBe(SIGNING_SCOPE_ENUM.BATCH);
+      expect(signer.signatureBatchId).toBe('batch-1');
+    });
+
     it('execute arma el actor desde el JWT y resuelve al firmante por su usuario', async () => {
       await useCase.execute(
         'd-1',
@@ -459,7 +503,9 @@ describe('SignDocumentUseCase — firma por SigningActor', () => {
       expect(collaboratorRepository.update).toHaveBeenCalledWith(
         { id: 'c-1', status: COLLABORATOR_STATUS_ENUM.PENDING },
         expect.objectContaining({
-          signingAuthorization: SIGNING_AUTHORIZATION_ENUM.ACCOUNT_SESSION,
+          signingMode: SIGNING_MODE_ENUM.WITH_ACCOUNT,
+          signingScope: SIGNING_SCOPE_ENUM.INDIVIDUAL,
+          signatureBatchId: null,
         }),
       );
       // Firmar con la cuenta cierra también una sesión pública abierta para la misma invitación.
