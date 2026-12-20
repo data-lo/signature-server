@@ -85,6 +85,9 @@ import { DocumentIndexingJobEntity } from './entities/document-indexing-job.enti
 import { DocumentSealingJobEntity } from './seal/entities/document-sealing-job.entity';
 import { DocumentFinalDigestEntity } from './entities/document-final-digest.entity';
 import { ReminderScheduleEntity } from './reminders/reminder-schedule.entity';
+import { RemindersModule } from './reminders/reminders.module';
+import { ProcessDueRemindersUseCase } from './reminders/process-due-reminders.use-case';
+import { SignatureRemindersJob } from './reminders/signature-reminders.job';
 import { RefreshSealedDocumentEvidenceService } from './services/refresh-sealed-document-evidence.service';
 import { ProcessPendingSealingJobsJob } from './seal/jobs/process-pending-sealing-jobs.job';
 import { GuestSigningAccessService } from './services/guest-signing-access.service';
@@ -114,6 +117,13 @@ import { BillingProfileEntity } from 'src/billing/profiles/billing-profile.entit
   ],
   providers: [
     DocumentService,
+    /**
+     * Recordatorios de firma: el job de cada 10 minutos y el caso de uso que reserva los vencidos.
+     * Viven aquí y no en `RemindersModule` para usar el productor de Kafka de este módulo al crear
+     * el evento de envío.
+     */
+    ProcessDueRemindersUseCase,
+    SignatureRemindersJob,
     /**
      * Fase `UPDATING_EVIDENCE_PDF` del trabajo de sellado: se registra al arrancar en
      * `ProcessDocumentSealingJobUseCase` (de `SealModule`), que no puede importar este módulo.
@@ -273,6 +283,8 @@ import { BillingProfileEntity } from 'src/billing/profiles/billing-profile.entit
      * pasan.
      */
     forwardRef(() => BillingModule),
+    /** `ReminderScheduleService`: programa el primer recordatorio tras cada invitación de firma. */
+    RemindersModule,
   ],
   /**
    * Lo demás lo consume `BiometricSignatureModule`: la firma biométrica valida al firmante con las

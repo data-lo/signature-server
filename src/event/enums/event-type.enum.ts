@@ -21,4 +21,6 @@ export enum EVENT_TYPE_ENUM {
   ORGANIZATION_MEMBER_INVITED = 'organization.member.invited',
   ORGANIZATION_MEMBER_JOINED = 'organization.member.joined',
   NOTIFICATION_CREATED = 'notification.created',
+  /** Recordatorio de firma reservado (ver migración `AddSignatureReminderToEventType`). */
+  SIGNATURE_REMINDER = 'notification.signature-reminder',
 }

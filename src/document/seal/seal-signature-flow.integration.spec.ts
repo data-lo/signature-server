@@ -1,5 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { CloseBiometricReservationsUseCase } from 'src/billing/credits/close-biometric-reservations.use-case';
+import { ReminderScheduleService } from 'src/document/reminders/reminder-schedule.service';
 import { ConfigService } from '@nestjs/config';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import axios from 'axios';
@@ -277,6 +278,12 @@ describe('Integración: cierre y sellado de la firma avanzada (FIEL)', () => {
         {
           provide: CloseBiometricReservationsUseCase,
           useValue: { execute: jest.fn().mockResolvedValue({ consumed: 0 }) },
+        },
+        {
+          provide: ReminderScheduleService,
+          useValue: {
+            scheduleAfterInvitation: jest.fn().mockResolvedValue(false),
+          },
         },
         SealDocumentUseCase,
         SealApiService,
