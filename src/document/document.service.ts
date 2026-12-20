@@ -69,6 +69,7 @@ import {
 } from './utils/document-access-url.util';
 import { SignatureValidationFailedException } from './exceptions/signing-validation.exceptions';
 import { SigningLinkService } from 'src/signing-invitation/signing-link.service';
+import { ReminderScheduleService } from './reminders/reminder-schedule.service';
 import {
   SignatureQrService,
   type AdvancedSignatureQrData,
@@ -207,6 +208,7 @@ export class DocumentService {
     private readonly signatureQrService: SignatureQrService,
     private readonly signingLinks: SigningLinkService,
     private readonly closeBiometricReservations: CloseBiometricReservationsUseCase,
+    private readonly reminderSchedules: ReminderScheduleService,
   ) {}
 
   async getCollaboratorNames(documentId: string): Promise<{
@@ -666,7 +668,6 @@ export class DocumentService {
     return document;
   }
 
-  /** Envía el correo de solicitud de firma al siguiente firmante pendiente en el orden establecido. */
   /**
    * Manda las invitaciones de firma simple que quedaron en pausa mientras el documento esperaba
    * aprobación (historia "Implementar flujo de aprobación previo al proceso de firma").
@@ -678,6 +679,10 @@ export class DocumentService {
    *
    * Es best-effort por destinatario, igual que en la creación: un correo que falla no debe
    * impedir que salgan los demás ni deshacer la aprobación que ya quedó registrada.
+   *
+   * Cada invitación aceptada programa el primer recordatorio del firmante
+   * (`ReminderScheduleService.scheduleAfterInvitation`, que decide si aplica y no lanza); una que
+   * falla no programa nada.
    *
    * @param documentId - Documento recién aprobado.
    * @returns Nada.
@@ -722,7 +727,13 @@ export class DocumentService {
         this.logger.error(
           `Error enviando invitación de firma simple a ${signer.email} (documento ${documentId}): ${error}`,
         );
+        continue;
       }
+
+      await this.reminderSchedules.scheduleAfterInvitation({
+        documentId,
+        collaboratorId: signer.id,
+      });
     }
   }
 
@@ -776,6 +787,23 @@ export class DocumentService {
     }
   }
 
+  /**
+   * Envía el correo de solicitud de firma al siguiente firmante pendiente en el orden establecido
+   * y, si el envío se acepta, programa su primer recordatorio
+   * (`ReminderScheduleService.scheduleAfterInvitation`, que decide si aplica y no lanza).
+   *
+   * @param documentId - Documento cuyo siguiente firmante se avisa.
+   * @returns Nada; si no queda firmante pendiente no hace nada.
+   *
+   * @throws {NotFoundException} (404) Si el documento o su creador no existen.
+   * @throws {InternalServerErrorException} Si SendGrid rechaza el envío (desde `EmailService`); en
+   *   ese caso no se programa recordatorio.
+   *
+   * @example
+   * ```ts
+   * await documentService.notifyNextSigner('doc-1');
+   * ```
+   */
   async notifyNextSigner(documentId: string): Promise<void> {
     const signerCollaborators = await this.collaboratorRepository.find({
       where: { documentId, colaboratorType: COLABORATOR_TYPE_ENUM.SIGNER },
@@ -800,6 +828,11 @@ export class DocumentService {
         email: signerEmail,
       }),
     );
+
+    await this.reminderSchedules.scheduleAfterInvitation({
+      documentId,
+      collaboratorId: nextSigner.id,
+    });
   }
 
   /**
