@@ -25,6 +25,7 @@ import {
   buildWitnessDocumentUrl,
 } from 'src/document/utils/document-access-url.util';
 import { SigningLinkService } from 'src/signing-invitation/signing-link.service';
+import { ReminderScheduleService } from 'src/document/reminders/reminder-schedule.service';
 import { getNextPendingSigner } from 'src/document/utils/next-signer.util';
 
 import { NotificationEventPayload } from '../notification-events.topics';
@@ -42,6 +43,9 @@ import { DOCUMENT_STATUS_ENUM } from 'src/document/enum/document-status.enum';
  * aprobación" mientras el documento sigue en `PENDING_APPROVAL` (historia "Corregir notificación
  * por correo a aprobadores asignados") — ver `sendReviewerNotification`. Cualquier otro tipo no
  * recibe nada.
+ *
+ * Tras una invitación de firma aceptada (SIGNER) se programa el primer recordatorio con
+ * `ReminderScheduleService.scheduleAfterInvitation`, que decide si aplica y no lanza.
  *
  * La guarda de `status !== PENDING` es compartida: para SIGNER evita reavisar a quien ya
  * respondió, para REVIEWER a quien ya aprobó o rechazó, y para WITNESS es además la condición de
@@ -65,6 +69,7 @@ export class SendPendingSignatureNotificationUseCase {
     private readonly notificationRepository: Repository<NotificationEntity>,
     private readonly emailService: EmailService,
     private readonly signingLinks: SigningLinkService,
+    private readonly reminderSchedules: ReminderScheduleService,
   ) {}
 
   async execute(payload: NotificationEventPayload): Promise<void> {
@@ -309,6 +314,11 @@ export class SendPendingSignatureNotificationUseCase {
     this.logger.log(
       `Correo de notificación pendiente enviado a ${recipientEmail} (documento ${document.id}, colaborador ${collaborator.id})`,
     );
+
+    await this.reminderSchedules.scheduleAfterInvitation({
+      documentId: document.id,
+      collaboratorId: collaborator.id,
+    });
   }
 
   /**
@@ -393,6 +403,11 @@ export class SendPendingSignatureNotificationUseCase {
     this.logger.log(
       `Invitación de firma simple enviada a ${recipientEmail} (documento ${document.id}, colaborador ${collaborator.id})`,
     );
+
+    await this.reminderSchedules.scheduleAfterInvitation({
+      documentId: document.id,
+      collaboratorId: collaborator.id,
+    });
   }
 
   /**
