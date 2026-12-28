@@ -10,9 +10,12 @@ import { ConfigService } from '@nestjs/config';
 import { ProcessIndexerNotificationUseCase } from 'src/document/applications/process-indexer-notification.use-case';
 import { IndexerWebhookSignatureVerifierService } from '../indexer/indexer-webhook-signature-verifier.service';
 import {
+  INDEXER_EVENT_TYPE_ENUM,
   IndexerEventContract,
+  IndexerWebhookEvent,
   validateIndexerWebhookEvent,
 } from '../indexer/indexer-webhook-payload.schema';
+import { IndexerNotification } from 'src/document/applications/process-indexer-notification.use-case';
 import { RegisterWebhookEventUseCase } from './register-webhook-event.use-case';
 import { WEBHOOK_PROVIDER_ENUM } from '../enums/webhook-provider.enum';
 import { WebhookReceptionResult } from '../interfaces/webhook-reception-result.interface';
@@ -48,7 +51,9 @@ export class ReceiveIndexerWebhookUseCase {
    *
    * La entrega se deduplica por `eventId`: una reentrega del mismo evento ya procesado responde
    * 200 sin tocar el dominio. El documento se localiza por `payload.clientDocumentId`, y al trabajo
-   * de indexación se le guardan `jobId`, el `documentId` del indexador, el estado y `duplicate`.
+   * de indexación se le guardan `jobId`, el `documentId` del indexador y el estado; además
+   * `duplicate` en `INDEXING_ENQUEUED`, y los datos de origen y los conteos de páginas en
+   * `INDEXING_COMPLETED`.
    *
    * @param input - Cuerpo crudo y cabeceras de firma.
    * @returns `duplicate: true` si la entrega ya estaba aplicada y no cambió nada.
@@ -140,17 +145,12 @@ export class ReceiveIndexerWebhookUseCase {
     }
 
     try {
-      const applied = await this.processIndexerNotification.execute({
-        jobId: payload.jobId,
-        externalDocumentId: payload.documentId,
-        clientDocumentId: payload.clientDocumentId,
-        state: payload.state,
-        duplicate: payload.duplicate,
-        eventId: indexerEvent.eventId,
-        emittedAt: indexerEvent.emittedAt,
-      });
+      const applied = await this.processIndexerNotification.execute(
+        this.toNotification(indexerEvent),
+      );
 
       await this.registerWebhookEvent.markProcessed(event.id);
+      this.reportPartialIndexing(indexerEvent, applied);
       return { received: true, duplicate: !applied };
     } catch (error) {
       await this.registerWebhookEvent.markFailed(event.id, error);
@@ -181,6 +181,93 @@ export class ReceiveIndexerWebhookUseCase {
       // fila queda en FAILED, no en PROCESSED.
       throw error;
     }
+  }
+
+  /**
+   * Traduce un evento del indexador a la notificación que aplica el dominio: los identificadores y
+   * el estado siempre; `duplicate` en `INDEXING_ENQUEUED`; origen y conteos de páginas en
+   * `INDEXING_COMPLETED`.
+   *
+   * @param indexerEvent - Evento ya validado.
+   * @returns La notificación para `ProcessIndexerNotificationUseCase`.
+   *
+   * @throws Nada.
+   *
+   * @example
+   * ```ts
+   * this.toNotification(completedEvent).result; // { totalPages: 12, indexedPages: 12, … }
+   * ```
+   */
+  private toNotification(
+    indexerEvent: IndexerWebhookEvent,
+  ): IndexerNotification {
+    const base = {
+      jobId: indexerEvent.payload.jobId,
+      externalDocumentId: indexerEvent.payload.documentId,
+      clientDocumentId: indexerEvent.payload.clientDocumentId,
+      state: indexerEvent.payload.state,
+      eventId: indexerEvent.eventId,
+      emittedAt: indexerEvent.emittedAt,
+    };
+
+    if (indexerEvent.eventType === INDEXER_EVENT_TYPE_ENUM.INDEXING_COMPLETED) {
+      const { payload } = indexerEvent;
+      return {
+        ...base,
+        result: {
+          organization: payload.organization,
+          origin: payload.origin,
+          originType: payload.originType,
+          originReference: payload.originReference,
+          totalPages: payload.totalPages,
+          indexedPages: payload.indexedPages,
+          failedPages: payload.failedPages,
+        },
+      };
+    }
+
+    return { ...base, duplicate: indexerEvent.payload.duplicate };
+  }
+
+  /**
+   * Deja un aviso cuando una indexación aplicada terminó con páginas que no se pudieron indexar,
+   * para que no pase inadvertido aunque el trabajo quede en `INDEXED`.
+   *
+   * @param indexerEvent - Evento ya aplicado.
+   * @param applied - Si el dominio cambió el trabajo; una entrega ignorada no avisa.
+   * @returns Nada.
+   *
+   * @throws Nada.
+   *
+   * @example
+   * ```ts
+   * this.reportPartialIndexing(completedEvent, true); // warn si failedPages > 0
+   * ```
+   */
+  private reportPartialIndexing(
+    indexerEvent: IndexerWebhookEvent,
+    applied: boolean,
+  ): void {
+    if (
+      !applied ||
+      indexerEvent.eventType !== INDEXER_EVENT_TYPE_ENUM.INDEXING_COMPLETED ||
+      indexerEvent.payload.failedPages === 0
+    ) {
+      return;
+    }
+
+    const { payload } = indexerEvent;
+    this.logger.warn(
+      JSON.stringify({
+        event: 'indexer_webhook.partial_indexing',
+        eventId: indexerEvent.eventId,
+        jobId: payload.jobId,
+        clientDocumentId: payload.clientDocumentId,
+        totalPages: payload.totalPages,
+        indexedPages: payload.indexedPages,
+        failedPages: payload.failedPages,
+      }),
+    );
   }
 
   /**

@@ -45,6 +45,28 @@ const EVENT = {
   source: SOURCE,
   payload: PAYLOAD,
 };
+const COMPLETED_PAYLOAD = {
+  jobId: PAYLOAD.jobId,
+  documentId: PAYLOAD.documentId,
+  clientDocumentId: DOCUMENT_ID,
+  organization: 'data-lo',
+  origin: 'FIRMALO',
+  originType: 'DIGITAL_NATIVE',
+  originReference: 'created-documents/2026/10/contrato-0045.pdf',
+  state: 'INDEXED',
+  totalPages: 12,
+  indexedPages: 12,
+  failedPages: 0,
+};
+/** El sobre de `INDEXING_COMPLETED` del contrato del indexador. */
+const COMPLETED_EVENT = {
+  schemaVersion: SCHEMA_VERSION,
+  eventId: '5d1f0c3a-8e2b-4b7a-9c6d-1e2f3a4b5c6d',
+  eventType: 'INDEXING_COMPLETED',
+  emittedAt: '2026-10-30T12:03:10.000Z',
+  source: SOURCE,
+  payload: COMPLETED_PAYLOAD,
+};
 const CONFIG: Record<string, string> = {
   INDEXER_WEBHOOK_SECRET: WEBHOOK_SECRET,
   INDEXER_EVENT_SCHEMA_VERSION: SCHEMA_VERSION,
@@ -256,6 +278,129 @@ describe('POST /api/v1/webhooks/indexer (e2e)', () => {
     expect(jobs.rows[0].status).toBe(DOCUMENT_INDEXING_STATUS_ENUM.PENDING);
     expect(events.rows[0]).toMatchObject({
       eventType: 'contract_not_configured',
+    });
+  });
+
+  describe('INDEXING_COMPLETED', () => {
+    it('tras INDEXING_ENQUEUED deja el job INDEXED y guarda identificadores, origen y páginas', async () => {
+      await deliver(EVENT).expect(200);
+
+      await deliver(COMPLETED_EVENT).expect(200, {
+        received: true,
+        duplicate: false,
+      });
+
+      expect(jobs.rows).toHaveLength(1);
+      expect(jobs.rows[0]).toMatchObject({
+        status: DOCUMENT_INDEXING_STATUS_ENUM.INDEXED,
+        externalJobId: COMPLETED_PAYLOAD.jobId,
+        externalDocumentId: COMPLETED_PAYLOAD.documentId,
+        error: null,
+        metadata: {
+          originType: 'digital_native',
+          response: {
+            providerState: 'INDEXED',
+            eventId: COMPLETED_EVENT.eventId,
+            emittedAt: COMPLETED_EVENT.emittedAt,
+          },
+          result: {
+            organization: 'data-lo',
+            origin: 'FIRMALO',
+            originType: 'DIGITAL_NATIVE',
+            originReference: COMPLETED_PAYLOAD.originReference,
+            totalPages: 12,
+            indexedPages: 12,
+            failedPages: 0,
+          },
+        },
+      });
+      expect(jobs.rows[0].receivedAt).toBeInstanceOf(Date);
+      expect(jobs.rows[0].completedAt).toBeInstanceOf(Date);
+      expect(events.rows.map((row) => row.eventType)).toEqual([
+        'INDEXING_ENQUEUED',
+        'INDEXING_COMPLETED',
+      ]);
+      expect(events.rows[1]).toMatchObject({
+        providerEventId: COMPLETED_EVENT.eventId,
+        processingStatus: WEBHOOK_PROCESSING_STATUS_ENUM.PROCESSED,
+      });
+    });
+
+    it('sin INDEXING_ENQUEUED previo identifica igual el job', async () => {
+      await deliver(COMPLETED_EVENT).expect(200);
+
+      expect(jobs.rows[0]).toMatchObject({
+        status: DOCUMENT_INDEXING_STATUS_ENUM.INDEXED,
+        externalJobId: COMPLETED_PAYLOAD.jobId,
+      });
+    });
+
+    it('el mismo eventId repetido responde 200 sin otro registro ni otra actualización', async () => {
+      await deliver(COMPLETED_EVENT).expect(200);
+      const { completedAt, metadata } = jobs.rows[0];
+
+      await deliver(COMPLETED_EVENT).expect(200, {
+        received: true,
+        duplicate: true,
+      });
+
+      expect(events.rows).toHaveLength(1);
+      expect(jobs.rows[0].completedAt).toBe(completedAt);
+      expect(jobs.rows[0].metadata).toEqual(metadata);
+    });
+
+    it('otro eventId sobre un job ya INDEXED no lo vuelve a actualizar', async () => {
+      await deliver(COMPLETED_EVENT).expect(200);
+      const { completedAt } = jobs.rows[0];
+
+      await deliver({
+        ...COMPLETED_EVENT,
+        eventId: '9a8b7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d',
+        payload: { ...COMPLETED_PAYLOAD, indexedPages: 5 },
+      }).expect(200, { received: true, duplicate: true });
+
+      expect(jobs.rows[0].completedAt).toBe(completedAt);
+      expect(jobs.rows[0].metadata.result).toMatchObject({ indexedPages: 12 });
+    });
+
+    it.each([
+      ['un state que no corresponde', { state: 'RECEIVED' }],
+      ['sin originReference', { originReference: undefined }],
+      ['conteos inválidos', { totalPages: 2, indexedPages: 3 }],
+      ['un clientDocumentId que no es UUID', { clientDocumentId: 'doc-1' }],
+    ])(
+      '%s responde 400, deja el motivo en la bitácora y no toca el job',
+      async (_, changes) => {
+        await deliver({
+          ...COMPLETED_EVENT,
+          payload: { ...COMPLETED_PAYLOAD, ...changes },
+        }).expect(400);
+
+        expect(jobs.rows[0].status).toBe(DOCUMENT_INDEXING_STATUS_ENUM.PENDING);
+        expect(events.rows[0]).toMatchObject({
+          signatureValid: true,
+          eventType: 'invalid_payload',
+          error: expect.stringContaining('Payload del indexador inválido: '),
+        });
+      },
+    );
+
+    it('un documento sin trabajo de indexación responde 404 y deja el incidente en la bitácora', async () => {
+      await deliver({
+        ...COMPLETED_EVENT,
+        payload: {
+          ...COMPLETED_PAYLOAD,
+          clientDocumentId: '1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed',
+        },
+      }).expect(404);
+
+      expect(jobs.rows[0].status).toBe(DOCUMENT_INDEXING_STATUS_ENUM.PENDING);
+      expect(events.rows[0]).toMatchObject({
+        providerEventId: COMPLETED_EVENT.eventId,
+        eventType: 'INDEXING_COMPLETED',
+        processingStatus: WEBHOOK_PROCESSING_STATUS_ENUM.FAILED,
+        error: expect.stringContaining('NotFoundException'),
+      });
     });
   });
 });
