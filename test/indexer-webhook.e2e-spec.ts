@@ -26,13 +26,29 @@ import {
 const WEBHOOK_SECRET = 'secreto_de_pruebas_e2e';
 const ENDPOINT = '/api/v1/webhooks/indexer';
 
-const DOCUMENT_ID = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
+const SCHEMA_VERSION = '1.0';
+const SOURCE = 'document-indexer';
+const DOCUMENT_ID = '7f0e2a8c-1111-4a2b-9c3d-000000000001';
 const PAYLOAD = {
-  jobId: '9f2c4e1a7b3d5f60819a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f70',
-  documentId: '3fa85f64-5717-4562-b3fc-2c963f66afa6',
-  state: 'received',
-  duplicate: true,
+  jobId: 'job_01JBX7K2N3',
+  documentId: '3f2c9a4e-5b6d-4e7f-8a9b-0c1d2e3f4a5b',
   clientDocumentId: DOCUMENT_ID,
+  state: 'RECEIVED',
+  duplicate: false,
+};
+/** El sobre de `INDEXING_ENQUEUED` del contrato del indexador. */
+const EVENT = {
+  schemaVersion: SCHEMA_VERSION,
+  eventId: '0b8e7d52-4f1a-4c3e-9a57-6d2f1e8c9b10',
+  eventType: 'INDEXING_ENQUEUED',
+  emittedAt: '2026-10-30T12:00:00.000Z',
+  source: SOURCE,
+  payload: PAYLOAD,
+};
+const CONFIG: Record<string, string> = {
+  INDEXER_WEBHOOK_SECRET: WEBHOOK_SECRET,
+  INDEXER_EVENT_SCHEMA_VERSION: SCHEMA_VERSION,
+  INDEXER_EVENT_SOURCE: SOURCE,
 };
 
 describe('POST /api/v1/webhooks/indexer (e2e)', () => {
@@ -83,8 +99,7 @@ describe('POST /api/v1/webhooks/indexer (e2e)', () => {
         {
           provide: ConfigService,
           useValue: {
-            get: (key: string) =>
-              key === 'INDEXER_WEBHOOK_SECRET' ? WEBHOOK_SECRET : undefined,
+            get: (key: string) => CONFIG[key],
           },
         },
         {
@@ -114,70 +129,67 @@ describe('POST /api/v1/webhooks/indexer (e2e)', () => {
     await app.close();
   });
 
-  it('recorre PENDING → RECEIVED → INDEXED sobre el mismo job', async () => {
-    await deliver(PAYLOAD).expect(200, { received: true, duplicate: false });
+  it('INDEXING_ENQUEUED válido: localiza el job por clientDocumentId y guarda jobId, documentId y estado', async () => {
+    await deliver(EVENT).expect(200, { received: true, duplicate: false });
 
+    expect(jobs.rows).toHaveLength(1);
     expect(jobs.rows[0]).toMatchObject({
       status: DOCUMENT_INDEXING_STATUS_ENUM.RECEIVED,
       externalJobId: PAYLOAD.jobId,
       externalDocumentId: PAYLOAD.documentId,
       metadata: {
         originType: 'digital_native',
-        response: { providerState: 'received', duplicate: true },
+        response: {
+          providerState: 'RECEIVED',
+          duplicate: false,
+          eventId: EVENT.eventId,
+          emittedAt: EVENT.emittedAt,
+        },
       },
     });
     expect(jobs.rows[0].receivedAt).toBeInstanceOf(Date);
-
-    await deliver({ ...PAYLOAD, state: 'indexed' }).expect(200, {
-      received: true,
-      duplicate: false,
-    });
-
-    expect(jobs.rows).toHaveLength(1);
-    expect(jobs.rows[0].status).toBe(DOCUMENT_INDEXING_STATUS_ENUM.INDEXED);
-    expect(jobs.rows[0].completedAt).toBeInstanceOf(Date);
-    expect(events.rows).toHaveLength(2);
     expect(events.rows[0]).toMatchObject({
       provider: WEBHOOK_PROVIDER_ENUM.INDEXER,
+      providerEventId: EVENT.eventId,
+      eventType: 'INDEXING_ENQUEUED',
       processingStatus: WEBHOOK_PROCESSING_STATUS_ENUM.PROCESSED,
     });
   });
 
-  it('recorre PENDING → RECEIVED → FAILED y guarda el detalle', async () => {
-    await deliver(PAYLOAD).expect(200);
+  it('duplicate: true se guarda y el job queda RECEIVED igual', async () => {
     await deliver({
-      ...PAYLOAD,
-      state: 'failed',
-      error: 'PDF ilegible',
-    }).expect(200);
+      ...EVENT,
+      payload: { ...PAYLOAD, duplicate: true },
+    }).expect(200, { received: true, duplicate: false });
 
     expect(jobs.rows[0]).toMatchObject({
-      status: DOCUMENT_INDEXING_STATUS_ENUM.FAILED,
-      error: 'PDF ilegible',
+      status: DOCUMENT_INDEXING_STATUS_ENUM.RECEIVED,
+      externalJobId: PAYLOAD.jobId,
+      metadata: { response: { duplicate: true } },
     });
   });
 
-  it('una entrega duplicada responde 200 sin volver a aplicarse', async () => {
-    await deliver(PAYLOAD).expect(200);
+  it('una reentrega del mismo eventId responde 200 sin volver a aplicarse', async () => {
+    await deliver(EVENT).expect(200);
     const receivedAt = jobs.rows[0].receivedAt;
 
-    await deliver(PAYLOAD).expect(200, { received: true, duplicate: true });
+    await deliver(EVENT).expect(200, { received: true, duplicate: true });
 
     expect(jobs.rows[0].receivedAt).toBe(receivedAt);
     expect(events.rows).toHaveLength(1);
   });
 
-  it('un received tardío no degrada un job INDEXED', async () => {
-    await deliver({ ...PAYLOAD, state: 'indexed' }).expect(200);
+  it('un RECEIVED tardío no degrada un job INDEXED', async () => {
+    jobs.rows[0].status = DOCUMENT_INDEXING_STATUS_ENUM.INDEXED;
 
-    await deliver(PAYLOAD).expect(200, { received: true, duplicate: true });
+    await deliver(EVENT).expect(200, { received: true, duplicate: true });
 
     expect(jobs.rows[0].status).toBe(DOCUMENT_INDEXING_STATUS_ENUM.INDEXED);
     expect(jobs.rows[0].receivedAt).toBeNull();
   });
 
   it('una firma inválida responde 401, audita y no toca el job', async () => {
-    await deliver(PAYLOAD, 'firma-falsa').expect(401);
+    await deliver(EVENT, 'firma-falsa').expect(401);
 
     expect(jobs.rows[0].status).toBe(DOCUMENT_INDEXING_STATUS_ENUM.PENDING);
     expect(events.rows[0]).toMatchObject({
@@ -188,28 +200,62 @@ describe('POST /api/v1/webhooks/indexer (e2e)', () => {
   });
 
   it.each([
-    ['un esquema incumplido', { ...PAYLOAD, state: 'processing' }],
+    [
+      'un state que no corresponde al evento',
+      { ...EVENT, payload: { ...PAYLOAD, state: 'PROCESSING' } },
+    ],
+    ['otra versión del esquema', { ...EVENT, schemaVersion: '2.0' }],
+    ['otro origen', { ...EVENT, source: 'otro-servicio' }],
+    ['un eventType desconocido', { ...EVENT, eventType: 'INDEXING_DONE' }],
+    [
+      'sin duplicate',
+      { ...EVENT, payload: { ...PAYLOAD, duplicate: undefined } },
+    ],
+    ['el cuerpo plano anterior', { ...PAYLOAD, state: 'received' }],
     ['un cuerpo que no es objeto', '[]'],
-  ])('%s responde 400 y no toca el job', async (_, body) => {
-    await deliver(body).expect(400);
+  ])(
+    '%s responde 400, deja el motivo en la bitácora y no toca el job',
+    async (_, body) => {
+      await deliver(body).expect(400);
+
+      expect(jobs.rows[0].status).toBe(DOCUMENT_INDEXING_STATUS_ENUM.PENDING);
+      expect(events.rows[0]).toMatchObject({
+        signatureValid: true,
+        eventType: 'invalid_payload',
+        error: expect.stringContaining('Payload del indexador inválido: '),
+      });
+    },
+  );
+
+  it('un documento sin trabajo de indexación responde 404 y deja el incidente en la bitácora', async () => {
+    await deliver({
+      ...EVENT,
+      payload: {
+        ...PAYLOAD,
+        clientDocumentId: '1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed',
+      },
+    }).expect(404);
 
     expect(jobs.rows[0].status).toBe(DOCUMENT_INDEXING_STATUS_ENUM.PENDING);
     expect(events.rows[0]).toMatchObject({
-      signatureValid: true,
-      eventType: 'invalid_payload',
+      provider: WEBHOOK_PROVIDER_ENUM.INDEXER,
+      providerEventId: EVENT.eventId,
+      processingStatus: WEBHOOK_PROCESSING_STATUS_ENUM.FAILED,
+      error: expect.stringContaining('NotFoundException'),
     });
   });
 
-  it('un job inexistente responde 404 y deja el incidente en la bitácora', async () => {
-    await deliver({
-      ...PAYLOAD,
-      clientDocumentId: '1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed',
-    }).expect(404);
+  it('sin el contrato configurado responde 503 y no toca el job', async () => {
+    delete CONFIG.INDEXER_EVENT_SOURCE;
+    try {
+      await deliver(EVENT).expect(503);
+    } finally {
+      CONFIG.INDEXER_EVENT_SOURCE = SOURCE;
+    }
 
+    expect(jobs.rows[0].status).toBe(DOCUMENT_INDEXING_STATUS_ENUM.PENDING);
     expect(events.rows[0]).toMatchObject({
-      provider: WEBHOOK_PROVIDER_ENUM.INDEXER,
-      processingStatus: WEBHOOK_PROCESSING_STATUS_ENUM.FAILED,
-      error: expect.stringContaining('NotFoundException'),
+      eventType: 'contract_not_configured',
     });
   });
 });

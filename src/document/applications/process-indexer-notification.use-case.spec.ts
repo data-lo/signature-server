@@ -51,7 +51,7 @@ describe('ProcessIndexerNotificationUseCase', () => {
   it('localiza el job por clientDocumentId, bloqueado y en su versión más reciente', async () => {
     repository.findOne.mockResolvedValue(jobWith());
 
-    await useCase.execute({ ...NOTIFICATION, state: 'received' });
+    await useCase.execute({ ...NOTIFICATION, state: 'RECEIVED' });
 
     expect(repository.findOne).toHaveBeenCalledWith({
       where: { documentId: DOCUMENT_ID },
@@ -60,12 +60,12 @@ describe('ProcessIndexerNotificationUseCase', () => {
     });
   });
 
-  it('received: pasa a RECEIVED y guarda los identificadores externos', async () => {
+  it('RECEIVED: pasa a RECEIVED y guarda los identificadores externos', async () => {
     const job = jobWith();
     repository.findOne.mockResolvedValue(job);
 
     await expect(
-      useCase.execute({ ...NOTIFICATION, state: 'received', duplicate: false }),
+      useCase.execute({ ...NOTIFICATION, state: 'RECEIVED', duplicate: false }),
     ).resolves.toBe(true);
 
     expect(repository.save).toHaveBeenCalledWith(job);
@@ -82,15 +82,19 @@ describe('ProcessIndexerNotificationUseCase', () => {
 
     await useCase.execute({
       ...NOTIFICATION,
-      state: 'received',
+      state: 'RECEIVED',
       duplicate: true,
+      eventId: '0b8e7d52-4f1a-4c3e-9a57-6d2f1e8c9b10',
+      emittedAt: '2026-10-30T12:00:00.000Z',
     });
 
     expect(job.metadata).toEqual({
       ...REQUEST_METADATA,
       response: {
-        providerState: 'received',
+        providerState: 'RECEIVED',
         duplicate: true,
+        eventId: '0b8e7d52-4f1a-4c3e-9a57-6d2f1e8c9b10',
+        emittedAt: '2026-10-30T12:00:00.000Z',
         receivedAt: job.receivedAt.toISOString(),
       },
     });
@@ -102,7 +106,7 @@ describe('ProcessIndexerNotificationUseCase', () => {
 
     await useCase.execute({
       ...NOTIFICATION,
-      state: 'received',
+      state: 'RECEIVED',
       duplicate: true,
     });
 
@@ -112,7 +116,7 @@ describe('ProcessIndexerNotificationUseCase', () => {
     expect(job.error).toBeNull();
   });
 
-  it('indexed: pasa a INDEXED, cierra el job y limpia el error', async () => {
+  it('INDEXED: pasa a INDEXED, cierra el job y limpia el error', async () => {
     const receivedAt = new Date('2026-10-31T12:00:00.000Z');
     const job = jobWith({
       status: DOCUMENT_INDEXING_STATUS_ENUM.RECEIVED,
@@ -122,13 +126,13 @@ describe('ProcessIndexerNotificationUseCase', () => {
       error: 'previo',
       metadata: {
         ...REQUEST_METADATA,
-        response: { providerState: 'received', duplicate: true },
+        response: { providerState: 'RECEIVED', duplicate: true },
       },
     });
     repository.findOne.mockResolvedValue(job);
 
     await expect(
-      useCase.execute({ ...NOTIFICATION, state: 'indexed' }),
+      useCase.execute({ ...NOTIFICATION, state: 'INDEXED' }),
     ).resolves.toBe(true);
 
     expect(job.status).toBe(DOCUMENT_INDEXING_STATUS_ENUM.INDEXED);
@@ -137,13 +141,15 @@ describe('ProcessIndexerNotificationUseCase', () => {
     expect(job.receivedAt).toBe(receivedAt);
     // Sin `duplicate` en esta entrega se conserva lo que dijo la anterior.
     expect(job.metadata.response).toEqual({
-      providerState: 'indexed',
+      providerState: 'INDEXED',
       duplicate: true,
+      eventId: null,
+      emittedAt: null,
       receivedAt: job.completedAt.toISOString(),
     });
   });
 
-  it('failed: pasa a FAILED, cierra el job y guarda el detalle', async () => {
+  it('FAILED: pasa a FAILED, cierra el job y guarda el detalle', async () => {
     const job = jobWith({
       status: DOCUMENT_INDEXING_STATUS_ENUM.RECEIVED,
       externalJobId: JOB_ID,
@@ -152,7 +158,7 @@ describe('ProcessIndexerNotificationUseCase', () => {
 
     await useCase.execute({
       ...NOTIFICATION,
-      state: 'failed',
+      state: 'FAILED',
       error: 'PDF ilegible',
     });
 
@@ -167,17 +173,17 @@ describe('ProcessIndexerNotificationUseCase', () => {
       const job = jobWith();
       repository.findOne.mockResolvedValue(job);
 
-      await useCase.execute({ ...NOTIFICATION, state: 'failed', error });
+      await useCase.execute({ ...NOTIFICATION, state: 'FAILED', error });
 
       expect(job.error).toBe('El indexador reportó un fallo sin detalle');
     },
   );
 
-  it('un resultado final sin received previo identifica igual el job', async () => {
+  it('un resultado final sin RECEIVED previo identifica igual el job', async () => {
     const job = jobWith();
     repository.findOne.mockResolvedValue(job);
 
-    await useCase.execute({ ...NOTIFICATION, state: 'indexed' });
+    await useCase.execute({ ...NOTIFICATION, state: 'INDEXED' });
 
     expect(job.status).toBe(DOCUMENT_INDEXING_STATUS_ENUM.INDEXED);
     expect(job.externalJobId).toBe(JOB_ID);
@@ -186,13 +192,13 @@ describe('ProcessIndexerNotificationUseCase', () => {
   });
 
   it.each([
-    [DOCUMENT_INDEXING_STATUS_ENUM.RECEIVED, 'received'],
-    [DOCUMENT_INDEXING_STATUS_ENUM.INDEXED, 'received'],
-    [DOCUMENT_INDEXING_STATUS_ENUM.INDEXED, 'indexed'],
-    [DOCUMENT_INDEXING_STATUS_ENUM.INDEXED, 'failed'],
-    [DOCUMENT_INDEXING_STATUS_ENUM.FAILED, 'received'],
-    [DOCUMENT_INDEXING_STATUS_ENUM.FAILED, 'indexed'],
-    [DOCUMENT_INDEXING_STATUS_ENUM.FAILED, 'failed'],
+    [DOCUMENT_INDEXING_STATUS_ENUM.RECEIVED, 'RECEIVED'],
+    [DOCUMENT_INDEXING_STATUS_ENUM.INDEXED, 'RECEIVED'],
+    [DOCUMENT_INDEXING_STATUS_ENUM.INDEXED, 'INDEXED'],
+    [DOCUMENT_INDEXING_STATUS_ENUM.INDEXED, 'FAILED'],
+    [DOCUMENT_INDEXING_STATUS_ENUM.FAILED, 'RECEIVED'],
+    [DOCUMENT_INDEXING_STATUS_ENUM.FAILED, 'INDEXED'],
+    [DOCUMENT_INDEXING_STATUS_ENUM.FAILED, 'FAILED'],
   ] as const)(
     'un job en %s ignora una notificación %s sin modificarse',
     async (status, state) => {
@@ -213,7 +219,7 @@ describe('ProcessIndexerNotificationUseCase', () => {
     repository.findOne.mockResolvedValue(null);
 
     await expect(
-      useCase.execute({ ...NOTIFICATION, state: 'received' }),
+      useCase.execute({ ...NOTIFICATION, state: 'RECEIVED' }),
     ).rejects.toBeInstanceOf(NotFoundException);
 
     expect(repository.save).not.toHaveBeenCalled();
@@ -228,7 +234,7 @@ describe('ProcessIndexerNotificationUseCase', () => {
     );
 
     await expect(
-      useCase.execute({ ...NOTIFICATION, state: 'indexed' }),
+      useCase.execute({ ...NOTIFICATION, state: 'INDEXED' }),
     ).rejects.toBeInstanceOf(ConflictException);
 
     expect(repository.save).not.toHaveBeenCalled();
