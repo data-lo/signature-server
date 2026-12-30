@@ -1,22 +1,38 @@
 import {
   BadRequestException,
+  ConflictException,
   NotFoundException,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { Logger } from '@nestjs/common';
 import { ReceiveIndexerWebhookUseCase } from './receive-indexer-webhook.use-case';
 import { WEBHOOK_PROVIDER_ENUM } from '../enums/webhook-provider.enum';
 
+const CONTRACT_ENV: Record<string, string> = {
+  INDEXER_EVENT_SCHEMA_VERSION: '1.0',
+  INDEXER_EVENT_SOURCE: 'document-indexer',
+};
+
 const PAYLOAD = {
-  jobId: '9f2c4e1a7b3d5f60819a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f70',
-  documentId: '3fa85f64-5717-4562-b3fc-2c963f66afa6',
-  state: 'received',
-  duplicate: true,
-  clientDocumentId: '7c9e6679-7425-40de-944b-e07fc1f90ae7',
+  jobId: 'job_01JBX7K2N3',
+  documentId: '3f2c9a4e-5b6d-4e7f-8a9b-0c1d2e3f4a5b',
+  clientDocumentId: '7f0e2a8c-1111-4a2b-9c3d-000000000001',
+  state: 'RECEIVED',
+  duplicate: false,
+};
+const EVENT = {
+  schemaVersion: '1.0',
+  eventId: '0b8e7d52-4f1a-4c3e-9a57-6d2f1e8c9b10',
+  eventType: 'INDEXING_ENQUEUED',
+  emittedAt: '2026-10-30T12:00:00.000Z',
+  source: 'document-indexer',
+  payload: PAYLOAD,
 };
 const HEADERS = { signature: 'firma', timestamp: '1700000000' };
 
-function bodyOf(payload: Record<string, unknown>): Buffer {
-  return Buffer.from(JSON.stringify(payload));
+function bodyOf(body: unknown): Buffer {
+  return Buffer.from(JSON.stringify(body));
 }
 
 describe('ReceiveIndexerWebhookUseCase', () => {
@@ -29,6 +45,9 @@ describe('ReceiveIndexerWebhookUseCase', () => {
     markFailed: jest.Mock;
   };
   let processNotification: { execute: jest.Mock };
+  let env: Record<string, string>;
+  let warn: jest.SpyInstance;
+  let error: jest.SpyInstance;
 
   beforeEach(() => {
     verifier = { verify: jest.fn().mockReturnValue(true) };
@@ -42,95 +61,95 @@ describe('ReceiveIndexerWebhookUseCase', () => {
       markFailed: jest.fn().mockResolvedValue(undefined),
     };
     processNotification = { execute: jest.fn().mockResolvedValue(true) };
+    env = { ...CONTRACT_ENV };
+    warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
 
     useCase = new ReceiveIndexerWebhookUseCase(
       verifier as never,
       register as never,
       processNotification as never,
+      { get: (key: string) => env[key] } as never,
     );
   });
 
-  it('entrega la notificación al dominio y marca el evento PROCESSED', async () => {
-    const result = await useCase.execute({
-      rawBody: bodyOf(PAYLOAD),
-      ...HEADERS,
+  afterEach(() => jest.restoreAllMocks());
+
+  describe('recepción válida', () => {
+    it('entrega al dominio jobId, documentId, estado y duplicate, localizando por clientDocumentId', async () => {
+      const result = await useCase.execute({
+        rawBody: bodyOf(EVENT),
+        ...HEADERS,
+      });
+
+      expect(processNotification.execute).toHaveBeenCalledWith({
+        jobId: PAYLOAD.jobId,
+        externalDocumentId: PAYLOAD.documentId,
+        clientDocumentId: PAYLOAD.clientDocumentId,
+        state: 'RECEIVED',
+        duplicate: false,
+        eventId: EVENT.eventId,
+        emittedAt: EVENT.emittedAt,
+      });
+      expect(register.markProcessed).toHaveBeenCalledWith('evt-row-1');
+      expect(result).toEqual({ received: true, duplicate: false });
     });
 
-    expect(processNotification.execute).toHaveBeenCalledWith({
-      jobId: PAYLOAD.jobId,
-      externalDocumentId: PAYLOAD.documentId,
-      clientDocumentId: PAYLOAD.clientDocumentId,
-      state: 'received',
-      duplicate: true,
-      error: undefined,
-    });
-    expect(register.markProcessed).toHaveBeenCalledWith('evt-row-1');
-    expect(result).toEqual({ received: true, duplicate: false });
-  });
+    it('registra el sobre completo bajo INDEXER, deduplicado por eventId', async () => {
+      await useCase.execute({ rawBody: bodyOf(EVENT), ...HEADERS });
 
-  it('registra la entrega bajo el proveedor INDEXER, con el job, el documento y el estado como clave', async () => {
-    await useCase.execute({ rawBody: bodyOf(PAYLOAD), ...HEADERS });
-
-    expect(register.register).toHaveBeenCalledWith({
-      provider: WEBHOOK_PROVIDER_ENUM.INDEXER,
-      providerEventId: `${PAYLOAD.jobId}:${PAYLOAD.clientDocumentId}:received`,
-      providerResourceId: PAYLOAD.jobId,
-      eventType: 'received',
-      payload: PAYLOAD,
-    });
-  });
-
-  it('cada estado del mismo job es un evento propio', async () => {
-    await useCase.execute({ rawBody: bodyOf(PAYLOAD), ...HEADERS });
-    await useCase.execute({
-      rawBody: bodyOf({ ...PAYLOAD, state: 'indexed' }),
-      ...HEADERS,
+      expect(register.register).toHaveBeenCalledWith({
+        provider: WEBHOOK_PROVIDER_ENUM.INDEXER,
+        providerEventId: EVENT.eventId,
+        providerResourceId: PAYLOAD.jobId,
+        eventType: 'INDEXING_ENQUEUED',
+        payload: EVENT,
+      });
     });
 
-    const [first, second] = register.register.mock.calls.map(
-      ([input]) => input.providerEventId,
-    );
-    expect(first).not.toEqual(second);
-  });
+    it('duplicate: true del indexador se procesa igual y llega al dominio', async () => {
+      await useCase.execute({
+        rawBody: bodyOf({ ...EVENT, payload: { ...PAYLOAD, duplicate: true } }),
+        ...HEADERS,
+      });
 
-  it('dos documentos con el mismo jobId son eventos distintos', async () => {
-    await useCase.execute({ rawBody: bodyOf(PAYLOAD), ...HEADERS });
-    await useCase.execute({
-      rawBody: bodyOf({
-        ...PAYLOAD,
-        clientDocumentId: '1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed',
-      }),
-      ...HEADERS,
+      expect(processNotification.execute).toHaveBeenCalledWith(
+        expect.objectContaining({ duplicate: true, state: 'RECEIVED' }),
+      );
+      expect(register.markProcessed).toHaveBeenCalledWith('evt-row-1');
     });
 
-    const [first, second] = register.register.mock.calls.map(
-      ([input]) => input.providerEventId,
-    );
-    expect(first).not.toEqual(second);
-  });
+    it('acepta el contrato configurado aunque la variable traiga espacios', async () => {
+      env.INDEXER_EVENT_SOURCE = '  document-indexer ';
 
-  it('una reentrega ya procesada responde 200 sin tocar el dominio', async () => {
-    register.register.mockResolvedValue({
-      event: { id: 'evt-row-1' },
-      alreadyProcessed: true,
+      await expect(
+        useCase.execute({ rawBody: bodyOf(EVENT), ...HEADERS }),
+      ).resolves.toEqual({ received: true, duplicate: false });
     });
 
-    await expect(
-      useCase.execute({ rawBody: bodyOf(PAYLOAD), ...HEADERS }),
-    ).resolves.toEqual({ received: true, duplicate: true });
+    it('una reentrega ya procesada responde 200 sin tocar el dominio', async () => {
+      register.register.mockResolvedValue({
+        event: { id: 'evt-row-1' },
+        alreadyProcessed: true,
+      });
 
-    expect(processNotification.execute).not.toHaveBeenCalled();
-    expect(register.markProcessed).not.toHaveBeenCalled();
-  });
+      await expect(
+        useCase.execute({ rawBody: bodyOf(EVENT), ...HEADERS }),
+      ).resolves.toEqual({ received: true, duplicate: true });
 
-  it('una notificación que el dominio ignora responde 200 como duplicada', async () => {
-    processNotification.execute.mockResolvedValue(false);
+      expect(processNotification.execute).not.toHaveBeenCalled();
+      expect(register.markProcessed).not.toHaveBeenCalled();
+    });
 
-    await expect(
-      useCase.execute({ rawBody: bodyOf(PAYLOAD), ...HEADERS }),
-    ).resolves.toEqual({ received: true, duplicate: true });
+    it('una notificación que el dominio ignora responde 200 como duplicada', async () => {
+      processNotification.execute.mockResolvedValue(false);
 
-    expect(register.markProcessed).toHaveBeenCalledWith('evt-row-1');
+      await expect(
+        useCase.execute({ rawBody: bodyOf(EVENT), ...HEADERS }),
+      ).resolves.toEqual({ received: true, duplicate: true });
+
+      expect(register.markProcessed).toHaveBeenCalledWith('evt-row-1');
+    });
   });
 
   describe('firma inválida', () => {
@@ -138,7 +157,7 @@ describe('ReceiveIndexerWebhookUseCase', () => {
 
     it('responde 401 y audita sin leer el cuerpo ni tocar el dominio', async () => {
       await expect(
-        useCase.execute({ rawBody: bodyOf(PAYLOAD), ...HEADERS }),
+        useCase.execute({ rawBody: bodyOf(EVENT), ...HEADERS }),
       ).rejects.toBeInstanceOf(UnauthorizedException);
 
       expect(register.recordRejectedDelivery).toHaveBeenCalledWith(
@@ -150,36 +169,91 @@ describe('ReceiveIndexerWebhookUseCase', () => {
     });
   });
 
-  describe('payload inválido', () => {
-    it.each([
-      ['un esquema incumplido', bodyOf({ ...PAYLOAD, state: 'processing' })],
-      ['un cuerpo que no es JSON', Buffer.from('no es json')],
-    ])('responde 400 y audita ante %s', async (_, rawBody) => {
-      await expect(
-        useCase.execute({ rawBody, ...HEADERS }),
-      ).rejects.toBeInstanceOf(BadRequestException);
+  describe('contrato sin configurar', () => {
+    it.each(['INDEXER_EVENT_SCHEMA_VERSION', 'INDEXER_EVENT_SOURCE'])(
+      'sin %s responde 503, audita y lo registra como error',
+      async (key) => {
+        delete env[key];
 
-      expect(register.recordRejectedDelivery).toHaveBeenCalledWith(
-        WEBHOOK_PROVIDER_ENUM.INDEXER,
-        expect.any(String),
-        { signatureValid: true, eventType: 'invalid_payload' },
-      );
-      expect(register.register).not.toHaveBeenCalled();
-      expect(processNotification.execute).not.toHaveBeenCalled();
+        await expect(
+          useCase.execute({ rawBody: bodyOf(EVENT), ...HEADERS }),
+        ).rejects.toBeInstanceOf(ServiceUnavailableException);
+
+        expect(register.recordRejectedDelivery).toHaveBeenCalledWith(
+          WEBHOOK_PROVIDER_ENUM.INDEXER,
+          expect.stringContaining(key),
+          { signatureValid: true, eventType: 'contract_not_configured' },
+        );
+        expect(error).toHaveBeenCalled();
+        expect(processNotification.execute).not.toHaveBeenCalled();
+      },
+    );
+  });
+
+  describe('cuerpo inválido', () => {
+    it.each([
+      [
+        'un state que no corresponde al evento',
+        bodyOf({ ...EVENT, payload: { ...PAYLOAD, state: 'INDEXED' } }),
+      ],
+      ['otra versión del esquema', bodyOf({ ...EVENT, schemaVersion: '2.0' })],
+      ['el cuerpo plano anterior', bodyOf({ ...PAYLOAD, state: 'received' })],
+      ['un cuerpo que no es JSON', Buffer.from('no es json')],
+    ])(
+      'responde 400, audita el motivo y lo registra ante %s',
+      async (_, rawBody) => {
+        await expect(
+          useCase.execute({ rawBody, ...HEADERS }),
+        ).rejects.toBeInstanceOf(BadRequestException);
+
+        expect(register.recordRejectedDelivery).toHaveBeenCalledWith(
+          WEBHOOK_PROVIDER_ENUM.INDEXER,
+          expect.stringContaining('Payload del indexador inválido: '),
+          { signatureValid: true, eventType: 'invalid_payload' },
+        );
+        expect(warn).toHaveBeenCalledWith(
+          expect.stringContaining('indexer_webhook.invalid_payload'),
+        );
+        expect(register.register).not.toHaveBeenCalled();
+        expect(processNotification.execute).not.toHaveBeenCalled();
+      },
+    );
+  });
+
+  describe('documento no encontrado', () => {
+    it('marca el evento FAILED, registra los identificadores y propaga el 404', async () => {
+      const notFound = new NotFoundException('sin job');
+      processNotification.execute.mockRejectedValue(notFound);
+
+      await expect(
+        useCase.execute({ rawBody: bodyOf(EVENT), ...HEADERS }),
+      ).rejects.toBe(notFound);
+
+      expect(register.markFailed).toHaveBeenCalledWith('evt-row-1', notFound);
+      expect(register.markProcessed).not.toHaveBeenCalled();
+      const [logged] = warn.mock.calls[0];
+      expect(JSON.parse(logged)).toMatchObject({
+        event: 'indexer_webhook.document_not_found',
+        eventId: EVENT.eventId,
+        jobId: PAYLOAD.jobId,
+        clientDocumentId: PAYLOAD.clientDocumentId,
+      });
+      expect(error).not.toHaveBeenCalled();
     });
   });
 
-  describe('job inexistente', () => {
-    it('marca el evento FAILED y propaga el error controlado', async () => {
-      const error = new NotFoundException('sin job');
-      processNotification.execute.mockRejectedValue(error);
+  it('otro fallo del dominio se registra como error y se propaga', async () => {
+    const conflict = new ConflictException('otro jobId');
+    processNotification.execute.mockRejectedValue(conflict);
 
-      await expect(
-        useCase.execute({ rawBody: bodyOf(PAYLOAD), ...HEADERS }),
-      ).rejects.toBe(error);
+    await expect(
+      useCase.execute({ rawBody: bodyOf(EVENT), ...HEADERS }),
+    ).rejects.toBe(conflict);
 
-      expect(register.markFailed).toHaveBeenCalledWith('evt-row-1', error);
-      expect(register.markProcessed).not.toHaveBeenCalled();
-    });
+    expect(register.markFailed).toHaveBeenCalledWith('evt-row-1', conflict);
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining('indexer_webhook.processing_failed'),
+      expect.any(String),
+    );
   });
 });
