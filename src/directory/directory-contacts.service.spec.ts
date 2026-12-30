@@ -164,6 +164,7 @@ function createStore() {
     createQueryBuilder: jest.fn(() => {
       const parameters: Row = {};
       let limit = Infinity;
+      let orderBy = '';
       const builder = {
         leftJoinAndSelect: () => builder,
         where: (_sql: string, params: Row) => {
@@ -174,7 +175,10 @@ function createStore() {
           Object.assign(parameters, params ?? {});
           return builder;
         },
-        orderBy: () => builder,
+        orderBy: (field: string) => {
+          orderBy = field;
+          return builder;
+        },
         addOrderBy: () => builder,
         take: (value: number) => {
           limit = value;
@@ -182,20 +186,33 @@ function createStore() {
         },
         getMany: async () => {
           // `(first_name || ' ' || last_name) ILIKE :pattern OR email_normalized ILIKE :pattern`
-          const regExp = likeToRegExp(parameters.pattern as string, 'i');
+          const regExp =
+            parameters.pattern === undefined
+              ? null
+              : likeToRegExp(parameters.pattern as string, 'i');
+          const byName = (
+            a: Partial<DirectoryContactEntity>,
+            b: Partial<DirectoryContactEntity>,
+          ) =>
+            (a.lastName as string).localeCompare(b.lastName as string) ||
+            (a.firstName as string).localeCompare(b.firstName as string);
+          // `created_at DESC, id DESC`
+          const byNewest = (
+            a: Partial<DirectoryContactEntity>,
+            b: Partial<DirectoryContactEntity>,
+          ) =>
+            b.createdAt!.getTime() - a.createdAt!.getTime() ||
+            (b.id as string).localeCompare(a.id as string);
           return contacts
             .filter(
               (row) =>
                 row.directoryId === parameters.directoryId &&
                 row.archivedAt == null &&
-                (regExp.test(`${row.firstName} ${row.lastName}`) ||
+                (!regExp ||
+                  regExp.test(`${row.firstName} ${row.lastName}`) ||
                   regExp.test(row.emailNormalized as string)),
             )
-            .sort(
-              (a, b) =>
-                (a.lastName as string).localeCompare(b.lastName as string) ||
-                (a.firstName as string).localeCompare(b.firstName as string),
-            )
+            .sort(orderBy === 'contact.createdAt' ? byNewest : byName)
             .slice(0, limit)
             .map(withLink);
         },
@@ -300,6 +317,19 @@ describe('DirectoryContactsService', () => {
     seed(store);
     service = store.service;
   });
+
+  /** Da de alta `count` contactos en el directorio personal de Alice, cada uno un minuto después del anterior. */
+  async function createMany(count: number) {
+    for (let index = 1; index <= count; index += 1) {
+      const { data } = await service.createContact(ALICE, ALICE_PERSONAL, {
+        firstName: `Reciente ${index}`,
+        lastName: 'Prueba',
+        email: `reciente${index}@example.com`,
+      });
+      store.contacts.find((contact) => contact.id === data!.id)!.createdAt =
+        new Date(Date.UTC(2026, 11, 1, 0, index));
+    }
+  }
 
   describe('cuenta activa', () => {
     it('responde 400 si la petición no declara X-Account-Id', async () => {
@@ -726,14 +756,69 @@ describe('DirectoryContactsService', () => {
       expect(data!.map((contact) => contact.email)).toEqual(['jorge@otro.mx']);
     });
 
-    it.each([{}, { search: '   ' }, { email: '' }])(
-      'responde 400 sin texto que buscar (%p)',
+    it('la búsqueda recorre todo el directorio, no sólo los 15 más recientes', async () => {
+      await createMany(20);
+      const oldest = store.contacts.find(
+        (contact) => contact.emailNormalized === 'msoto@empresa.mx',
+      )!;
+      oldest.createdAt = new Date('2020-01-01T00:00:00.000Z');
+
+      expect(await search('empresa')).toEqual(['msoto@empresa.mx']);
+    });
+  });
+
+  describe('listado de recientes (sin texto que buscar)', () => {
+    beforeEach(async () => {
+      await createMany(20);
+    });
+
+    const recent = async (
+      query: { search?: string; email?: string; limit?: number } = {},
+    ) =>
+      (await service.searchContacts(ALICE, ALICE_PERSONAL, query)).data!.map(
+        (contact) => contact.email,
+      );
+
+    const newestFirst = (count: number) =>
+      Array.from(
+        { length: count },
+        (_, index) => `reciente${20 - index}@example.com`,
+      );
+
+    it.each([{}, { search: '   ' }, { email: '' }, { search: '' }])(
+      'sin texto (%p) responde los 15 creados más recientemente, del más nuevo al más antiguo',
       async (query) => {
-        await expect(
-          service.searchContacts(ALICE, ALICE_PERSONAL, query),
-        ).rejects.toThrow(BadRequestException);
+        expect(await recent(query)).toEqual(newestFirst(15));
       },
     );
+
+    it('respeta el `limit` pedido', async () => {
+      expect(await recent({ limit: 3 })).toEqual(newestFirst(3));
+    });
+
+    it('no devuelve contactos archivados', async () => {
+      store.contacts.find(
+        (contact) => contact.emailNormalized === 'reciente20@example.com',
+      )!.archivedAt = new Date();
+
+      expect(await recent()).toEqual(newestFirst(16).slice(1));
+    });
+
+    it('con `search` vacío usa el alias `email` si llega', async () => {
+      expect(await recent({ search: '', email: 'reciente7' })).toEqual([
+        'reciente7@example.com',
+      ]);
+    });
+
+    it('no sale del directorio de la cuenta activa', async () => {
+      await service.createContact(ALICE, ALICE_IN_ACME, ANA);
+
+      const { data } = await service.searchContacts(ALICE, ALICE_IN_ACME, {});
+
+      expect(data!.map((contact) => contact.email)).toEqual([
+        'ana@example.com',
+      ]);
+    });
 
     it('sin directorio todavía, responde vacío sin crearlo', async () => {
       const { data } = await service.searchContacts(BRUNO, BRUNO_PERSONAL, {
