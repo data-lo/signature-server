@@ -111,9 +111,20 @@ describe('SearchDirectoryContactsDto', () => {
   });
 
   it.each([
-    ['sin texto', {}, ['search', 'email']],
-    ['con `search` vacío', { search: '   ' }, ['search']],
-    ['con `email` vacío', { email: '' }, ['email']],
+    ['sin texto', {}],
+    ['con `search` vacío', { search: '   ' }],
+    ['con `email` vacío', { email: '' }],
+    ['con sólo `limit`', { limit: '15' }],
+  ])(
+    'acepta la consulta %s: es el listado de recientes',
+    async (_case, payload) => {
+      const { fields } = await errorsOf(SearchDirectoryContactsDto, payload);
+
+      expect(fields).toEqual([]);
+    },
+  );
+
+  it.each([
     [
       'con `search` demasiado largo',
       { search: 'a'.repeat(MAX_CONTACT_SEARCH_LENGTH + 1) },
