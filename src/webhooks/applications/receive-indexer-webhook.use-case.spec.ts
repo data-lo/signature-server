@@ -29,6 +29,27 @@ const EVENT = {
   source: 'document-indexer',
   payload: PAYLOAD,
 };
+const COMPLETED_PAYLOAD = {
+  jobId: 'job_01JBX7K2N3',
+  documentId: '3f2c9a4e-5b6d-4e7f-8a9b-0c1d2e3f4a5b',
+  clientDocumentId: '7f0e2a8c-1111-4a2b-9c3d-000000000001',
+  organization: 'data-lo',
+  origin: 'FIRMALO',
+  originType: 'DIGITAL_NATIVE',
+  originReference: 'created-documents/2026/10/contrato-0045.pdf',
+  state: 'INDEXED',
+  totalPages: 12,
+  indexedPages: 12,
+  failedPages: 0,
+};
+const COMPLETED_EVENT = {
+  schemaVersion: '1.0',
+  eventId: '5d1f0c3a-8e2b-4b7a-9c6d-1e2f3a4b5c6d',
+  eventType: 'INDEXING_COMPLETED',
+  emittedAt: '2026-10-30T12:03:10.000Z',
+  source: 'document-indexer',
+  payload: COMPLETED_PAYLOAD,
+};
 const HEADERS = { signature: 'firma', timestamp: '1700000000' };
 
 function bodyOf(body: unknown): Buffer {
@@ -218,6 +239,131 @@ describe('ReceiveIndexerWebhookUseCase', () => {
         expect(processNotification.execute).not.toHaveBeenCalled();
       },
     );
+  });
+
+  describe('INDEXING_COMPLETED', () => {
+    it('entrega al dominio el estado INDEXED con origen y conteos de páginas, localizando por clientDocumentId', async () => {
+      const result = await useCase.execute({
+        rawBody: bodyOf(COMPLETED_EVENT),
+        ...HEADERS,
+      });
+
+      expect(processNotification.execute).toHaveBeenCalledWith({
+        jobId: COMPLETED_PAYLOAD.jobId,
+        externalDocumentId: COMPLETED_PAYLOAD.documentId,
+        clientDocumentId: COMPLETED_PAYLOAD.clientDocumentId,
+        state: 'INDEXED',
+        eventId: COMPLETED_EVENT.eventId,
+        emittedAt: COMPLETED_EVENT.emittedAt,
+        result: {
+          organization: 'data-lo',
+          origin: 'FIRMALO',
+          originType: 'DIGITAL_NATIVE',
+          originReference: 'created-documents/2026/10/contrato-0045.pdf',
+          totalPages: 12,
+          indexedPages: 12,
+          failedPages: 0,
+        },
+      });
+      expect(register.register).toHaveBeenCalledWith({
+        provider: WEBHOOK_PROVIDER_ENUM.INDEXER,
+        providerEventId: COMPLETED_EVENT.eventId,
+        providerResourceId: COMPLETED_PAYLOAD.jobId,
+        eventType: 'INDEXING_COMPLETED',
+        payload: COMPLETED_EVENT,
+      });
+      expect(register.markProcessed).toHaveBeenCalledWith('evt-row-1');
+      expect(result).toEqual({ received: true, duplicate: false });
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it('el mismo eventId ya procesado responde 200 sin volver a tocar el dominio', async () => {
+      register.register.mockResolvedValue({
+        event: { id: 'evt-row-1' },
+        alreadyProcessed: true,
+      });
+
+      await expect(
+        useCase.execute({ rawBody: bodyOf(COMPLETED_EVENT), ...HEADERS }),
+      ).resolves.toEqual({ received: true, duplicate: true });
+
+      expect(processNotification.execute).not.toHaveBeenCalled();
+      expect(register.markProcessed).not.toHaveBeenCalled();
+    });
+
+    it('avisa en el log cuando quedaron páginas sin indexar', async () => {
+      await useCase.execute({
+        rawBody: bodyOf({
+          ...COMPLETED_EVENT,
+          payload: { ...COMPLETED_PAYLOAD, indexedPages: 10, failedPages: 2 },
+        }),
+        ...HEADERS,
+      });
+
+      const [logged] = warn.mock.calls[0];
+      expect(JSON.parse(logged)).toMatchObject({
+        event: 'indexer_webhook.partial_indexing',
+        eventId: COMPLETED_EVENT.eventId,
+        clientDocumentId: COMPLETED_PAYLOAD.clientDocumentId,
+        failedPages: 2,
+      });
+    });
+
+    it('no avisa de páginas fallidas si el dominio ignoró la entrega', async () => {
+      processNotification.execute.mockResolvedValue(false);
+
+      await useCase.execute({
+        rawBody: bodyOf({
+          ...COMPLETED_EVENT,
+          payload: { ...COMPLETED_PAYLOAD, indexedPages: 10, failedPages: 2 },
+        }),
+        ...HEADERS,
+      });
+
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['un state que no corresponde', { state: 'RECEIVED' }],
+      ['sin datos de origen', { originReference: '' }],
+      ['conteos inválidos', { totalPages: -1 }],
+    ])('responde 400 y audita ante %s', async (_, changes) => {
+      await expect(
+        useCase.execute({
+          rawBody: bodyOf({
+            ...COMPLETED_EVENT,
+            payload: { ...COMPLETED_PAYLOAD, ...changes },
+          }),
+          ...HEADERS,
+        }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      expect(register.recordRejectedDelivery).toHaveBeenCalledWith(
+        WEBHOOK_PROVIDER_ENUM.INDEXER,
+        expect.stringContaining('Payload del indexador inválido: '),
+        { signatureValid: true, eventType: 'invalid_payload' },
+      );
+      expect(processNotification.execute).not.toHaveBeenCalled();
+    });
+
+    it('sin documento asociado marca FAILED, registra los identificadores y propaga el 404', async () => {
+      const notFound = new NotFoundException('sin job');
+      processNotification.execute.mockRejectedValue(notFound);
+
+      await expect(
+        useCase.execute({ rawBody: bodyOf(COMPLETED_EVENT), ...HEADERS }),
+      ).rejects.toBe(notFound);
+
+      expect(register.markFailed).toHaveBeenCalledWith('evt-row-1', notFound);
+      const [logged] = warn.mock.calls[0];
+      expect(JSON.parse(logged)).toMatchObject({
+        event: 'indexer_webhook.document_not_found',
+        eventType: 'INDEXING_COMPLETED',
+        eventId: COMPLETED_EVENT.eventId,
+        jobId: COMPLETED_PAYLOAD.jobId,
+        clientDocumentId: COMPLETED_PAYLOAD.clientDocumentId,
+      });
+    });
   });
 
   describe('documento no encontrado', () => {

@@ -149,6 +149,53 @@ describe('ProcessIndexerNotificationUseCase', () => {
     });
   });
 
+  it('INDEXED con resultado: guarda origen y conteos de páginas en metadata.result', async () => {
+    const job = jobWith({
+      status: DOCUMENT_INDEXING_STATUS_ENUM.RECEIVED,
+    });
+    repository.findOne.mockResolvedValue(job);
+    const result = {
+      organization: 'data-lo',
+      origin: 'FIRMALO',
+      originType: 'DIGITAL_NATIVE',
+      originReference: 'created-documents/2026/10/contrato-0045.pdf',
+      totalPages: 12,
+      indexedPages: 11,
+      failedPages: 1,
+    };
+
+    await expect(
+      useCase.execute({
+        ...NOTIFICATION,
+        state: 'INDEXED',
+        eventId: '5d1f0c3a-8e2b-4b7a-9c6d-1e2f3a4b5c6d',
+        emittedAt: '2026-10-30T12:03:10.000Z',
+        result,
+      }),
+    ).resolves.toBe(true);
+
+    expect(job.status).toBe(DOCUMENT_INDEXING_STATUS_ENUM.INDEXED);
+    expect(job.completedAt).toBeInstanceOf(Date);
+    expect(job.metadata).toMatchObject({
+      ...REQUEST_METADATA,
+      response: {
+        providerState: 'INDEXED',
+        eventId: '5d1f0c3a-8e2b-4b7a-9c6d-1e2f3a4b5c6d',
+        emittedAt: '2026-10-30T12:03:10.000Z',
+      },
+      result,
+    });
+  });
+
+  it('sin resultado no agrega metadata.result', async () => {
+    const job = jobWith();
+    repository.findOne.mockResolvedValue(job);
+
+    await useCase.execute({ ...NOTIFICATION, state: 'RECEIVED' });
+
+    expect(job.metadata).not.toHaveProperty('result');
+  });
+
   it('FAILED: pasa a FAILED, cierra el job y guarda el detalle', async () => {
     const job = jobWith({
       status: DOCUMENT_INDEXING_STATUS_ENUM.RECEIVED,

@@ -61,7 +61,7 @@ describe('validateIndexerWebhookEvent', () => {
     ],
     [
       'un eventType desconocido',
-      { ...VALID, eventType: 'INDEXING_COMPLETED' },
+      { ...VALID, eventType: 'INDEXING_FAILED' },
       'eventType',
     ],
     [
@@ -119,5 +119,93 @@ describe('validateIndexerWebhookEvent', () => {
 
     expect(reason).not.toContain('version-secreta');
     expect(reason).not.toContain(CONTRACT.schemaVersion);
+  });
+
+  describe('INDEXING_COMPLETED', () => {
+    const COMPLETED = {
+      schemaVersion: '1.0',
+      eventId: '5d1f0c3a-8e2b-4b7a-9c6d-1e2f3a4b5c6d',
+      eventType: 'INDEXING_COMPLETED',
+      emittedAt: '2026-10-30T12:03:10.000Z',
+      source: 'document-indexer',
+      payload: {
+        jobId: 'job_01JBX7K2N3',
+        documentId: '3f2c9a4e-5b6d-4e7f-8a9b-0c1d2e3f4a5b',
+        clientDocumentId: '7f0e2a8c-1111-4a2b-9c3d-000000000001',
+        organization: 'data-lo',
+        origin: 'FIRMALO',
+        originType: 'DIGITAL_NATIVE',
+        originReference: 'created-documents/2026/10/contrato-0045.pdf',
+        state: 'INDEXED',
+        totalPages: 12,
+        indexedPages: 12,
+        failedPages: 0,
+      },
+    };
+
+    function completedWith(changes: Record<string, unknown>) {
+      return { ...COMPLETED, payload: { ...COMPLETED.payload, ...changes } };
+    }
+
+    it('acepta el sobre y lo devuelve completo', () => {
+      expect(validateIndexerWebhookEvent(COMPLETED, CONTRACT)).toEqual({
+        event: COMPLETED,
+        reason: null,
+      });
+    });
+
+    it.each<[string, Record<string, unknown>]>([
+      ['un documento personal (organization null)', { organization: null }],
+      ['páginas fallidas', { indexedPages: 10, failedPages: 2 }],
+      ['un documento sin páginas', { totalPages: 0, indexedPages: 0 }],
+    ])('acepta %s', (_case, changes) => {
+      expect(
+        validateIndexerWebhookEvent(completedWith(changes), CONTRACT).reason,
+      ).toBeNull();
+    });
+
+    it('no exige duplicate', () => {
+      expect(COMPLETED.payload).not.toHaveProperty('duplicate');
+      expect(
+        validateIndexerWebhookEvent(COMPLETED, CONTRACT).event,
+      ).not.toBeNull();
+    });
+
+    it.each<[string, Record<string, unknown>, string]>([
+      [
+        'un state que no corresponde al evento',
+        { state: 'RECEIVED' },
+        'payload.state no corresponde al evento INDEXING_COMPLETED',
+      ],
+      [
+        'sin datos de origen',
+        { origin: '', originType: undefined, originReference: 7 },
+        'Faltan campos obligatorios de payload o no son cadenas: origin, originType, originReference',
+      ],
+      ['una organization vacía', { organization: '' }, 'payload.organization'],
+      [
+        'una organization que no es cadena',
+        { organization: 5 },
+        'payload.organization',
+      ],
+      [
+        'conteos negativos o no enteros',
+        { totalPages: -1, indexedPages: 1.5, failedPages: '0' },
+        'Los conteos de páginas no son enteros no negativos: totalPages, indexedPages, failedPages',
+      ],
+      [
+        'más páginas procesadas que totales',
+        { totalPages: 3, indexedPages: 3, failedPages: 1 },
+        'suman más que payload.totalPages',
+      ],
+    ])('rechaza %s', (_case, changes, expected) => {
+      const result = validateIndexerWebhookEvent(
+        completedWith(changes),
+        CONTRACT,
+      );
+
+      expect(result.event).toBeNull();
+      expect(result.reason).toContain(expected);
+    });
   });
 });

@@ -13,6 +13,21 @@ import {
   IndexerProviderState,
 } from '../enum/document-indexing-status.enum';
 
+/**
+ * Resultado de una indexación terminada (`INDEXING_COMPLETED`): de dónde leyó el indexador el
+ * documento y cuántas páginas pudo indexar. Se guarda tal cual en `metadata.result` del trabajo.
+ */
+export interface IndexingResult {
+  /** `null` en documentos personales. */
+  organization: string | null;
+  origin: string;
+  originType: string;
+  originReference: string;
+  totalPages: number;
+  indexedPages: number;
+  failedPages: number;
+}
+
 /** Lo que el indexador notificó sobre un documento, ya autenticado y validado. */
 export interface IndexerNotification {
   jobId: string;
@@ -27,6 +42,8 @@ export interface IndexerNotification {
   eventId?: string;
   /** `emittedAt` del sobre del indexador (ISO 8601). */
   emittedAt?: string;
+  /** Sólo en `INDEXING_COMPLETED`: datos de origen y conteos de páginas. */
+  result?: IndexingResult;
 }
 
 const UNKNOWN_FAILURE = 'El indexador reportó un fallo sin detalle';
@@ -145,6 +162,7 @@ export class ProcessIndexerNotificationUseCase {
         emittedAt: notification.emittedAt ?? null,
         receivedAt: now.toISOString(),
       },
+      ...(notification.result ? { result: { ...notification.result } } : {}),
     };
 
     if (status === DOCUMENT_INDEXING_STATUS_ENUM.RECEIVED) {
