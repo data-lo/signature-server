@@ -8,6 +8,7 @@ import { ProcessedEventEntity } from './entities/processed-event.entity';
 import { EventService } from './event.service';
 import { IdempotencyService } from './idempotency.service';
 import { OutboxService } from './outbox.service';
+import { PublishPendingEventsJob } from './publish-pending-events.job';
 
 /**
  * Eventos de dominio: su traza en Postgres, la outbox transaccional con la que se publican y la
@@ -18,13 +19,20 @@ import { OutboxService } from './outbox.service';
  * productor registra la traza de cada evento. Es un ciclo entre dos módulos que se necesitan por
  * razones distintas —publicar y registrar— y que no se rompe separándolos: quien publica tiene que
  * saber registrar, y quien registra tiene que saber publicar.
+ *
+ * `PublishPendingEventsJob` publica cada minuto lo que la outbox tenga pendiente; no se exporta.
  */
 @Module({
   imports: [
     TypeOrmModule.forFeature([EventEntity, ProcessedEventEntity]),
     forwardRef(() => KafkaModule),
   ],
-  providers: [EventService, OutboxService, IdempotencyService],
+  providers: [
+    EventService,
+    OutboxService,
+    IdempotencyService,
+    PublishPendingEventsJob,
+  ],
   exports: [EventService, OutboxService, IdempotencyService],
 })
 export class EventModule {}

@@ -1,3 +1,5 @@
+import { of } from 'rxjs';
+
 import { EventEntity } from 'src/event/entities/event.entity';
 import { EVENT_TYPE_ENUM } from 'src/event/enums/event-type.enum';
 import { OutboxService } from 'src/event/outbox.service';
@@ -49,11 +51,22 @@ describe('NotificationEventsProducer.enqueueCreated', () => {
 
     const eventRepository = {
       find: jest.fn(async () => rows.filter((row) => !row.publishedAt)),
-      update: jest.fn(async (id: string, changes: Partial<EventEntity>) => {
-        Object.assign(rows.find((row) => row.id === id)!, changes);
-      }),
+      update: jest.fn(
+        async (
+          criteria: { id: string; publishedAt?: unknown },
+          changes: Partial<EventEntity>,
+        ) => {
+          const row = rows.find(
+            (candidate) =>
+              candidate.id === criteria.id && !candidate.publishedAt,
+          );
+          if (row) Object.assign(row, changes);
+          return { affected: row ? 1 : 0 };
+        },
+      ),
     };
-    kafkaProducer = { emit: jest.fn() };
+    // `ClientKafka.emit` devuelve un observable que completa con la confirmación de Kafka.
+    kafkaProducer = { emit: jest.fn(() => of([{ topicName: 'topic' }])) };
     outbox = new OutboxService(
       eventRepository as never,
       kafkaProducer as never,
@@ -159,11 +172,22 @@ describe('NotificationEventsProducer: recordatorio de firma', () => {
 
     const eventRepository = {
       find: jest.fn(async () => rows.filter((row) => !row.publishedAt)),
-      update: jest.fn(async (id: string, changes: Partial<EventEntity>) => {
-        Object.assign(rows.find((row) => row.id === id)!, changes);
-      }),
+      update: jest.fn(
+        async (
+          criteria: { id: string; publishedAt?: unknown },
+          changes: Partial<EventEntity>,
+        ) => {
+          const row = rows.find(
+            (candidate) =>
+              candidate.id === criteria.id && !candidate.publishedAt,
+          );
+          if (row) Object.assign(row, changes);
+          return { affected: row ? 1 : 0 };
+        },
+      ),
     };
-    kafkaProducer = { emit: jest.fn() };
+    // `ClientKafka.emit` devuelve un observable que completa con la confirmación de Kafka.
+    kafkaProducer = { emit: jest.fn(() => of([{ topicName: 'topic' }])) };
     outbox = new OutboxService(
       eventRepository as never,
       kafkaProducer as never,

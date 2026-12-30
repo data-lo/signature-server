@@ -1,5 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
+import { NEVER, Subject, TimeoutError, of, throwError } from 'rxjs';
+import { IsNull } from 'typeorm';
 
 import { KafkaProducerService } from 'src/kafka/kafka-producer.service';
 
@@ -7,7 +9,11 @@ import { EventEntity } from './entities/event.entity';
 import { ProcessedEventEntity } from './entities/processed-event.entity';
 import { EVENT_TYPE_ENUM } from './enums/event-type.enum';
 import { IdempotencyService } from './idempotency.service';
-import { EVENT_CONTRACT_VERSION, OutboxService } from './outbox.service';
+import {
+  EVENT_CONTRACT_VERSION,
+  OUTBOX_PUBLISH_TIMEOUT_MS,
+  OutboxService,
+} from './outbox.service';
 
 /**
  * Historia "Implementar flujo de aprobación previo al proceso de firma": la outbox transaccional
@@ -68,7 +74,8 @@ describe('outbox transaccional', () => {
     processedEventRepository = {
       createQueryBuilder: jest.fn(() => insertBuilder),
     };
-    kafkaProducer = { emit: jest.fn() };
+    // `ClientKafka.emit` devuelve un observable que completa con la confirmación de Kafka.
+    kafkaProducer = { emit: jest.fn(() => of([{ topicName: 'topic' }])) };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -185,9 +192,10 @@ describe('outbox transaccional', () => {
           collaboratorId: 'collab-reviewer',
         }),
       );
-      expect(eventRepository.update).toHaveBeenCalledWith('event-1', {
-        publishedAt: expect.any(Date),
-      });
+      expect(eventRepository.update).toHaveBeenCalledWith(
+        { id: 'event-1', publishedAt: IsNull() },
+        { publishedAt: expect.any(Date) },
+      );
       expect(published).toBe(1);
     });
 
@@ -221,9 +229,10 @@ describe('outbox transaccional', () => {
       const published = await outbox.flush();
 
       expect(kafkaProducer.emit).not.toHaveBeenCalled();
-      expect(eventRepository.update).toHaveBeenCalledWith('event-1', {
-        publishedAt: expect.any(Date),
-      });
+      expect(eventRepository.update).toHaveBeenCalledWith(
+        { id: 'event-1', publishedAt: IsNull() },
+        { publishedAt: expect.any(Date) },
+      );
       expect(published).toBe(0);
     });
     it('sin sobre: publica exactamente el cuerpo registrado, sin eventId ni actor', async () => {
@@ -246,10 +255,155 @@ describe('outbox transaccional', () => {
         payload,
       );
       expect(kafkaProducer.emit.mock.calls[0][1]).toStrictEqual(payload);
-      expect(eventRepository.update).toHaveBeenCalledWith('event-1', {
-        publishedAt: expect.any(Date),
-      });
+      expect(eventRepository.update).toHaveBeenCalledWith(
+        { id: 'event-1', publishedAt: IsNull() },
+        { publishedAt: expect.any(Date) },
+      );
       expect(published).toBe(1);
+    });
+  });
+
+  /**
+   * Historia "Implementar publicación automática y recuperación del Outbox": el evento se marca
+   * publicado sólo con la confirmación de Kafka.
+   */
+  describe('confirmación de Kafka', () => {
+    it('marca publicado sólo después de que Kafka confirma', async () => {
+      const ack = new Subject<unknown>();
+      kafkaProducer.emit.mockReturnValue(ack.asObservable());
+      eventRepository.find.mockResolvedValue([givenPendingEvent()]);
+
+      const flushing = outbox.flush();
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(kafkaProducer.emit).toHaveBeenCalled();
+      expect(eventRepository.update).not.toHaveBeenCalled();
+
+      ack.next([{ topicName: 'document.approved' }]);
+      ack.complete();
+
+      await expect(flushing).resolves.toBe(1);
+      expect(eventRepository.update).toHaveBeenCalledTimes(1);
+    });
+
+    it('Kafka rechaza: published_at sigue en NULL y flush no lanza', async () => {
+      kafkaProducer.emit.mockReturnValue(
+        throwError(() => new Error('NOT_LEADER_FOR_PARTITION')),
+      );
+      eventRepository.find.mockResolvedValue([givenPendingEvent()]);
+
+      await expect(outbox.flush()).resolves.toBe(0);
+      expect(eventRepository.update).not.toHaveBeenCalled();
+    });
+
+    it('tiempo de espera agotado: el evento queda pendiente', async () => {
+      jest.useFakeTimers();
+      try {
+        kafkaProducer.emit.mockReturnValue(NEVER);
+        eventRepository.find.mockResolvedValue([givenPendingEvent()]);
+
+        const flushing = outbox.flush();
+        await jest.advanceTimersByTimeAsync(OUTBOX_PUBLISH_TIMEOUT_MS + 1);
+
+        await expect(flushing).resolves.toBe(0);
+        expect(eventRepository.update).not.toHaveBeenCalled();
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('publishAndConfirm propaga el TimeoutError', async () => {
+      jest.useFakeTimers();
+      try {
+        kafkaProducer.emit.mockReturnValue(NEVER);
+
+        const publishing = outbox.publishAndConfirm('document.approved', {});
+        const assertion =
+          expect(publishing).rejects.toBeInstanceOf(TimeoutError);
+        await jest.advanceTimersByTimeAsync(OUTBOX_PUBLISH_TIMEOUT_MS + 1);
+        await assertion;
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('un observable que completa sin valor también confirma', async () => {
+      kafkaProducer.emit.mockReturnValue(of());
+
+      await expect(
+        outbox.publishAndConfirm('document.approved', {}),
+      ).resolves.toBeUndefined();
+    });
+
+    it('recuperación: el siguiente flush republica con el mismo eventId', async () => {
+      eventRepository.find.mockResolvedValue([givenPendingEvent()]);
+      kafkaProducer.emit
+        .mockReturnValueOnce(throwError(() => new Error('broker caído')))
+        .mockReturnValueOnce(of([{}]));
+
+      await expect(outbox.flush()).resolves.toBe(0);
+      await expect(outbox.flush()).resolves.toBe(1);
+
+      const [first, second] = kafkaProducer.emit.mock.calls;
+      expect(first[1].eventId).toBe('event-1');
+      expect(second).toEqual(first);
+    });
+
+    it('un fallo no impide publicar el resto del lote', async () => {
+      eventRepository.find.mockResolvedValue([
+        givenPendingEvent({ id: 'event-1' }),
+        givenPendingEvent({ id: 'event-2' }),
+      ]);
+      kafkaProducer.emit
+        .mockReturnValueOnce(throwError(() => new Error('rechazado')))
+        .mockReturnValueOnce(of([{}]));
+
+      await expect(outbox.flush()).resolves.toBe(1);
+      expect(eventRepository.update).toHaveBeenCalledTimes(1);
+      expect(eventRepository.update).toHaveBeenCalledWith(
+        { id: 'event-2', publishedAt: IsNull() },
+        { publishedAt: expect.any(Date) },
+      );
+    });
+
+    it('envía el lote en orden de creación antes de esperar las confirmaciones', async () => {
+      const acks = [new Subject<unknown>(), new Subject<unknown>()];
+      kafkaProducer.emit
+        .mockReturnValueOnce(acks[0].asObservable())
+        .mockReturnValueOnce(acks[1].asObservable());
+      eventRepository.find.mockResolvedValue([
+        givenPendingEvent({ id: 'event-1' }),
+        givenPendingEvent({ id: 'event-2' }),
+      ]);
+
+      const flushing = outbox.flush();
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(
+        kafkaProducer.emit.mock.calls.map(([, message]) => message.eventId),
+      ).toEqual(['event-1', 'event-2']);
+
+      acks.forEach((ack) => ack.complete());
+      await expect(flushing).resolves.toBe(2);
+    });
+
+    it('si marcar falla tras publicar, no lanza y no lo cuenta', async () => {
+      eventRepository.find.mockResolvedValue([givenPendingEvent()]);
+      eventRepository.update.mockRejectedValue(new Error('conexión perdida'));
+
+      await expect(outbox.flush()).resolves.toBe(0);
+    });
+
+    it('markAsPublished no pisa una fila que otro flush ya marcó', async () => {
+      eventRepository.update.mockResolvedValue({ affected: 0 });
+
+      await expect(outbox.markAsPublished(givenPendingEvent())).resolves.toBe(
+        false,
+      );
+    });
+
+    it('si no puede leer los pendientes, no lanza', async () => {
+      eventRepository.find.mockRejectedValue(new Error('conexión perdida'));
+
+      await expect(outbox.flush()).resolves.toBe(0);
     });
   });
 
