@@ -589,16 +589,21 @@ describe('Directorio de contactos (e2e)', () => {
       ]);
     });
 
-    it('sin texto que buscar responde 400', async () => {
-      await request(app.getHttpServer())
-        .get(SEARCH_URL)
-        .set(as('org1-ana'))
-        .expect(400);
-      await request(app.getHttpServer())
-        .get(SEARCH_URL)
-        .query({ search: '   ' })
-        .set(as('org1-ana'))
-        .expect(400);
+    it('sin texto que buscar lista los más recientes primero, sin archivados ni otros directorios', async () => {
+      for (const query of [{}, { search: '   ' }]) {
+        const recent = await searchAs('org1-ana', query);
+
+        expect(recent.slice(0, 2)).toEqual([
+          'xochitl@buscador-e2e.test',
+          'zq.contacto@buscador-e2e.test',
+        ]);
+        expect(recent.length).toBeLessThanOrEqual(15);
+        expect(recent).not.toContain('zenon@buscador-e2e.test');
+        expect(recent).not.toContain('zq.otra-cuenta@buscador-e2e.test');
+      }
+      expect(await searchAs('org1-ana', { limit: 1 })).toEqual([
+        'xochitl@buscador-e2e.test',
+      ]);
     });
 
     it.each(['zacarías quintanilla', 'ybarra', 'buscador-e2e'])(

@@ -20,6 +20,7 @@ import { CreateDirectoryContactDto } from './dto/create-directory-contact.dto';
 import { UpdateDirectoryContactDto } from './dto/update-directory-contact.dto';
 import {
   DEFAULT_CONTACT_SEARCH_LIMIT,
+  DEFAULT_RECENT_CONTACTS_LIMIT,
   SearchDirectoryContactsDto,
 } from './dto/search-directory-contacts.dto';
 import { DirectoryContactResponse } from './interfaces/response/directory-contact-response';
@@ -309,14 +310,19 @@ export class DirectoryContactsService {
 
   /**
    * Busca, por fragmento del nombre o del correo, los contactos vigentes del directorio de la
-   * cuenta activa.
+   * cuenta activa; sin texto que buscar, lista los creados más recientemente.
+   *
+   * Sin texto (ni `search` ni `email`, o sólo espacios) responde los `limit` contactos vigentes
+   * creados más recientemente (15 por omisión), del más nuevo al más antiguo, con el id como
+   * desempate. Es el listado inicial del selector del Directorio de los flujos de firma; la
+   * búsqueda con texto no se limita a esos recientes sino que recorre todo el directorio.
    *
    * La coincidencia es parcial y no distingue mayúsculas (`ILIKE '%…%'`, con los comodines del
    * texto escapados) y se compara contra dos campos: el nombre completo (`nombre apellidos`), que
    * cubre también un fragmento sólo del nombre o sólo de los apellidos, y el correo normalizado.
    * Los espacios repetidos del texto se reducen a uno para que `ana   garcía` encuentre el nombre
-   * completo. Nunca sale del directorio en contexto ni devuelve archivados. Ordena por apellido,
-   * nombre e id para que el resultado sea estable.
+   * completo. Nunca sale del directorio en contexto ni devuelve archivados. La búsqueda ordena por
+   * apellido, nombre e id para que el resultado sea estable.
    *
    * Sin índice de trigramas a propósito: con 550 mil contactos la consulta tarda ~30 ms en un
    * directorio de 50 mil y menos de 1 ms en uno de cientos, porque el índice
@@ -326,16 +332,19 @@ export class DirectoryContactsService {
    * @param userId - Usuario autenticado (`JwtPayload.sub`).
    * @param activeAccountId - Valor del header `X-Account-Id`.
    * @param query - Texto buscado (`search`, o el alias obsoleto `email`) y tope de resultados.
-   * @returns Los contactos que coinciden, hasta `limit` (25 por omisión); vacío si la cuenta
-   *   todavía no tiene directorio.
+   * @returns Los contactos que coinciden, hasta `limit` (25 por omisión), o los recientes, hasta
+   *   `limit` (15 por omisión), si no hay texto; vacío si la cuenta todavía no tiene directorio.
    *
-   * @throws {BadRequestException} (400) Si falta `X-Account-Id` o no llega texto que buscar.
+   * @throws {BadRequestException} (400) Si falta `X-Account-Id`.
    * @throws {ForbiddenException} (403) Si la cuenta activa no es del usuario o está dada de baja.
    *
    * @example
    * ```ts
    * const { data } = await service.searchContacts('user-1', 'acc-1', { search: 'ANA garcía' });
    * // contactos cuyo nombre completo o correo contiene "ana garcía", sin distinguir mayúsculas
+   *
+   * const { data: recent } = await service.searchContacts('user-1', 'acc-1', {});
+   * // los 15 contactos creados más recientemente, del más nuevo al más antiguo
    * ```
    */
   async searchContacts(
@@ -343,40 +352,13 @@ export class DirectoryContactsService {
     activeAccountId: string | undefined,
     query: SearchDirectoryContactsDto,
   ): Promise<BaseResponse<DirectoryContactResponse[]>> {
-    const term = normalizeContactSearchTerm(query.search ?? query.email ?? '');
-    if (term === '') {
-      throw new BadRequestException('Indica el nombre o el correo a buscar');
-    }
+    const term = normalizeContactSearchTerm(query.search || query.email || '');
 
     const scope = await this.resolveScope(userId, activeAccountId);
     const directory = await this.findDirectory(scope.owner);
 
     const contacts = directory
-      ? await this.contactRepository
-          .createQueryBuilder('contact')
-          .leftJoinAndSelect(
-            'contact.linkedPersonalAccount',
-            'linkedPersonalAccount',
-          )
-          .where('contact.directoryId = :directoryId', {
-            directoryId: directory.id,
-          })
-          .andWhere('contact.archivedAt IS NULL')
-          .andWhere(
-            new Brackets((match) =>
-              match
-                .where(
-                  "(contact.firstName || ' ' || contact.lastName) ILIKE :pattern ESCAPE '\\'",
-                )
-                .orWhere("contact.emailNormalized ILIKE :pattern ESCAPE '\\'"),
-            ),
-            { pattern: `%${escapeLikePattern(term)}%` },
-          )
-          .orderBy('contact.lastName', 'ASC')
-          .addOrderBy('contact.firstName', 'ASC')
-          .addOrderBy('contact.id', 'ASC')
-          .take(query.limit ?? DEFAULT_CONTACT_SEARCH_LIMIT)
-          .getMany()
+      ? await this.findContacts(directory.id, term, query.limit)
       : [];
 
     return {
@@ -384,6 +366,63 @@ export class DirectoryContactsService {
       message: 'Contactos obtenidos correctamente',
       data: contacts.map((contact) => this.toResponse(contact)),
     };
+  }
+
+  /**
+   * Consulta los contactos vigentes de un directorio: los que coinciden con `term` o, si viene
+   * vacío, los creados más recientemente.
+   *
+   * @param directoryId - Directorio ya resuelto desde la cuenta activa.
+   * @param term - Texto ya normalizado (`normalizeContactSearchTerm`); vacío pide los recientes.
+   * @param limit - Tope pedido; sin él, 25 en la búsqueda y 15 en los recientes.
+   * @returns Los contactos con su cuenta personal vinculada cargada.
+   *
+   * @throws Nada por sí mismo; un fallo de la base se propaga.
+   *
+   * @example
+   * ```ts
+   * await this.findContacts('dir-1', 'ana', undefined); // hasta 25, por apellido y nombre
+   * await this.findContacts('dir-1', '', undefined); // los 15 más recientes
+   * ```
+   */
+  private findContacts(
+    directoryId: string,
+    term: string,
+    limit: number | undefined,
+  ): Promise<DirectoryContactEntity[]> {
+    const builder = this.contactRepository
+      .createQueryBuilder('contact')
+      .leftJoinAndSelect(
+        'contact.linkedPersonalAccount',
+        'linkedPersonalAccount',
+      )
+      .where('contact.directoryId = :directoryId', { directoryId })
+      .andWhere('contact.archivedAt IS NULL');
+
+    if (term === '') {
+      return builder
+        .orderBy('contact.createdAt', 'DESC')
+        .addOrderBy('contact.id', 'DESC')
+        .take(limit ?? DEFAULT_RECENT_CONTACTS_LIMIT)
+        .getMany();
+    }
+
+    return builder
+      .andWhere(
+        new Brackets((match) =>
+          match
+            .where(
+              "(contact.firstName || ' ' || contact.lastName) ILIKE :pattern ESCAPE '\\'",
+            )
+            .orWhere("contact.emailNormalized ILIKE :pattern ESCAPE '\\'"),
+        ),
+        { pattern: `%${escapeLikePattern(term)}%` },
+      )
+      .orderBy('contact.lastName', 'ASC')
+      .addOrderBy('contact.firstName', 'ASC')
+      .addOrderBy('contact.id', 'ASC')
+      .take(limit ?? DEFAULT_CONTACT_SEARCH_LIMIT)
+      .getMany();
   }
 
   /**

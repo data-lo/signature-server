@@ -13,6 +13,21 @@ import {
   IndexerProviderState,
 } from '../enum/document-indexing-status.enum';
 
+/**
+ * Resultado de una indexación terminada (`INDEXING_COMPLETED`): de dónde leyó el indexador el
+ * documento y cuántas páginas pudo indexar. Se guarda tal cual en `metadata.result` del trabajo.
+ */
+export interface IndexingResult {
+  /** `null` en documentos personales. */
+  organization: string | null;
+  origin: string;
+  originType: string;
+  originReference: string;
+  totalPages: number;
+  indexedPages: number;
+  failedPages: number;
+}
+
 /** Lo que el indexador notificó sobre un documento, ya autenticado y validado. */
 export interface IndexerNotification {
   jobId: string;
@@ -23,13 +38,19 @@ export interface IndexerNotification {
   state: IndexerProviderState;
   duplicate?: boolean;
   error?: unknown;
+  /** `eventId` del sobre del indexador, para rastrear qué entrega movió el job. */
+  eventId?: string;
+  /** `emittedAt` del sobre del indexador (ISO 8601). */
+  emittedAt?: string;
+  /** Sólo en `INDEXING_COMPLETED`: datos de origen y conteos de páginas. */
+  result?: IndexingResult;
 }
 
 const UNKNOWN_FAILURE = 'El indexador reportó un fallo sin detalle';
 
 /**
  * A qué estados puede pasar un job. Los webhooks no garantizan orden, así que un `PENDING` admite un
- * resultado final sin haber visto `received`; un job finalizado no admite nada.
+ * resultado final sin haber visto `RECEIVED`; un job finalizado no admite nada.
  */
 const ALLOWED_TRANSITIONS: Record<
   DOCUMENT_INDEXING_STATUS_ENUM,
@@ -63,7 +84,7 @@ export class ProcessIndexerNotificationUseCase {
 
   /**
    * Bloquea el job más reciente del documento y le aplica la notificación si la transición es válida.
-   * El bloqueo evita que un `received` tardío, procesado en paralelo, pise a un `indexed`.
+   * El bloqueo evita que un `RECEIVED` tardío, procesado en paralelo, pise a un `INDEXED`.
    *
    * @param notification - Notificación del indexador.
    * @returns `true` si cambió el job; `false` si ya estaba aplicada o el job está finalizado.
@@ -75,7 +96,7 @@ export class ProcessIndexerNotificationUseCase {
    * ```ts
    * await useCase.execute({
    *   jobId: '9f2c...', externalDocumentId: '3fa8...', clientDocumentId: document.id,
-   *   state: 'received', duplicate: true,
+   *   state: 'RECEIVED', duplicate: true, eventId: '0b8e7d52-…', emittedAt: '2026-10-30T12:00:00.000Z',
    * }); // true
    * ```
    */
@@ -127,7 +148,7 @@ export class ProcessIndexerNotificationUseCase {
       | undefined;
 
     job.status = status;
-    // Fuera del estado `received` también: si ese webhook se perdió, el job igual queda identificado.
+    // Fuera del estado `RECEIVED` también: si ese webhook se perdió, el job igual queda identificado.
     job.externalJobId = job.externalJobId ?? notification.jobId;
     job.externalDocumentId =
       job.externalDocumentId ?? notification.externalDocumentId;
@@ -137,8 +158,11 @@ export class ProcessIndexerNotificationUseCase {
       response: {
         providerState: notification.state,
         duplicate: notification.duplicate ?? previous?.duplicate ?? false,
+        eventId: notification.eventId ?? null,
+        emittedAt: notification.emittedAt ?? null,
         receivedAt: now.toISOString(),
       },
+      ...(notification.result ? { result: { ...notification.result } } : {}),
     };
 
     if (status === DOCUMENT_INDEXING_STATUS_ENUM.RECEIVED) {

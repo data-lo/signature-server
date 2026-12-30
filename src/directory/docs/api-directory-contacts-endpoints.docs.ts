@@ -121,18 +121,19 @@ export function ApiGetDirectoryContact() {
   );
 }
 
-/** `GET /directory-contacts?search=` — búsqueda por nombre o correo. */
+/** `GET /directory-contacts?search=` — búsqueda por nombre o correo, o recientes sin texto. */
 export function ApiSearchDirectoryContacts() {
   return applyDecorators(
     directoryContactsCommon(),
     ApiOperation({
       summary: 'Buscar contactos del directorio por nombre o correo',
       description:
-        'Coincidencia parcial y sin distinguir mayúsculas contra el nombre completo (nombre y apellidos) y el correo, sólo entre los contactos vigentes del directorio de la cuenta activa. Ordena por apellido y nombre. `email` es el parámetro anterior y se conserva como alias obsoleto de `search`.',
+        'Coincidencia parcial y sin distinguir mayúsculas contra el nombre completo (nombre y apellidos) y el correo, entre todos los contactos vigentes del directorio de la cuenta activa. Ordena por apellido y nombre. Sin `search` (ni `email`) responde los contactos creados más recientemente, del más nuevo al más antiguo (15 por omisión). `email` es el parámetro anterior y se conserva como alias obsoleto de `search`.',
     }),
     ApiResponse({
       status: 200,
-      description: 'Contactos que coinciden (puede ser una lista vacía)',
+      description:
+        'Contactos que coinciden, o los más recientes sin texto (puede ser una lista vacía)',
       schema: wrapped({
         type: 'array',
         items: { $ref: getSchemaPath(DirectoryContactResponse) },

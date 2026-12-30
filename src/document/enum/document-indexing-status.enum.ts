@@ -19,13 +19,14 @@ export enum DOCUMENT_INDEXING_STATUS_ENUM {
 }
 
 /**
- * Estado que persiste cada `state` del webhook del indexador. Es la única lista de estados del
- * proveedor: de aquí salen también los que acepta la validación del webhook.
+ * Estado que persiste cada `payload.state` del indexador, escrito como lo manda su contrato (en
+ * mayúsculas). Hoy el webhook sólo trae `RECEIVED` (evento `INDEXING_ENQUEUED`); `INDEXED` y
+ * `FAILED` quedan para cuando el contrato defina los eventos de resultado.
  */
 export const DOCUMENT_INDEXING_STATUS_BY_PROVIDER_STATE = {
-  received: DOCUMENT_INDEXING_STATUS_ENUM.RECEIVED,
-  indexed: DOCUMENT_INDEXING_STATUS_ENUM.INDEXED,
-  failed: DOCUMENT_INDEXING_STATUS_ENUM.FAILED,
+  RECEIVED: DOCUMENT_INDEXING_STATUS_ENUM.RECEIVED,
+  INDEXED: DOCUMENT_INDEXING_STATUS_ENUM.INDEXED,
+  FAILED: DOCUMENT_INDEXING_STATUS_ENUM.FAILED,
 } as const;
 
 export type IndexerProviderState =
