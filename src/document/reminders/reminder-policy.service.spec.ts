@@ -144,4 +144,88 @@ describe('ReminderPolicyService', () => {
       ).toBe(true);
     });
   });
+
+  describe('evaluate', () => {
+    const signer = buildSigner();
+
+    it('REMIND exactamente cuando canRemind', () => {
+      expect(policy.evaluate(buildDocument(), signer, [signer])).toBe('REMIND');
+    });
+
+    it('WAIT_TURN si en firma secuencial firma alguien antes', () => {
+      const first = buildSigner({ id: 'signer-0', signingOrder: 0 });
+
+      expect(policy.evaluate(buildDocument(), signer, [first, signer])).toBe(
+        'WAIT_TURN',
+      );
+    });
+
+    it.each([
+      DOCUMENT_STATUS_ENUM.CREATED,
+      DOCUMENT_STATUS_ENUM.PENDING_APPROVAL,
+    ])(
+      'WAIT_TURN con el documento en %s (todavía puede entrar a firma)',
+      (status) => {
+        expect(
+          policy.evaluate(buildDocument({ status }), signer, [signer]),
+        ).toBe('WAIT_TURN');
+      },
+    );
+
+    it.each([
+      [
+        'documento cancelado',
+        buildDocument({ status: DOCUMENT_STATUS_ENUM.CANCELLED }),
+        signer,
+      ],
+      [
+        'documento completado',
+        buildDocument({ status: DOCUMENT_STATUS_ENUM.COMPLETED }),
+        signer,
+      ],
+      [
+        'recordatorios apagados',
+        buildDocument({ remindersEnabled: false }),
+        signer,
+      ],
+      [
+        'documento de integración',
+        buildDocument({ createdViaApiKeyId: 'key-1' }),
+        signer,
+      ],
+      [
+        'firmante que ya firmó',
+        buildDocument(),
+        buildSigner({ status: COLLABORATOR_STATUS_ENUM.SIGNED }),
+      ],
+      [
+        'firmante que rechazó',
+        buildDocument(),
+        buildSigner({ status: COLLABORATOR_STATUS_ENUM.REJECTED }),
+      ],
+      ['sin correo', buildDocument(), buildSigner({ email: '' })],
+      [
+        'testigo',
+        buildDocument(),
+        buildSigner({ colaboratorType: COLABORATOR_TYPE_ENUM.WITNESS }),
+      ],
+    ])('FINISHED: %s', (_case, document, collaborator) => {
+      expect(policy.evaluate(document, collaborator, [collaborator])).toBe(
+        'FINISHED',
+      );
+    });
+
+    it('la participación terminada gana a la espera de turno', () => {
+      const first = buildSigner({ id: 'signer-0', signingOrder: 0 });
+      const signed = buildSigner({ status: COLLABORATOR_STATUS_ENUM.SIGNED });
+
+      expect(
+        policy.evaluate(
+          buildDocument({ status: DOCUMENT_STATUS_ENUM.PENDING_APPROVAL }),
+          signed,
+          [first, signed],
+        ),
+      ).toBe('FINISHED');
+    });
+  });
 });

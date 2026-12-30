@@ -12,8 +12,10 @@ import {
   DueReminder,
   ReminderClaimsService,
   ReminderReservation,
+  StaleReservationRecovery,
 } from './reminder-claims.service';
 import { ReminderPolicyService } from './reminder-policy.service';
+import { ReminderScheduleService } from './reminder-schedule.service';
 import { SignatureRemindersConfig } from './signature-reminders.config';
 
 /** Resultado de una pasada, para el log del job. */
@@ -26,19 +28,33 @@ export interface ProcessDueRemindersSummary {
   reserved: number;
   /** Programaciones terminadas porque ya no admiten recordatorios. */
   finished: number;
+  /** Programaciones aplazadas porque el firmante espera su turno. */
+  deferred: number;
   /** Elegibles que se saltaron porque su evento anterior sigue sin publicarse. */
   pendingEvent: number;
   /** Eventos que la outbox publicó tras el commit (de este lote o atrasados). */
   published: number;
+  /** Reservas vencidas revisadas al inicio de la pasada (`recoverStaleReservations`). */
+  recovery: StaleReservationRecovery;
 }
+
+/** Recuperación sin reservas vencidas. */
+const EMPTY_RECOVERY: StaleReservationRecovery = {
+  found: 0,
+  released: 0,
+  pendingEvent: 0,
+  uncertain: 0,
+};
 
 /** Resumen de una pasada que no procesó nada. */
 const EMPTY_SUMMARY: Omit<ProcessDueRemindersSummary, 'enabled'> = {
   found: 0,
   reserved: 0,
   finished: 0,
+  deferred: 0,
   pendingEvent: 0,
   published: 0,
+  recovery: EMPTY_RECOVERY,
 };
 
 /** El firmante y lo que la política necesita para evaluarlo. */
@@ -63,10 +79,14 @@ interface ReminderCandidate {
  *
  * Registrar el evento no toca `sent_count`: el envío todavía no ocurrió.
  *
- * Un recordatorio que ya no admite envíos (el firmante firmó o rechazó, el documento salió de
- * firma, se apagaron sus recordatorios) se termina (`next_attempt_at = NULL`): si se dejara, sería
- * siempre el más atrasado y ocuparía el lote en todas las pasadas. Ese estado no tiene regreso —un
- * firmante programado ya estaba en turno, y el turno sólo avanza—, así que terminar es seguro.
+ * Cada pasada empieza recuperando las reservas vencidas (`recoverStaleReservations`, en su propia
+ * transacción): una reserva vencida ya no se considera disponible, así que sólo vuelve a la cola
+ * si se comprueba que no salió ningún correo.
+ *
+ * Según `ReminderPolicyService.evaluate`, un recordatorio cuya participación terminó (el firmante
+ * firmó o rechazó, el documento salió de firma, se apagaron sus recordatorios) se termina
+ * (`next_attempt_at = NULL`): si se dejara, sería siempre el más atrasado y ocuparía el lote en
+ * todas las pasadas. Uno que espera su turno se reserva y se aplaza (`deferReminder`) sin evento.
  */
 @Injectable()
 export class ProcessDueRemindersUseCase {
@@ -76,6 +96,7 @@ export class ProcessDueRemindersUseCase {
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly config: SignatureRemindersConfig,
     private readonly claims: ReminderClaimsService,
+    private readonly schedules: ReminderScheduleService,
     private readonly policy: ReminderPolicyService,
     private readonly notificationEvents: NotificationEventsProducer,
   ) {}
@@ -95,16 +116,18 @@ export class ProcessDueRemindersUseCase {
    * @example
    * ```ts
    * const summary = await useCase.execute();
-   * // { enabled: true, found: 3, reserved: 2, finished: 1, pendingEvent: 0, published: 2 }
+   * // { enabled: true, found: 3, reserved: 2, finished: 1, deferred: 0, pendingEvent: 0,
+   * //   published: 2, recovery: { found: 0, released: 0, pendingEvent: 0, uncertain: 0 } }
    * ```
    */
   async execute(): Promise<ProcessDueRemindersSummary> {
     if (!this.config.isEnabled()) {
       return { enabled: false, ...EMPTY_SUMMARY };
     }
-    const summary = await this.processBatch(
-      this.config.getSettings().batchSize,
-    );
+    const { batchSize } = this.config.getSettings();
+    const recovery = await this.recoverStaleReservations(batchSize);
+    const summary = await this.processBatch(batchSize);
+    summary.recovery = recovery;
     if (summary.reserved > 0) {
       summary.published = await this.publishPending(summary.reserved);
     }
@@ -112,9 +135,40 @@ export class ProcessDueRemindersUseCase {
   }
 
   /**
+   * Recupera las reservas vencidas antes de leer el lote, en su propia transacción: así las que se
+   * liberan entran ya en esta pasada. Un fallo aquí no detiene la pasada; se registra y las
+   * reservas esperan a la siguiente.
+   *
+   * @param limit - Máximo de reservas a revisar (el tamaño del lote).
+   * @returns Qué se hizo con las reservas vencidas; todo en cero si la recuperación falló.
+   *
+   * @throws Nada.
+   *
+   * @example
+   * ```ts
+   * const recovery = await this.recoverStaleReservations(100);
+   * ```
+   */
+  private async recoverStaleReservations(
+    limit: number,
+  ): Promise<StaleReservationRecovery> {
+    try {
+      return await this.dataSource.transaction((manager) =>
+        this.claims.recoverStaleReservations(manager, limit),
+      );
+    } catch (error) {
+      this.logger.error(
+        `No se pudieron recuperar las reservas vencidas de recordatorios: ${error instanceof Error ? error.message : error}`,
+        error instanceof Error ? error.stack : undefined,
+      );
+      return { ...EMPTY_RECOVERY };
+    }
+  }
+
+  /**
    * Procesa los recordatorios vencidos dentro de una transacción: los bloquea, los valida y,
-   * según el caso, los termina, los salta (evento anterior sin publicar) o los reserva con su
-   * evento.
+   * según el caso, los termina, los aplaza (espera de turno), los salta (evento anterior sin
+   * publicar) o los reserva con su evento.
    *
    * @param batchSize - Máximo de recordatorios del lote.
    * @returns El resumen del lote.
@@ -138,14 +192,21 @@ export class ProcessDueRemindersUseCase {
 
       for (const candidate of await this.loadCandidates(manager, due)) {
         const { reminder, collaborator, document, signers } = candidate;
-        const eligible =
-          !!collaborator &&
-          !!document &&
-          this.policy.canRemind(document, collaborator, signers);
+        const decision =
+          collaborator && document
+            ? this.policy.evaluate(document, collaborator, signers)
+            : 'FINISHED';
 
-        if (!eligible) {
+        if (decision === 'FINISHED') {
           await this.claims.finishSchedule(manager, reminder.collaboratorId);
           summary.finished += 1;
+          continue;
+        }
+
+        if (decision === 'WAIT_TURN') {
+          if (await this.reserveAndDefer(manager, reminder)) {
+            summary.deferred += 1;
+          }
           continue;
         }
 
@@ -162,6 +223,34 @@ export class ProcessDueRemindersUseCase {
       }
       return summary;
     });
+  }
+
+  /**
+   * Reserva y aplaza en la misma transacción, sin evento: el firmante todavía no está en turno.
+   * La reserva es la prueba de propiedad que exige `deferReminder`; el aplazamiento la libera.
+   *
+   * @param manager - `EntityManager` de la transacción del lote.
+   * @param reminder - Recordatorio vencido y bloqueado.
+   * @returns `true` si se aplazó.
+   *
+   * @throws {QueryFailedError} Si falla la base.
+   *
+   * @example
+   * ```ts
+   * await this.reserveAndDefer(manager, reminder);
+   * ```
+   */
+  private async reserveAndDefer(
+    manager: EntityManager,
+    reminder: DueReminder,
+  ): Promise<boolean> {
+    const reservation = await this.claims.reserveReminder(
+      manager,
+      reminder.collaboratorId,
+      this.config.getSettings().leaseMinutes,
+    );
+    if (!reservation) return false;
+    return this.schedules.deferReminder(reservation, undefined, manager);
   }
 
   /**

@@ -9,6 +9,25 @@ import { collaboratorEmail } from '../utils/collaborator-display.util';
 import { isSignerTurn } from '../utils/next-signer.util';
 
 /**
+ * Qué hacer con un recordatorio:
+ * - `REMIND`: enviarlo.
+ * - `WAIT_TURN`: todavía no le toca (firma secuencial con alguien antes, o documento que aún no
+ *   entra a firma). Se aplaza: puede volver a aplicar.
+ * - `FINISHED`: la participación terminó (firmó, rechazó, el documento salió de firma, se apagaron
+ *   los recordatorios, sin correo). No vuelve a aplicar.
+ */
+export type ReminderDecision = 'REMIND' | 'WAIT_TURN' | 'FINISHED';
+
+/**
+ * Estados previos a la firma: el documento todavía puede llegar a `PENDING_SIGNATURE`, así que un
+ * recordatorio en uno de ellos espera en vez de terminar.
+ */
+const PRE_SIGNATURE_DOCUMENT_STATUSES: readonly DOCUMENT_STATUS_ENUM[] = [
+  DOCUMENT_STATUS_ENUM.CREATED,
+  DOCUMENT_STATUS_ENUM.PENDING_APPROVAL,
+];
+
+/**
  * Reglas de negocio que deciden si un firmante puede recibir recordatorios de firma.
  *
  * No consulta la base: recibe el documento y los colaboradores ya leídos, así que la misma regla
@@ -44,6 +63,50 @@ export class ReminderPolicyService {
       this.isDocumentEligible(document) &&
       this.isCollaboratorEligible(collaborator, signers, document.isSequential)
     );
+  }
+
+  /**
+   * Decide qué hacer con un recordatorio: enviarlo, esperar el turno o terminar la programación.
+   *
+   * `REMIND` coincide exactamente con `canRemind`. Lo que no se envía se separa en lo que puede
+   * volver a aplicar (`WAIT_TURN`: no es su turno, o el documento aún no entra a firma) y lo que
+   * no (`FINISHED`: cualquier otra condición incumplida).
+   *
+   * @param document - Documento del firmante.
+   * @param collaborator - Colaborador evaluado, con `account.user` cargado si tiene cuenta.
+   * @param signers - Todos los colaboradores SIGNER del documento.
+   * @returns La decisión.
+   *
+   * @throws Nada.
+   *
+   * @example
+   * ```ts
+   * policy.evaluate(document, signer, signers); // 'WAIT_TURN' si firma alguien antes
+   * ```
+   */
+  evaluate(
+    document: DocumentEntity,
+    collaborator: CollaboratorEntity,
+    signers: CollaboratorEntity[],
+  ): ReminderDecision {
+    if (this.canRemind(document, collaborator, signers)) return 'REMIND';
+
+    const documentConfigured =
+      document.remindersEnabled === true && !document.createdViaApiKeyId;
+    const participationOpen =
+      collaborator.colaboratorType === COLABORATOR_TYPE_ENUM.SIGNER &&
+      collaborator.status === COLLABORATOR_STATUS_ENUM.PENDING &&
+      collaboratorEmail(collaborator).trim() !== '';
+    if (!documentConfigured || !participationOpen) return 'FINISHED';
+
+    if (PRE_SIGNATURE_DOCUMENT_STATUSES.includes(document.status)) {
+      return 'WAIT_TURN';
+    }
+    if (document.status !== DOCUMENT_STATUS_ENUM.PENDING_SIGNATURE) {
+      return 'FINISHED';
+    }
+    // Documento en firma y participación abierta: lo único que falta es el turno.
+    return 'WAIT_TURN';
   }
 
   /**

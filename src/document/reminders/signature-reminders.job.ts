@@ -42,7 +42,7 @@ export class SignatureRemindersJob {
   async run(): Promise<void> {
     try {
       const summary = await this.processDueReminders.execute();
-      if (summary.found > 0) {
+      if (summary.found > 0 || summary.recovery.found > 0) {
         this.logger.log(
           JSON.stringify({ event: 'signature_reminders.run', ...summary }),
         );

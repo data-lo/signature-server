@@ -15,7 +15,13 @@ import {
   ReminderClaimsService,
   ReminderReservation,
 } from 'src/document/reminders/reminder-claims.service';
+import {
+  alertUncertainDelivery,
+  classifyEmailError,
+  ReminderDeliveryError,
+} from 'src/document/reminders/reminder-delivery';
 import { ReminderPolicyService } from 'src/document/reminders/reminder-policy.service';
+import { ReminderScheduleService } from 'src/document/reminders/reminder-schedule.service';
 import { SignatureRemindersConfig } from 'src/document/reminders/signature-reminders.config';
 import { SigningLinkService } from 'src/signing-invitation/signing-link.service';
 
@@ -33,16 +39,23 @@ const UUID_PATTERN =
 
 /** Qué pasó con un evento de recordatorio. */
 export type SignatureReminderOutcome =
-  /** Correo aceptado por SendGrid y envío registrado. */
+  /** Correo aceptado por SendGrid y envío registrado (`markAsSent`). */
   | 'SENT'
-  /** El firmante ya no admite recordatorios: sin correo y programación terminada. */
-  | 'SKIPPED_NOT_ELIGIBLE'
+  /** La participación terminó: sin correo y programación finalizada (`finishReminder`). */
+  | 'FINISHED'
+  /** Todavía no es su turno: sin correo y programación aplazada (`deferReminder`). */
+  | 'DEFERRED'
   /** El token no era válido o ya lo había tomado otra entrega: no se hizo nada. */
   | 'SKIPPED_NOT_CLAIMED'
   /** Payload incompleto: no se hizo nada. */
   | 'INVALID_PAYLOAD'
-  /** Falló el envío (o la lectura posterior al reclamo): reintento programado. */
-  | 'FAILED';
+  /** Fallo confirmado, el correo no salió: reintento programado (`markAsFailed`). */
+  | 'FAILED'
+  /**
+   * El correo pudo haber salido (tiempo agotado, conexión cortada, o salió y no se pudo registrar):
+   * aplazado un intervalo completo y alerta `signature_reminders.uncertain_delivery`.
+   */
+  | 'UNCERTAIN';
 
 /** Todo lo que hace falta para decidir y enviar un recordatorio. */
 export interface SignatureReminderContext {
@@ -62,13 +75,20 @@ export interface SignatureReminderContext {
  *    entregas simultáneas del mismo evento producen un único correo; un evento viejo, cuya reserva
  *    ya se reemplazó, no envía nada.
  * 2. **Validación**: vuelve a leer documento, colaborador y firmantes y aplica
- *    `ReminderPolicyService.canRemind` (estado del documento, firmante pendiente con correo, turno
- *    en firma secuencial o cualquiera pendiente en paralela). Si ya no aplica —por ejemplo, ya
- *    firmó— no hay correo y la programación termina.
+ *    `ReminderPolicyService.evaluate`. Participación finalizada (firmó, rechazó, el documento
+ *    salió de firma) → `finishReminder`; esperando turno → `deferReminder`.
  * 3. **Envío**: enlace individual (`SigningLinkService.signerLink`) y la plantilla de recordatorio
  *    (`EmailService.sendDocumentSignatureReminderNotification`).
- * 4. **Resultado**: envío aceptado → `markSent` (siguiente a `INTERVAL_HOURS`); fallo →
- *    `markFailed` (reintento a `RETRY_MINUTES`), sin tocar `sent_count`.
+ * 4. **Resultado** (`ReminderScheduleService`, siempre condicionado al token del consumidor):
+ *    - envío aceptado → `markAsSent` (siguiente a `INTERVAL_HOURS`, `failure_count = 0`);
+ *    - fallo confirmado (SendGrid respondió con error, o falló algo antes de enviar) →
+ *      `markAsFailed` (reintento a `RETRY_MINUTES`, `failure_count + 1`);
+ *    - resultado incierto (tiempo agotado, conexión cortada, o el correo salió y falló el registro)
+ *      → `deferReminder` un intervalo completo + alerta, para no reenviar de inmediato.
+ *
+ * Si el consumidor muere sin registrar nada, su reserva vence y la recupera
+ * `ReminderClaimsService.recoverStaleReservations` como resultado incierto. Un consumidor con un
+ * token viejo no sobrescribe el resultado de otro: todas las escrituras exigen su token.
  *
  * Nunca lanza: Kafka no reintenta el mensaje. Los reintentos los da la propia programación.
  * Los logs llevan sólo identificadores, nunca el correo.
@@ -85,6 +105,7 @@ export class SendSignatureReminderUseCase {
     @InjectRepository(UserEntity)
     private readonly userRepository: Repository<UserEntity>,
     private readonly claims: ReminderClaimsService,
+    private readonly schedules: ReminderScheduleService,
     private readonly policy: ReminderPolicyService,
     private readonly config: SignatureRemindersConfig,
     private readonly signingLinks: SigningLinkService,
@@ -97,7 +118,8 @@ export class SendSignatureReminderUseCase {
    * @param payload - Mensaje de `notification.signature-reminder`.
    * @returns Qué pasó con el evento (también queda en el log).
    *
-   * @throws Nada: cualquier error se registra; si ocurrió tras el reclamo, se programa el reintento.
+   * @throws Nada: cualquier error se registra; si ocurrió tras el reclamo, se registra como fallo
+   *   confirmado o incierto según dónde ocurrió.
    *
    * @example
    * ```ts
@@ -121,6 +143,8 @@ export class SendSignatureReminderUseCase {
 
     const settings = this.config.getSettings();
     let claimed: ReminderReservation | null = null;
+    let sent = false;
+    const ids = `documento ${documentId}, colaborador ${collaboratorId}`;
     try {
       claimed = await this.claims.claimReminder(
         collaboratorId,
@@ -136,31 +160,61 @@ export class SendSignatureReminderUseCase {
 
       const context = await this.getReminderContext(documentId, collaboratorId);
       const { document, collaborator, signers, requester } = context;
-      if (
-        !document ||
-        !collaborator ||
-        !requester ||
-        !this.policy.canRemind(document, collaborator, signers)
-      ) {
-        await this.claims.finishReserved(claimed);
+      const decision =
+        document && collaborator && requester
+          ? this.policy.evaluate(document, collaborator, signers)
+          : 'FINISHED';
+      if (decision === 'FINISHED') {
+        await this.schedules.finishReminder(claimed);
         this.logger.log(
-          `Recordatorio ${eventId} omitido: el colaborador ${collaboratorId} ya no admite recordatorios (documento ${documentId})`,
+          `Recordatorio ${eventId} omitido: la participación terminó (${ids})`,
         );
-        return 'SKIPPED_NOT_ELIGIBLE';
+        return 'FINISHED';
+      }
+      if (decision === 'WAIT_TURN') {
+        await this.schedules.deferReminder(claimed);
+        this.logger.log(
+          `Recordatorio ${eventId} aplazado: el firmante espera su turno (${ids})`,
+        );
+        return 'DEFERRED';
       }
 
       await this.sendReminder(context);
-      await this.claims.markSent(claimed, settings.intervalHours);
-      this.logger.log(
-        `Recordatorio ${eventId} enviado (documento ${documentId}, colaborador ${collaboratorId})`,
-      );
+      sent = true;
+      if (!(await this.schedules.markAsSent(claimed))) {
+        this.logger.warn(
+          `Recordatorio ${eventId} enviado, pero la reserva ya no era del consumidor (${ids})`,
+        );
+      } else {
+        this.logger.log(`Recordatorio ${eventId} enviado (${ids})`);
+      }
       return 'SENT';
     } catch (error) {
       this.logger.error(
-        `Error procesando el recordatorio ${eventId} (documento ${documentId}, colaborador ${collaboratorId}): ${error instanceof Error ? error.message : error}`,
+        `Error procesando el recordatorio ${eventId} (${ids}): ${error instanceof Error ? error.message : error}`,
         error instanceof Error ? error.stack : undefined,
       );
-      if (claimed) await this.recordFailure(claimed, settings.retryMinutes);
+      if (!claimed) return 'FAILED';
+
+      // Enviado y sin registrar, o SendGrid sin respuesta clara: no se reintenta de inmediato.
+      const uncertain =
+        sent ||
+        (error instanceof ReminderDeliveryError &&
+          error.certainty === 'UNCERTAIN');
+      if (uncertain) {
+        alertUncertainDelivery(this.logger, {
+          collaboratorId,
+          documentId,
+          eventId,
+          source: 'consumer',
+          reason: sent
+            ? 'sent_but_not_recorded'
+            : (error as ReminderDeliveryError).reason,
+        });
+        await this.recordResult(claimed, 'UNCERTAIN');
+        return 'UNCERTAIN';
+      }
+      await this.recordResult(claimed, 'FAILED');
       return 'FAILED';
     }
   }
@@ -219,7 +273,8 @@ export class SendSignatureReminderUseCase {
    * @param context - Contexto ya validado (documento, colaborador y solicitante presentes).
    * @returns Nada, una vez que SendGrid aceptó el mensaje.
    *
-   * @throws {InternalServerErrorException} Si SendGrid rechaza el envío.
+   * @throws {ReminderDeliveryError} Si falla el correo: `CONFIRMED` si SendGrid respondió con error
+   *   o no hubo conexión, `UNCERTAIN` si pudo haber salido (tiempo agotado, conexión cortada).
    * @throws {QueryFailedError} Si falla la emisión del enlace.
    *
    * @example
@@ -241,40 +296,50 @@ export class SendSignatureReminderUseCase {
     const requesterName =
       `${requester.firstName ?? ''} ${requester.lastName ?? ''}`.trim() || null;
 
-    await this.emailService.sendDocumentSignatureReminderNotification(
-      recipientEmail,
-      collaboratorDisplayName(collaborator),
-      document.fileName,
-      requester.email,
-      accessUrl,
-      requesterName,
-    );
+    try {
+      await this.emailService.sendDocumentSignatureReminderNotification(
+        recipientEmail,
+        collaboratorDisplayName(collaborator),
+        document.fileName,
+        requester.email,
+        accessUrl,
+        requesterName,
+      );
+    } catch (error) {
+      const { certainty, reason } = classifyEmailError(error);
+      throw new ReminderDeliveryError(certainty, reason, error);
+    }
   }
 
   /**
-   * Registra el fallo y programa el reintento. Si eso también falla, la reserva vence sola y el
-   * proceso programado vuelve a tomar el recordatorio.
+   * Registra un envío no exitoso sin dejar que un error de la base escape del consumidor: fallo
+   * confirmado → `markAsFailed`; incierto → `deferReminder` un intervalo completo. Si tampoco
+   * esto se puede escribir, la reserva vence y la recupera `recoverStaleReservations`.
    *
    * @param claimed - Reserva del consumidor.
-   * @param retryMinutes - Minutos hasta el reintento.
+   * @param result - Qué registrar.
    * @returns Nada.
    *
    * @throws Nada.
    *
    * @example
    * ```ts
-   * await this.recordFailure(claimed, 60);
+   * await this.recordResult(claimed, 'FAILED');
    * ```
    */
-  private async recordFailure(
+  private async recordResult(
     claimed: ReminderReservation,
-    retryMinutes: number,
+    result: 'FAILED' | 'UNCERTAIN',
   ): Promise<void> {
     try {
-      await this.claims.markFailed(claimed, retryMinutes);
+      if (result === 'FAILED') {
+        await this.schedules.markAsFailed(claimed);
+      } else {
+        await this.schedules.deferReminder(claimed);
+      }
     } catch (error) {
       this.logger.error(
-        `No se pudo registrar el fallo del recordatorio del colaborador ${claimed.collaboratorId}; la reserva vencerá sola: ${error}`,
+        `No se pudo registrar el resultado ${result} del recordatorio del colaborador ${claimed.collaboratorId}; la reserva vencerá y se recuperará: ${error}`,
       );
     }
   }

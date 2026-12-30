@@ -11,6 +11,13 @@ import {
   FIRST_SIGNATURE_REMINDER_DELAY_MS,
   ReminderScheduleService,
 } from './reminder-schedule.service';
+import {
+  DEFAULT_SIGNATURE_REMINDERS_SETTINGS,
+  SignatureRemindersConfig,
+} from './signature-reminders.config';
+
+/** Normaliza espacios para comparar fragmentos del SQL. */
+const sql = (call: unknown[]) => String(call[0]).replace(/\s+/g, ' ');
 
 function buildDocument(overrides: Partial<DocumentEntity> = {}) {
   return {
@@ -40,7 +47,10 @@ describe('ReminderScheduleService', () => {
   let documentRepository: { findOne: jest.Mock };
   let collaboratorRepository: { find: jest.Mock };
   let insertBuilder: Record<string, jest.Mock>;
-  let reminderScheduleRepository: { createQueryBuilder: jest.Mock };
+  let reminderScheduleRepository: {
+    createQueryBuilder: jest.Mock;
+    manager: { query: jest.Mock };
+  };
 
   const invitedAt = new Date('2026-12-19T10:00:00.000Z');
 
@@ -63,12 +73,18 @@ describe('ReminderScheduleService', () => {
     };
     reminderScheduleRepository = {
       createQueryBuilder: jest.fn(() => insertBuilder),
+      manager: {
+        query: jest.fn().mockResolvedValue([[{ collaborator_id: 'c-1' }], 1]),
+      },
     };
     service = new ReminderScheduleService(
       reminderScheduleRepository as never,
       documentRepository as never,
       collaboratorRepository as never,
       new ReminderPolicyService(),
+      {
+        getSettings: () => ({ ...DEFAULT_SIGNATURE_REMINDERS_SETTINGS }),
+      } as unknown as SignatureRemindersConfig,
     );
     jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
   });
@@ -201,6 +217,94 @@ describe('ReminderScheduleService', () => {
         false,
       );
       expect(error).toHaveBeenCalled();
+    });
+  });
+
+  describe('resultado de un intento', () => {
+    const lease = { collaboratorId: 'c-1', leaseToken: 'consumer-tok' };
+    const query = () => reminderScheduleRepository.manager.query;
+
+    /** Toda escritura de resultado exige el token, una programación activa y libera la reserva. */
+    function expectLeasedUpdate(call: unknown[]) {
+      expect(sql(call)).toContain(
+        'WHERE collaborator_id = $1 AND next_attempt_at IS NOT NULL AND lease_token = $2',
+      );
+      expect(sql(call)).toContain(
+        'lease_token = NULL, lease_expires_at = NULL',
+      );
+    }
+
+    it('markAsSent: +24 h, last_sent_at, sent_count + 1, failure_count en 0', async () => {
+      await expect(service.markAsSent(lease)).resolves.toBe(true);
+
+      const [call] = query().mock.calls;
+      expectLeasedUpdate(call);
+      expect(sql(call)).toContain('last_sent_at = now()');
+      expect(sql(call)).toContain('sent_count = sent_count + 1');
+      expect(sql(call)).toContain('failure_count = 0');
+      expect(sql(call)).toContain(
+        'next_attempt_at = now() + make_interval(mins => $3)',
+      );
+      expect(call[1]).toEqual(['c-1', 'consumer-tok', 24 * 60]);
+    });
+
+    it('markAsFailed: +1 h y failure_count + 1, sin tocar last_sent_at ni sent_count', async () => {
+      await expect(service.markAsFailed(lease)).resolves.toBe(true);
+
+      const [call] = query().mock.calls;
+      expectLeasedUpdate(call);
+      expect(sql(call)).toContain('failure_count = failure_count + 1');
+      expect(sql(call)).not.toContain('sent_count');
+      expect(sql(call)).not.toContain('last_sent_at');
+      expect(call[1]).toEqual(['c-1', 'consumer-tok', 60]);
+    });
+
+    it('fallos consecutivos: cada llamada suma sobre el valor de la fila, no sobre uno leído', async () => {
+      await service.markAsFailed(lease);
+      await service.markAsFailed(lease);
+
+      for (const call of query().mock.calls) {
+        expect(sql(call)).toContain('failure_count = failure_count + 1');
+      }
+    });
+
+    it('finishReminder: next_attempt_at en NULL sin tocar contadores', async () => {
+      await expect(service.finishReminder(lease)).resolves.toBe(true);
+
+      const [call] = query().mock.calls;
+      expectLeasedUpdate(call);
+      expect(sql(call)).toContain('SET next_attempt_at = NULL');
+      expect(sql(call)).not.toContain('count');
+      expect(call[1]).toEqual(['c-1', 'consumer-tok']);
+    });
+
+    it('deferReminder: por omisión aplaza un intervalo, o lo que se indique, sin contar nada', async () => {
+      await service.deferReminder(lease);
+      await service.deferReminder(lease, 30);
+
+      const [first, second] = query().mock.calls;
+      expectLeasedUpdate(first);
+      expect(sql(first)).not.toContain('count');
+      expect(first[1]).toEqual(['c-1', 'consumer-tok', 24 * 60]);
+      expect(second[1]).toEqual(['c-1', 'consumer-tok', 30]);
+    });
+
+    it('token viejo: no escribe y devuelve false', async () => {
+      query().mockResolvedValue([[], 0]);
+
+      await expect(service.markAsSent(lease)).resolves.toBe(false);
+      await expect(service.markAsFailed(lease)).resolves.toBe(false);
+      await expect(service.finishReminder(lease)).resolves.toBe(false);
+      await expect(service.deferReminder(lease)).resolves.toBe(false);
+    });
+
+    it('usa el EntityManager de la transacción si se pasa', async () => {
+      const transactional = { query: jest.fn().mockResolvedValue([[], 0]) };
+
+      await service.deferReminder(lease, 60, transactional as never);
+
+      expect(transactional.query).toHaveBeenCalledTimes(1);
+      expect(query()).not.toHaveBeenCalled();
     });
   });
 });

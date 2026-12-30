@@ -1,8 +1,11 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, EntityManager } from 'typeorm';
 
 import { EVENT_TYPE_ENUM } from 'src/event/enums/event-type.enum';
+
+import { alertUncertainDelivery } from './reminder-delivery';
+import { ReminderScheduleService } from './reminder-schedule.service';
 
 /** Un recordatorio vencido y disponible, bloqueado por la transacción que lo leyó. */
 export interface DueReminder {
@@ -17,19 +20,47 @@ export interface ReminderReservation {
   leaseExpiresAt: Date;
 }
 
+/**
+ * Estado del evento de outbox que corresponde al token de una reserva vencida:
+ * - `PENDING`: el evento existe y no se ha publicado (Kafka caído). Hay que esperarlo.
+ * - `PUBLISHED`: se publicó y nadie lo reclamó (el reclamo cambia el token). Ningún correo salió.
+ * - `NONE`: no hay evento con ese token, así que es el token propio de un consumidor que reclamó
+ *   y no registró el resultado (se cayó durante o después del envío). Resultado incierto.
+ */
+export type ExpiredReservationEventState = 'PENDING' | 'PUBLISHED' | 'NONE';
+
+/** Reserva vencida, bloqueada por la transacción que la leyó, con el estado de su evento. */
+export interface ExpiredReservation extends ReminderReservation {
+  eventState: ExpiredReservationEventState;
+}
+
+/** Resultado de una recuperación de reservas vencidas. */
+export interface StaleReservationRecovery {
+  /** Reservas vencidas encontradas (y bloqueadas) en esta pasada. */
+  found: number;
+  /** Evento publicado sin reclamar: reserva liberada, vuelve a quedar vencida. */
+  released: number;
+  /** Evento aún sin publicar: se deja, lo reclamará el consumidor cuando llegue. */
+  pendingEvent: number;
+  /** Consumidor que reclamó sin registrar resultado: aplazada y alertada. */
+  uncertain: number;
+}
+
 /** Fila de `reminder_schedules` tal como la devuelve el SQL crudo. */
 interface ReminderRow {
   collaborator_id: string;
   next_attempt_at?: Date;
   lease_token?: string;
   lease_expires_at?: Date;
+  event_state?: ExpiredReservationEventState;
 }
 
 /**
- * Condición de "disponible": sin reserva o con la reserva vencida. Va en la consulta y en la
- * reserva, sobre la tabla sin alias.
+ * Condición de "disponible": sin reserva. Una reserva VENCIDA no cuenta como disponible: puede
+ * tener un evento sin publicar o un envío de resultado incierto, y re-reservarla a ciegas podría
+ * duplicar el correo. Esas las revisa `recoverStaleReservations`, que decide si se liberan.
  */
-const AVAILABLE_SQL = `(lease_expires_at IS NULL OR lease_expires_at < now())`;
+const AVAILABLE_SQL = `lease_token IS NULL`;
 
 /**
  * Concurrencia de `reminder_schedules` entre instancias: lectura con bloqueo, reserva y
@@ -43,14 +74,23 @@ const AVAILABLE_SQL = `(lease_expires_at IS NULL OR lease_expires_at < now())`;
  *
  * Los métodos que forman parte de la pasada reciben el `EntityManager` de su transacción: sin
  * transacción, el `FOR UPDATE` se soltaría en cuanto termina la consulta.
+ *
+ * Las reservas que vencen sin resultado (`lease_expires_at < now()`) no vuelven solas a la cola:
+ * `recoverStaleReservations` las revisa al inicio de cada pasada, mirando antes el evento de su
+ * token, y sólo libera las que seguro no enviaron nada.
  */
 @Injectable()
 export class ReminderClaimsService {
-  constructor(@InjectDataSource() private readonly dataSource: DataSource) {}
+  private readonly logger = new Logger(ReminderClaimsService.name);
+
+  constructor(
+    @InjectDataSource() private readonly dataSource: DataSource,
+    private readonly schedules: ReminderScheduleService,
+  ) {}
 
   /**
-   * Consulta los recordatorios vencidos (`next_attempt_at <= now()`) y disponibles (sin reserva
-   * vigente), los más atrasados primero, y los bloquea con `FOR UPDATE SKIP LOCKED`.
+   * Consulta los recordatorios vencidos (`next_attempt_at <= now()`) y disponibles (sin reserva),
+   * los más atrasados primero, y los bloquea con `FOR UPDATE SKIP LOCKED`.
    *
    * Las programaciones terminadas (`next_attempt_at IS NULL`) no entran: la consulta usa el índice
    * parcial `IDX_reminder_schedules_next_attempt_at`.
@@ -92,7 +132,7 @@ export class ReminderClaimsService {
   /**
    * Asigna un token de reserva nuevo y su vencimiento (`now() + leaseMinutes`).
    *
-   * Vuelve a exigir que la fila esté disponible: si alguien la reservó entre la lectura y este
+   * Vuelve a exigir que la fila esté sin reserva: si alguien la reservó entre la lectura y este
    * `UPDATE` (sólo posible sin el bloqueo de `findDueReminders`), no se pisa su reserva.
    *
    * @param manager - `EntityManager` de la transacción de la pasada.
@@ -134,7 +174,8 @@ export class ReminderClaimsService {
 
   /**
    * Libera una reserva comprobando su propietario: sólo si el token sigue siendo el de
-   * `reservation`. Si venció y otra instancia la tomó, no se toca su reserva.
+   * `reservation`. Si otro (un consumidor que la reclamó, otra pasada) ya la cambió, no se toca.
+   * La fila queda disponible con su `next_attempt_at`, sin contar envío ni fallo.
    *
    * @param reservation - Reserva a liberar.
    * @param manager - Transacción en curso; por omisión, la conexión del `DataSource`.
@@ -250,118 +291,116 @@ export class ReminderClaimsService {
   }
 
   /**
-   * Registra un recordatorio enviado: fecha del envío, `sent_count + 1`, fallos en cero, el
-   * siguiente en `intervalHours` y la reserva liberada. Sólo si el token sigue siendo el del
-   * consumidor.
+   * Consulta las reservas vencidas (`lease_expires_at < now()`) de programaciones activas, las más
+   * antiguas primero, las bloquea con `FOR UPDATE SKIP LOCKED` y trae el estado del evento de
+   * outbox de su token (`PENDING`, `PUBLISHED` o `NONE`; ver `ExpiredReservationEventState`).
    *
-   * @param reservation - Reserva del consumidor (de `claimReminder`).
-   * @param intervalHours - Horas hasta el siguiente recordatorio.
-   * @returns `false` si la reserva ya no era del consumidor (no se escribió nada).
+   * El evento se busca por `metadata ->> 'leaseToken'` y `'collaboratorId'`, sin índice: la
+   * consulta corre sólo para las reservas vencidas del lote, que en operación normal son pocas.
+   *
+   * @param manager - `EntityManager` de la transacción de la recuperación.
+   * @param limit - Máximo de filas.
+   * @returns Las reservas vencidas; vacío si no hay ninguna.
    *
    * @throws {QueryFailedError} Si falla la base.
    *
    * @example
    * ```ts
-   * await claims.markSent(claimed, 24);
+   * const expired = await claims.findExpiredReservations(manager, 100);
    * ```
    */
-  async markSent(
-    reservation: Pick<ReminderReservation, 'collaboratorId' | 'leaseToken'>,
-    intervalHours: number,
-  ): Promise<boolean> {
-    return this.updateReserved(
-      reservation,
-      `last_sent_at = now(),
-       sent_count = sent_count + 1,
-       failure_count = 0,
-       next_attempt_at = now() + make_interval(hours => $3)`,
-      intervalHours,
+  async findExpiredReservations(
+    manager: EntityManager,
+    limit: number,
+  ): Promise<ExpiredReservation[]> {
+    const result: unknown = await manager.query(
+      `SELECT r.collaborator_id, r.lease_token, r.lease_expires_at, ev.event_state
+         FROM reminder_schedules r
+         CROSS JOIN LATERAL (
+           SELECT CASE
+                    WHEN count(*) = 0 THEN 'NONE'
+                    WHEN bool_or(e.published_at IS NULL) THEN 'PENDING'
+                    ELSE 'PUBLISHED'
+                  END AS event_state
+             FROM events e
+            WHERE e.event_type = $1
+              AND e.metadata ->> 'collaboratorId' = r.collaborator_id::text
+              AND e.metadata ->> 'leaseToken' = r.lease_token::text
+         ) ev
+        WHERE r.next_attempt_at IS NOT NULL
+          AND r.lease_token IS NOT NULL
+          AND r.lease_expires_at < now()
+        ORDER BY r.lease_expires_at, r.collaborator_id
+        LIMIT $2
+        FOR UPDATE OF r SKIP LOCKED`,
+      [EVENT_TYPE_ENUM.SIGNATURE_REMINDER, limit],
     );
+    return rowsOf<ReminderRow>(result).map((row) => ({
+      collaboratorId: row.collaborator_id,
+      leaseToken: row.lease_token as string,
+      leaseExpiresAt: new Date(row.lease_expires_at as Date),
+      eventState: row.event_state as ExpiredReservationEventState,
+    }));
   }
 
   /**
-   * Registra un envío fallido SIN tocar `last_sent_at` ni `sent_count`: suma el fallo, programa el
-   * reintento en `retryMinutes` y libera la reserva. Sólo si el token sigue siendo el del
-   * consumidor.
+   * Recupera las reservas abandonadas, decidiendo cada una por el evento de su token:
    *
-   * @param reservation - Reserva del consumidor (de `claimReminder`).
-   * @param retryMinutes - Minutos hasta el reintento.
-   * @returns `false` si la reserva ya no era del consumidor (no se escribió nada).
+   * | Evento del token | Qué pasó                                   | Acción                        |
+   * | ---------------- | ------------------------------------------ | ----------------------------- |
+   * | `PENDING`        | Kafka no lo ha publicado                    | Nada: lo reclamará al llegar  |
+   * | `PUBLISHED`      | Nadie lo reclamó; ningún correo salió        | `releaseLease`: vuelve a la cola |
+   * | `NONE`           | Un consumidor reclamó y no registró resultado | `deferReminder` + alerta      |
    *
-   * @throws {QueryFailedError} Si falla la base.
+   * En el caso `NONE` el correo pudo haber salido (el consumidor se cayó tras el envío, o falló al
+   * registrar el éxito): se aplaza un intervalo completo en vez de reenviar ya, y se registra la
+   * alerta `signature_reminders.uncertain_delivery` para conciliarlo. Un evento `PUBLISHED` que
+   * aún llegue tarde ya no reclama nada: su token dejó de estar en la fila.
+   *
+   * @param manager - `EntityManager` de la transacción de la recuperación; el bloqueo de las filas
+   *   dura lo que ella, así que dos instancias no recuperan la misma reserva.
+   * @param limit - Máximo de reservas a revisar.
+   * @returns Cuántas se encontraron y qué se hizo con ellas.
+   *
+   * @throws {QueryFailedError} Si falla la base; la transacción del llamador revierte.
    *
    * @example
    * ```ts
-   * await claims.markFailed(claimed, 60);
+   * const recovery = await dataSource.transaction((manager) =>
+   *   claims.recoverStaleReservations(manager, 100),
+   * );
    * ```
    */
-  async markFailed(
-    reservation: Pick<ReminderReservation, 'collaboratorId' | 'leaseToken'>,
-    retryMinutes: number,
-  ): Promise<boolean> {
-    return this.updateReserved(
-      reservation,
-      `failure_count = failure_count + 1,
-       next_attempt_at = now() + make_interval(mins => $3)`,
-      retryMinutes,
-    );
-  }
+  async recoverStaleReservations(
+    manager: EntityManager,
+    limit: number,
+  ): Promise<StaleReservationRecovery> {
+    const recovery: StaleReservationRecovery = {
+      found: 0,
+      released: 0,
+      pendingEvent: 0,
+      uncertain: 0,
+    };
+    const expired = await this.findExpiredReservations(manager, limit);
+    recovery.found = expired.length;
 
-  /**
-   * Termina la programación (`next_attempt_at = NULL`) y libera la reserva, sólo si el token sigue
-   * siendo el del consumidor: el firmante ya no admite recordatorios (firmó, rechazó, el documento
-   * salió de firma).
-   *
-   * @param reservation - Reserva del consumidor (de `claimReminder`).
-   * @returns `false` si la reserva ya no era del consumidor (no se escribió nada).
-   *
-   * @throws {QueryFailedError} Si falla la base.
-   *
-   * @example
-   * ```ts
-   * await claims.finishReserved(claimed); // ya firmó
-   * ```
-   */
-  async finishReserved(
-    reservation: Pick<ReminderReservation, 'collaboratorId' | 'leaseToken'>,
-  ): Promise<boolean> {
-    return this.updateReserved(reservation, 'next_attempt_at = NULL');
-  }
-
-  /**
-   * Aplica `assignments` y libera la reserva, sólo si el token sigue siendo el de `reservation`.
-   *
-   * @param reservation - Reserva vigente.
-   * @param assignments - Asignaciones SQL (constantes; `$3` es `value`, si se pasa).
-   * @param value - Valor de `$3`; sin él, la consulta sólo lleva `$1` y `$2`.
-   * @returns `true` si se actualizó la fila.
-   *
-   * @throws {QueryFailedError} Si falla la base.
-   *
-   * @example
-   * ```ts
-   * await this.updateReserved(reservation, 'failure_count = failure_count + 1', 60);
-   * ```
-   */
-  private async updateReserved(
-    reservation: Pick<ReminderReservation, 'collaboratorId' | 'leaseToken'>,
-    assignments: string,
-    value?: number,
-  ): Promise<boolean> {
-    const result: unknown = await this.dataSource.query(
-      `UPDATE reminder_schedules
-          SET ${assignments},
-              lease_token = NULL,
-              lease_expires_at = NULL,
-              updated_at = now()
-        WHERE collaborator_id = $1
-          AND lease_token = $2
-       RETURNING collaborator_id`,
-      value === undefined
-        ? [reservation.collaboratorId, reservation.leaseToken]
-        : [reservation.collaboratorId, reservation.leaseToken, value],
-    );
-    return rowsOf(result).length > 0;
+    for (const reservation of expired) {
+      if (reservation.eventState === 'PENDING') {
+        recovery.pendingEvent++;
+      } else if (reservation.eventState === 'PUBLISHED') {
+        if (await this.releaseLease(reservation, manager)) recovery.released++;
+      } else if (
+        await this.schedules.deferReminder(reservation, undefined, manager)
+      ) {
+        recovery.uncertain++;
+        alertUncertainDelivery(this.logger, {
+          collaboratorId: reservation.collaboratorId,
+          source: 'stale_reservation',
+          reason: 'lease_expired_without_result',
+        });
+      }
+    }
+    return recovery;
   }
 
   /**

@@ -1,10 +1,11 @@
-import { Logger } from '@nestjs/common';
+import { InternalServerErrorException, Logger } from '@nestjs/common';
 
 import { CollaboratorEntity } from 'src/document/entities/collaborator.entity';
 import { DocumentEntity } from 'src/document/entities/document.entity';
 import { COLABORATOR_TYPE_ENUM } from 'src/document/enum/colaborator-type.enum';
 import { COLLABORATOR_STATUS_ENUM } from 'src/document/enum/collaborator-status.enum';
 import { DOCUMENT_STATUS_ENUM } from 'src/document/enum/document-status.enum';
+import { UNCERTAIN_DELIVERY_ALERT } from 'src/document/reminders/reminder-delivery';
 import { ReminderPolicyService } from 'src/document/reminders/reminder-policy.service';
 import { SignatureRemindersConfig } from 'src/document/reminders/signature-reminders.config';
 import { SigningLinkService } from 'src/signing-invitation/signing-link.service';
@@ -45,6 +46,23 @@ function buildSigner(overrides: Partial<CollaboratorEntity> = {}) {
   } as CollaboratorEntity;
 }
 
+/** Lo que lanza `EmailService.sendEmail` cuando SendGrid responde con un error HTTP. */
+function sendGridRejection(status = 400) {
+  return new InternalServerErrorException('Failed to send email', {
+    cause: Object.assign(new Error('Bad Request'), {
+      code: status,
+      response: { body: { errors: [{ message: 'invalid' }] } },
+    }),
+  });
+}
+
+/** Lo que lanza `EmailService.sendEmail` cuando la petición se cortó sin respuesta. */
+function networkFailure(code: string) {
+  return new InternalServerErrorException('Failed to send email', {
+    cause: Object.assign(new Error('socket hang up'), { code }),
+  });
+}
+
 const payload: SignatureReminderPayload = {
   eventId: 'event-1',
   documentId: 'doc-1',
@@ -59,6 +77,7 @@ describe('SendSignatureReminderUseCase', () => {
   let collaboratorRepository: { findOne: jest.Mock; find: jest.Mock };
   let userRepository: { findOne: jest.Mock };
   let claims: Record<string, jest.Mock>;
+  let schedules: Record<string, jest.Mock>;
   let emailService: { sendDocumentSignatureReminderNotification: jest.Mock };
   let issueInvitation: jest.Mock;
   let useCase: SendSignatureReminderUseCase;
@@ -85,9 +104,12 @@ describe('SendSignatureReminderUseCase', () => {
         leaseToken: CONSUMER_TOKEN,
         leaseExpiresAt: new Date(),
       }),
-      markSent: jest.fn().mockResolvedValue(true),
-      markFailed: jest.fn().mockResolvedValue(true),
-      finishReserved: jest.fn().mockResolvedValue(true),
+    };
+    schedules = {
+      markAsSent: jest.fn().mockResolvedValue(true),
+      markAsFailed: jest.fn().mockResolvedValue(true),
+      finishReminder: jest.fn().mockResolvedValue(true),
+      deferReminder: jest.fn().mockResolvedValue(true),
     };
     emailService = {
       sendDocumentSignatureReminderNotification: jest
@@ -110,6 +132,7 @@ describe('SendSignatureReminderUseCase', () => {
       collaboratorRepository as never,
       userRepository as never,
       claims as never,
+      schedules as never,
       new ReminderPolicyService(),
       config,
       // Enlace real: `/access-document` salvo en documentos de integración.
@@ -163,11 +186,10 @@ describe('SendSignatureReminderUseCase', () => {
       ),
       'Juan Pérez',
     );
-    expect(claims.markSent).toHaveBeenCalledWith(
+    expect(schedules.markAsSent).toHaveBeenCalledWith(
       expect.objectContaining({ leaseToken: CONSUMER_TOKEN }),
-      24,
     );
-    expect(claims.markFailed).not.toHaveBeenCalled();
+    expect(schedules.markAsFailed).not.toHaveBeenCalled();
   });
 
   it('el enlace es individual: lleva el colaborador y su correo', async () => {
@@ -195,7 +217,7 @@ describe('SendSignatureReminderUseCase', () => {
     expect(
       emailService.sendDocumentSignatureReminderNotification,
     ).not.toHaveBeenCalled();
-    expect(claims.markSent).not.toHaveBeenCalled();
+    expect(schedules.markAsSent).not.toHaveBeenCalled();
   });
 
   it('dos entregas simultáneas del mismo evento: un solo correo', async () => {
@@ -233,22 +255,21 @@ describe('SendSignatureReminderUseCase', () => {
     expect(claims.claimReminder).not.toHaveBeenCalled();
   });
 
-  it('si ya firmó, omite el correo y termina la programación', async () => {
+  it('si ya firmó, omite el correo y finaliza la programación (finishReminder)', async () => {
     collaboratorRepository.findOne.mockResolvedValue(
       buildSigner({ status: COLLABORATOR_STATUS_ENUM.SIGNED }),
     );
 
-    await expect(useCase.execute(payload)).resolves.toBe(
-      'SKIPPED_NOT_ELIGIBLE',
-    );
+    await expect(useCase.execute(payload)).resolves.toBe('FINISHED');
 
     expect(
       emailService.sendDocumentSignatureReminderNotification,
     ).not.toHaveBeenCalled();
-    expect(claims.finishReserved).toHaveBeenCalledWith(
+    expect(schedules.finishReminder).toHaveBeenCalledWith(
       expect.objectContaining({ leaseToken: CONSUMER_TOKEN }),
     );
-    expect(claims.markSent).not.toHaveBeenCalled();
+    expect(schedules.markAsSent).not.toHaveBeenCalled();
+    expect(schedules.deferReminder).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -256,12 +277,11 @@ describe('SendSignatureReminderUseCase', () => {
     ['completado', { status: DOCUMENT_STATUS_ENUM.COMPLETED }],
     ['con recordatorios apagados', { remindersEnabled: false }],
     ['de integración', { createdViaApiKeyId: 'api-key-1' }],
-  ])('documento %s: sin correo', async (_case, overrides) => {
+  ])('documento %s: sin correo y finalizada', async (_case, overrides) => {
     documentRepository.findOne.mockResolvedValue(buildDocument(overrides));
 
-    await expect(useCase.execute(payload)).resolves.toBe(
-      'SKIPPED_NOT_ELIGIBLE',
-    );
+    await expect(useCase.execute(payload)).resolves.toBe('FINISHED');
+    expect(schedules.finishReminder).toHaveBeenCalled();
     expect(
       emailService.sendDocumentSignatureReminderNotification,
     ).not.toHaveBeenCalled();
@@ -270,9 +290,7 @@ describe('SendSignatureReminderUseCase', () => {
   it('el documento ya no existe: sin correo', async () => {
     documentRepository.findOne.mockResolvedValue(null);
 
-    await expect(useCase.execute(payload)).resolves.toBe(
-      'SKIPPED_NOT_ELIGIBLE',
-    );
+    await expect(useCase.execute(payload)).resolves.toBe('FINISHED');
     expect(collaboratorRepository.findOne).not.toHaveBeenCalled();
   });
 
@@ -285,15 +303,28 @@ describe('SendSignatureReminderUseCase', () => {
     });
   });
 
-  it('firma secuencial: si no es su turno, sin correo', async () => {
+  it('firma secuencial: si no es su turno, sin correo y aplazada (deferReminder)', async () => {
     collaboratorRepository.find.mockResolvedValue([
       buildSigner({ id: OTHER_SIGNER_ID, signingOrder: 0 }),
       buildSigner(),
     ]);
 
-    await expect(useCase.execute(payload)).resolves.toBe(
-      'SKIPPED_NOT_ELIGIBLE',
+    await expect(useCase.execute(payload)).resolves.toBe('DEFERRED');
+    expect(schedules.deferReminder).toHaveBeenCalledWith(
+      expect.objectContaining({ leaseToken: CONSUMER_TOKEN }),
     );
+    expect(schedules.finishReminder).not.toHaveBeenCalled();
+    expect(
+      emailService.sendDocumentSignatureReminderNotification,
+    ).not.toHaveBeenCalled();
+  });
+
+  it('documento aún en aprobación: aplazado, no finalizado', async () => {
+    documentRepository.findOne.mockResolvedValue(
+      buildDocument({ status: DOCUMENT_STATUS_ENUM.PENDING_APPROVAL }),
+    );
+
+    await expect(useCase.execute(payload)).resolves.toBe('DEFERRED');
   });
 
   it('firma paralela: cualquier firmante pendiente recibe su recordatorio', async () => {
@@ -318,34 +349,122 @@ describe('SendSignatureReminderUseCase', () => {
     expect(issueInvitation).not.toHaveBeenCalled();
   });
 
-  it('si SendGrid falla: registra el fallo con reintento y no toca el contador', async () => {
-    emailService.sendDocumentSignatureReminderNotification.mockRejectedValue(
-      new Error('SendGrid caído'),
+  describe('resultado del envío', () => {
+    it('fallo confirmado (SendGrid respondió 4xx/5xx): markAsFailed, sin tocar el contador', async () => {
+      emailService.sendDocumentSignatureReminderNotification.mockRejectedValue(
+        sendGridRejection(400),
+      );
+
+      await expect(useCase.execute(payload)).resolves.toBe('FAILED');
+
+      expect(schedules.markAsFailed).toHaveBeenCalledWith(
+        expect.objectContaining({ leaseToken: CONSUMER_TOKEN }),
+      );
+      expect(schedules.markAsSent).not.toHaveBeenCalled();
+      expect(schedules.deferReminder).not.toHaveBeenCalled();
+    });
+
+    it('fallos consecutivos: cada entrega registra su propio fallo', async () => {
+      emailService.sendDocumentSignatureReminderNotification.mockRejectedValue(
+        sendGridRejection(503),
+      );
+
+      await useCase.execute(payload);
+      await useCase.execute(payload);
+
+      expect(schedules.markAsFailed).toHaveBeenCalledTimes(2);
+    });
+
+    it('sin conexión con SendGrid (ECONNREFUSED): el correo no salió, fallo confirmado', async () => {
+      emailService.sendDocumentSignatureReminderNotification.mockRejectedValue(
+        networkFailure('ECONNREFUSED'),
+      );
+
+      await expect(useCase.execute(payload)).resolves.toBe('FAILED');
+    });
+
+    it('falla el enlace antes de enviar: fallo confirmado', async () => {
+      documentRepository.findOne.mockResolvedValue(
+        buildDocument({ isSequential: false }),
+      );
+      jest
+        .spyOn(SigningLinkService.prototype, 'signerLink')
+        .mockRejectedValue(new Error('base caída'));
+
+      await expect(useCase.execute(payload)).resolves.toBe('FAILED');
+      expect(schedules.markAsFailed).toHaveBeenCalled();
+    });
+
+    it.each(['ETIMEDOUT', 'ECONNRESET', 'ECONNABORTED'])(
+      'resultado incierto (%s): no reenvía de inmediato, aplaza un intervalo y alerta',
+      async (code) => {
+        emailService.sendDocumentSignatureReminderNotification.mockRejectedValue(
+          networkFailure(code),
+        );
+
+        await expect(useCase.execute(payload)).resolves.toBe('UNCERTAIN');
+
+        expect(schedules.deferReminder).toHaveBeenCalledWith(
+          expect.objectContaining({ leaseToken: CONSUMER_TOKEN }),
+        );
+        expect(schedules.markAsFailed).not.toHaveBeenCalled();
+        expect(schedules.markAsSent).not.toHaveBeenCalled();
+        const alerts = (Logger.prototype.warn as jest.Mock).mock.calls
+          .map(([message]) => String(message))
+          .filter((message) => message.includes(UNCERTAIN_DELIVERY_ALERT));
+        expect(alerts).toHaveLength(1);
+        expect(JSON.parse(alerts[0])).toEqual({
+          event: UNCERTAIN_DELIVERY_ALERT,
+          collaboratorId: COLLABORATOR_ID,
+          documentId: 'doc-1',
+          eventId: 'event-1',
+          source: 'consumer',
+          reason: code,
+        });
+      },
     );
 
-    await expect(useCase.execute(payload)).resolves.toBe('FAILED');
+    it('error sin forma conocida de SendGrid: incierto', async () => {
+      emailService.sendDocumentSignatureReminderNotification.mockRejectedValue(
+        new Error('algo raro'),
+      );
 
-    expect(claims.markFailed).toHaveBeenCalledWith(
-      expect.objectContaining({ leaseToken: CONSUMER_TOKEN }),
-      60,
-    );
-    expect(claims.markSent).not.toHaveBeenCalled();
-  });
+      await expect(useCase.execute(payload)).resolves.toBe('UNCERTAIN');
+    });
 
-  it('si falla el reclamo, no lanza ni registra fallo', async () => {
-    claims.claimReminder.mockRejectedValue(new Error('conexión perdida'));
+    it('enviado pero falla registrar el éxito: incierto, nunca markAsFailed (evita duplicar)', async () => {
+      schedules.markAsSent.mockRejectedValue(new Error('conexión perdida'));
 
-    await expect(useCase.execute(payload)).resolves.toBe('FAILED');
-    expect(claims.markFailed).not.toHaveBeenCalled();
-  });
+      await expect(useCase.execute(payload)).resolves.toBe('UNCERTAIN');
 
-  it('si también falla registrar el fallo, no lanza', async () => {
-    emailService.sendDocumentSignatureReminderNotification.mockRejectedValue(
-      new Error('SendGrid caído'),
-    );
-    claims.markFailed.mockRejectedValue(new Error('conexión perdida'));
+      expect(schedules.markAsFailed).not.toHaveBeenCalled();
+      expect(schedules.deferReminder).toHaveBeenCalled();
+    });
 
-    await expect(useCase.execute(payload)).resolves.toBe('FAILED');
+    it('token viejo al registrar el éxito: no sobrescribe ni lanza', async () => {
+      schedules.markAsSent.mockResolvedValue(false);
+
+      await expect(useCase.execute(payload)).resolves.toBe('SENT');
+      expect(schedules.markAsFailed).not.toHaveBeenCalled();
+      expect(schedules.deferReminder).not.toHaveBeenCalled();
+    });
+
+    it('si falla el reclamo, no lanza ni registra resultado', async () => {
+      claims.claimReminder.mockRejectedValue(new Error('conexión perdida'));
+
+      await expect(useCase.execute(payload)).resolves.toBe('FAILED');
+      expect(schedules.markAsFailed).not.toHaveBeenCalled();
+      expect(schedules.deferReminder).not.toHaveBeenCalled();
+    });
+
+    it('si también falla registrar el resultado, no lanza', async () => {
+      emailService.sendDocumentSignatureReminderNotification.mockRejectedValue(
+        sendGridRejection(400),
+      );
+      schedules.markAsFailed.mockRejectedValue(new Error('conexión perdida'));
+
+      await expect(useCase.execute(payload)).resolves.toBe('FAILED');
+    });
   });
 
   it('los logs no llevan el correo del firmante', async () => {

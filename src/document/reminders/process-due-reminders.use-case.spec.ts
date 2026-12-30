@@ -30,6 +30,8 @@ function buildSigner(overrides: Partial<CollaboratorEntity> = {}) {
   } as CollaboratorEntity;
 }
 
+const NO_RECOVERY = { found: 0, released: 0, pendingEvent: 0, uncertain: 0 };
+
 const due = (collaboratorId: string) => ({
   collaboratorId,
   nextAttemptAt: new Date('2026-12-19T10:00:00Z'),
@@ -41,6 +43,8 @@ describe('ProcessDueRemindersUseCase', () => {
   let collaboratorFind: jest.Mock;
   let dataSource: { transaction: jest.Mock };
   let claims: Record<string, jest.Mock>;
+  let schedules: { deferReminder: jest.Mock };
+  let order: string[];
   let notificationEvents: {
     enqueueSignatureReminder: jest.Mock;
     flushOutbox: jest.Mock;
@@ -49,6 +53,7 @@ describe('ProcessDueRemindersUseCase', () => {
 
   beforeEach(() => {
     enabled = true;
+    order = [];
     collaboratorFind = jest.fn();
     manager = {
       getRepository: jest.fn(() => ({ find: collaboratorFind })),
@@ -66,7 +71,16 @@ describe('ProcessDueRemindersUseCase', () => {
       finishSchedule: jest.fn().mockResolvedValue(true),
       releaseLease: jest.fn(),
       hasPendingEvent: jest.fn().mockResolvedValue(false),
+      recoverStaleReservations: jest.fn(async () => {
+        order.push('recover');
+        return { ...NO_RECOVERY };
+      }),
     };
+    claims.findDueReminders.mockImplementation(async () => {
+      order.push('findDue');
+      return [];
+    });
+    schedules = { deferReminder: jest.fn().mockResolvedValue(true) };
     notificationEvents = {
       enqueueSignatureReminder: jest.fn().mockResolvedValue({ id: 'event-1' }),
       flushOutbox: jest.fn().mockResolvedValue(0),
@@ -86,6 +100,7 @@ describe('ProcessDueRemindersUseCase', () => {
       dataSource as never,
       config,
       claims as never,
+      schedules as never,
       new ReminderPolicyService(),
       notificationEvents as never,
     );
@@ -99,8 +114,10 @@ describe('ProcessDueRemindersUseCase', () => {
       found: 0,
       reserved: 0,
       finished: 0,
+      deferred: 0,
       pendingEvent: 0,
       published: 0,
+      recovery: NO_RECOVERY,
     });
     expect(dataSource.transaction).not.toHaveBeenCalled();
     expect(notificationEvents.flushOutbox).not.toHaveBeenCalled();
@@ -112,8 +129,10 @@ describe('ProcessDueRemindersUseCase', () => {
       found: 0,
       reserved: 0,
       finished: 0,
+      deferred: 0,
       pendingEvent: 0,
       published: 0,
+      recovery: NO_RECOVERY,
     });
     expect(claims.findDueReminders).toHaveBeenCalledWith(manager, 7);
     expect(collaboratorFind).not.toHaveBeenCalled();
@@ -123,8 +142,49 @@ describe('ProcessDueRemindersUseCase', () => {
   it('usa el tamaño de lote configurado dentro de la transacción', async () => {
     await useCase.execute();
 
-    expect(dataSource.transaction).toHaveBeenCalledTimes(1);
+    // Una transacción para la recuperación y otra para el lote.
+    expect(dataSource.transaction).toHaveBeenCalledTimes(2);
     expect(claims.findDueReminders).toHaveBeenCalledWith(manager, 7);
+  });
+
+  describe('recuperación de reservas vencidas', () => {
+    it('corre al inicio de cada pasada, antes de leer el lote, con el tamaño de lote', async () => {
+      claims.recoverStaleReservations.mockImplementation(async () => {
+        order.push('recover');
+        return { found: 2, released: 1, pendingEvent: 0, uncertain: 1 };
+      });
+
+      const summary = await useCase.execute();
+
+      expect(order).toEqual(['recover', 'findDue']);
+      expect(claims.recoverStaleReservations).toHaveBeenCalledWith(manager, 7);
+      expect(summary.recovery).toEqual({
+        found: 2,
+        released: 1,
+        pendingEvent: 0,
+        uncertain: 1,
+      });
+    });
+
+    it('si falla, la pasada sigue y la recuperación queda en cero', async () => {
+      claims.recoverStaleReservations.mockRejectedValue(new Error('deadlock'));
+      jest
+        .spyOn(useCase['logger'], 'error')
+        .mockImplementation(() => undefined);
+
+      const summary = await useCase.execute();
+
+      expect(claims.findDueReminders).toHaveBeenCalled();
+      expect(summary.recovery).toEqual(NO_RECOVERY);
+    });
+
+    it('desactivado: tampoco recupera', async () => {
+      enabled = false;
+
+      await useCase.execute();
+
+      expect(claims.recoverStaleReservations).not.toHaveBeenCalled();
+    });
   });
 
   it('reserva los elegibles con la duración configurada y termina los que ya no aplican', async () => {
@@ -184,7 +244,7 @@ describe('ProcessDueRemindersUseCase', () => {
     });
   });
 
-  it('respeta el orden de firma de cada documento al validar', async () => {
+  it('respeta el orden de firma: quien espera turno se reserva y aplaza, sin evento', async () => {
     claims.findDueReminders.mockResolvedValue([due('c-2')]);
     const document = buildDocument();
     const first = { ...buildSigner({ id: 'c-1', signingOrder: 1 }), document };
@@ -195,8 +255,42 @@ describe('ProcessDueRemindersUseCase', () => {
 
     await expect(useCase.execute()).resolves.toMatchObject({
       reserved: 0,
-      finished: 1,
+      finished: 0,
+      deferred: 1,
     });
+    expect(claims.reserveReminder).toHaveBeenCalledWith(manager, 'c-2', 15);
+    expect(schedules.deferReminder).toHaveBeenCalledWith(
+      expect.objectContaining({ collaboratorId: 'c-2', leaseToken: 'tok-c-2' }),
+      undefined,
+      manager,
+    );
+    expect(claims.finishSchedule).not.toHaveBeenCalled();
+    expect(notificationEvents.enqueueSignatureReminder).not.toHaveBeenCalled();
+  });
+
+  it('documento aún en aprobación: aplaza en vez de terminar', async () => {
+    claims.findDueReminders.mockResolvedValue([due('c-1')]);
+    const document = buildDocument({
+      status: DOCUMENT_STATUS_ENUM.PENDING_APPROVAL,
+    });
+    collaboratorFind.mockResolvedValue([{ ...buildSigner(), document }]);
+
+    await expect(useCase.execute()).resolves.toMatchObject({
+      deferred: 1,
+      finished: 0,
+    });
+  });
+
+  it('aplazar sin reserva (otra instancia ganó) no cuenta', async () => {
+    claims.findDueReminders.mockResolvedValue([due('c-1')]);
+    const document = buildDocument({
+      status: DOCUMENT_STATUS_ENUM.PENDING_APPROVAL,
+    });
+    collaboratorFind.mockResolvedValue([{ ...buildSigner(), document }]);
+    claims.reserveReminder.mockResolvedValue(null);
+
+    await expect(useCase.execute()).resolves.toMatchObject({ deferred: 0 });
+    expect(schedules.deferReminder).not.toHaveBeenCalled();
   });
 
   describe('evento en la outbox', () => {
@@ -236,7 +330,8 @@ describe('ProcessDueRemindersUseCase', () => {
       const summary = await useCase.execute();
 
       // Una ronda por cada lote de 20 reservados, más una para atrasados.
-      expect(order).toEqual(['commit', 'flush', 'flush']);
+      // También confirma la transacción de la recuperación, antes del lote.
+      expect(order).toEqual(['commit', 'commit', 'flush', 'flush']);
       expect(summary.published).toBe(2);
     });
 

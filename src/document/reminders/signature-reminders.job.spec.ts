@@ -14,6 +14,7 @@ describe('SignatureRemindersJob', () => {
       found: 0,
       reserved: 0,
       finished: 0,
+      recovery: { found: 0, released: 0, pendingEvent: 0, uncertain: 0 },
     });
     job = new SignatureRemindersJob({ execute } as never);
   });
@@ -37,6 +38,21 @@ describe('SignatureRemindersJob', () => {
     await job.run();
 
     expect(execute).toHaveBeenCalledTimes(1);
+  });
+
+  it('registra la pasada si sólo hubo reservas vencidas que recuperar', async () => {
+    execute.mockResolvedValue({
+      enabled: true,
+      found: 0,
+      recovery: { found: 1, released: 0, pendingEvent: 0, uncertain: 1 },
+    });
+    const log = jest
+      .spyOn(Logger.prototype, 'log')
+      .mockImplementation(() => undefined);
+
+    await job.run();
+
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('"uncertain":1'));
   });
 
   it('no lanza si el caso de uso falla: lo registra', async () => {
