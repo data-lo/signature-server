@@ -2,6 +2,8 @@ import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, EntityManager } from 'typeorm';
 
+import { EVENT_TYPE_ENUM } from 'src/event/enums/event-type.enum';
+
 /** Un recordatorio vencido y disponible, bloqueado por la transacción que lo leyó. */
 export interface DueReminder {
   collaboratorId: string;
@@ -158,6 +160,42 @@ export class ReminderClaimsService {
           AND lease_token = $2
        RETURNING collaborator_id`,
       [reservation.collaboratorId, reservation.leaseToken],
+    );
+    return rowsOf(result).length > 0;
+  }
+
+  /**
+   * Comprueba si el recordatorio tiene un evento `notification.signature-reminder` registrado en
+   * la outbox y todavía sin publicar (`published_at IS NULL`).
+   *
+   * Es la guarda contra eventos duplicados: si Kafka estuvo caído, la reserva puede vencer antes
+   * de que se publique su evento y el recordatorio vuelve a aparecer como vencido. Mientras ese
+   * evento siga pendiente no se reserva ni se registra otro; la fila conserva el `lease_token` del
+   * evento pendiente.
+   *
+   * @param manager - `EntityManager` de la transacción de la pasada.
+   * @param collaboratorId - Programación a comprobar.
+   * @returns `true` si hay un evento pendiente de publicación.
+   *
+   * @throws {QueryFailedError} Si falla la base.
+   *
+   * @example
+   * ```ts
+   * if (await claims.hasPendingEvent(manager, 'collab-1')) continue;
+   * ```
+   */
+  async hasPendingEvent(
+    manager: EntityManager,
+    collaboratorId: string,
+  ): Promise<boolean> {
+    const result: unknown = await manager.query(
+      `SELECT 1
+         FROM events
+        WHERE published_at IS NULL
+          AND event_type = $1
+          AND metadata ->> 'collaboratorId' = $2
+        LIMIT 1`,
+      [EVENT_TYPE_ENUM.SIGNATURE_REMINDER, collaboratorId],
     );
     return rowsOf(result).length > 0;
   }

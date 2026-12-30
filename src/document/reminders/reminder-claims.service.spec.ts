@@ -129,6 +129,40 @@ describe('ReminderClaimsService', () => {
     });
   });
 
+  describe('hasPendingEvent', () => {
+    it('busca un evento de recordatorio sin publicar del colaborador', async () => {
+      manager.query.mockResolvedValue([{ '?column?': 1 }]);
+
+      await expect(
+        service.hasPendingEvent(manager as never, 'c-1'),
+      ).resolves.toBe(true);
+
+      const [call] = manager.query.mock.calls;
+      expect(sql(call)).toContain('FROM events WHERE published_at IS NULL');
+      expect(sql(call)).toContain('AND event_type = $1');
+      expect(sql(call)).toContain("AND metadata ->> 'collaboratorId' = $2");
+      expect(call[1]).toEqual(['notification.signature-reminder', 'c-1']);
+    });
+
+    it('sin evento pendiente devuelve false', async () => {
+      manager.query.mockResolvedValue([]);
+
+      await expect(
+        service.hasPendingEvent(manager as never, 'c-1'),
+      ).resolves.toBe(false);
+    });
+  });
+
+  describe('reserva y contador', () => {
+    it('reservar no toca sent_count', async () => {
+      manager.query.mockResolvedValue([[], 0]);
+
+      await service.reserveReminder(manager as never, 'c-1', 15);
+
+      expect(sql(manager.query.mock.calls[0])).not.toContain('sent_count');
+    });
+  });
+
   describe('finishSchedule', () => {
     it('deja next_attempt_at en NULL y quita la reserva', async () => {
       manager.query.mockResolvedValue([[{ collaborator_id: 'c-1' }], 1]);

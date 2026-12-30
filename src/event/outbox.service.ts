@@ -43,7 +43,7 @@ interface RawEventMetadata {
  * esto corre en el camino de una petición HTTP que ya terminó su trabajo, y no debe convertirse en
  * un barrido largo por haberse acumulado el histórico.
  */
-const PENDING_PUBLICATION_BATCH = 20;
+export const PENDING_PUBLICATION_BATCH = 20;
 
 /**
  * Outbox transaccional de los eventos de dominio (historia "Implementar flujo de aprobación previo

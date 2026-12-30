@@ -41,6 +41,10 @@ describe('ProcessDueRemindersUseCase', () => {
   let collaboratorFind: jest.Mock;
   let dataSource: { transaction: jest.Mock };
   let claims: Record<string, jest.Mock>;
+  let notificationEvents: {
+    enqueueSignatureReminder: jest.Mock;
+    flushOutbox: jest.Mock;
+  };
   let useCase: ProcessDueRemindersUseCase;
 
   beforeEach(() => {
@@ -61,6 +65,11 @@ describe('ProcessDueRemindersUseCase', () => {
       })),
       finishSchedule: jest.fn().mockResolvedValue(true),
       releaseLease: jest.fn(),
+      hasPendingEvent: jest.fn().mockResolvedValue(false),
+    };
+    notificationEvents = {
+      enqueueSignatureReminder: jest.fn().mockResolvedValue({ id: 'event-1' }),
+      flushOutbox: jest.fn().mockResolvedValue(0),
     };
     const config = {
       isEnabled: () => enabled,
@@ -78,6 +87,7 @@ describe('ProcessDueRemindersUseCase', () => {
       config,
       claims as never,
       new ReminderPolicyService(),
+      notificationEvents as never,
     );
   });
 
@@ -89,8 +99,11 @@ describe('ProcessDueRemindersUseCase', () => {
       found: 0,
       reserved: 0,
       finished: 0,
+      pendingEvent: 0,
+      published: 0,
     });
     expect(dataSource.transaction).not.toHaveBeenCalled();
+    expect(notificationEvents.flushOutbox).not.toHaveBeenCalled();
   });
 
   it('tabla vacía: termina sin errores ni más consultas', async () => {
@@ -99,9 +112,12 @@ describe('ProcessDueRemindersUseCase', () => {
       found: 0,
       reserved: 0,
       finished: 0,
+      pendingEvent: 0,
+      published: 0,
     });
     expect(claims.findDueReminders).toHaveBeenCalledWith(manager, 7);
     expect(collaboratorFind).not.toHaveBeenCalled();
+    expect(notificationEvents.flushOutbox).not.toHaveBeenCalled();
   });
 
   it('usa el tamaño de lote configurado dentro de la transacción', async () => {
@@ -131,7 +147,7 @@ describe('ProcessDueRemindersUseCase', () => {
       .mockResolvedValueOnce([signer, signed])
       .mockResolvedValueOnce([signer, signed]);
 
-    await expect(useCase.execute()).resolves.toEqual({
+    await expect(useCase.execute()).resolves.toMatchObject({
       enabled: true,
       found: 3,
       reserved: 1,
@@ -180,6 +196,107 @@ describe('ProcessDueRemindersUseCase', () => {
     await expect(useCase.execute()).resolves.toMatchObject({
       reserved: 0,
       finished: 1,
+    });
+  });
+
+  describe('evento en la outbox', () => {
+    let document: DocumentEntity;
+
+    beforeEach(() => {
+      document = buildDocument();
+      claims.findDueReminders.mockResolvedValue([due('c-1')]);
+      collaboratorFind.mockResolvedValue([{ ...buildSigner(), document }]);
+    });
+
+    it('registra el evento con el token de la reserva, en la misma transacción', async () => {
+      await useCase.execute();
+
+      expect(claims.reserveReminder).toHaveBeenCalledWith(manager, 'c-1', 15);
+      expect(notificationEvents.enqueueSignatureReminder).toHaveBeenCalledWith(
+        manager,
+        { documentId: 'doc-1', collaboratorId: 'c-1', leaseToken: 'tok-c-1' },
+      );
+      expect(claims.reserveReminder.mock.invocationCallOrder[0]).toBeLessThan(
+        notificationEvents.enqueueSignatureReminder.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('publica después del commit', async () => {
+      const order: string[] = [];
+      dataSource.transaction.mockImplementation(async (work) => {
+        const result = await work(manager);
+        order.push('commit');
+        return result;
+      });
+      notificationEvents.flushOutbox.mockImplementation(async () => {
+        order.push('flush');
+        return 1;
+      });
+
+      const summary = await useCase.execute();
+
+      // Una ronda por cada lote de 20 reservados, más una para atrasados.
+      expect(order).toEqual(['commit', 'flush', 'flush']);
+      expect(summary.published).toBe(2);
+    });
+
+    it('si falla el evento, el error revierte el lote completo (reserva incluida)', async () => {
+      notificationEvents.enqueueSignatureReminder.mockRejectedValue(
+        new Error('enum sin el valor'),
+      );
+
+      await expect(useCase.execute()).rejects.toThrow('enum sin el valor');
+      expect(notificationEvents.flushOutbox).not.toHaveBeenCalled();
+    });
+
+    it('con un evento anterior sin publicar no reserva ni registra otro', async () => {
+      claims.hasPendingEvent.mockResolvedValue(true);
+
+      await expect(useCase.execute()).resolves.toMatchObject({
+        found: 1,
+        reserved: 0,
+        pendingEvent: 1,
+        finished: 0,
+      });
+      expect(claims.hasPendingEvent).toHaveBeenCalledWith(manager, 'c-1');
+      expect(claims.reserveReminder).not.toHaveBeenCalled();
+      expect(
+        notificationEvents.enqueueSignatureReminder,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('sin reserva no hay evento', async () => {
+      claims.reserveReminder.mockResolvedValue(null);
+      jest.spyOn(useCase['logger'], 'warn').mockImplementation(() => undefined);
+
+      await useCase.execute();
+
+      expect(
+        notificationEvents.enqueueSignatureReminder,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('Kafka caído: el resumen no falla y los eventos quedan pendientes', async () => {
+      notificationEvents.flushOutbox.mockRejectedValue(new Error('broker'));
+      jest
+        .spyOn(useCase['logger'], 'error')
+        .mockImplementation(() => undefined);
+
+      await expect(useCase.execute()).resolves.toMatchObject({
+        reserved: 1,
+        published: 0,
+      });
+    });
+
+    it('repite el flush hasta cubrir lo reservado y para cuando no publica nada', async () => {
+      notificationEvents.flushOutbox
+        .mockResolvedValueOnce(1)
+        .mockResolvedValueOnce(0);
+
+      const summary = await useCase.execute();
+
+      expect(notificationEvents.flushOutbox).toHaveBeenCalledTimes(2);
+      expect(summary.published).toBe(1);
     });
   });
 
