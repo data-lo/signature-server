@@ -201,6 +201,170 @@ export class ReminderClaimsService {
   }
 
   /**
+   * Adquiere el envío de un recordatorio para el consumidor: sustituye, en una sola actualización
+   * atómica, el token recibido en el evento por un token nuevo y exclusivo, y renueva la reserva.
+   *
+   * Sólo una entrega gana: si Kafka entrega el mismo evento dos veces a la vez, la segunda ya no
+   * encuentra el token del evento y recibe `null`. Tampoco gana un evento viejo cuya reserva se
+   * reemplazó (el proceso programado volvió a reservar con otro token) ni el de una programación
+   * terminada (`next_attempt_at IS NULL`). No se exige que la reserva siga vigente: mientras nadie
+   * la haya reemplazado, el token del evento sigue siendo la prueba de propiedad.
+   *
+   * @param collaboratorId - Programación del recordatorio.
+   * @param leaseToken - Token recibido en el evento (`SignatureReminderPayload.leaseToken`).
+   * @param leaseMinutes - Duración de la reserva del consumidor.
+   * @returns La reserva con el token exclusivo del consumidor, o `null` si no la adquirió.
+   *
+   * @throws {QueryFailedError} Si falla la base.
+   *
+   * @example
+   * ```ts
+   * const claimed = await claims.claimReminder('collab-1', payload.leaseToken, 15);
+   * if (!claimed) return; // otra entrega ya lo tomó
+   * ```
+   */
+  async claimReminder(
+    collaboratorId: string,
+    leaseToken: string,
+    leaseMinutes: number,
+  ): Promise<ReminderReservation | null> {
+    const result: unknown = await this.dataSource.query(
+      `UPDATE reminder_schedules
+          SET lease_token = gen_random_uuid(),
+              lease_expires_at = now() + make_interval(mins => $3),
+              updated_at = now()
+        WHERE collaborator_id = $1
+          AND lease_token = $2
+          AND next_attempt_at IS NOT NULL
+       RETURNING collaborator_id, lease_token, lease_expires_at`,
+      [collaboratorId, leaseToken, leaseMinutes],
+    );
+    const [row] = rowsOf<ReminderRow>(result);
+    return row
+      ? {
+          collaboratorId: row.collaborator_id,
+          leaseToken: row.lease_token as string,
+          leaseExpiresAt: new Date(row.lease_expires_at as Date),
+        }
+      : null;
+  }
+
+  /**
+   * Registra un recordatorio enviado: fecha del envío, `sent_count + 1`, fallos en cero, el
+   * siguiente en `intervalHours` y la reserva liberada. Sólo si el token sigue siendo el del
+   * consumidor.
+   *
+   * @param reservation - Reserva del consumidor (de `claimReminder`).
+   * @param intervalHours - Horas hasta el siguiente recordatorio.
+   * @returns `false` si la reserva ya no era del consumidor (no se escribió nada).
+   *
+   * @throws {QueryFailedError} Si falla la base.
+   *
+   * @example
+   * ```ts
+   * await claims.markSent(claimed, 24);
+   * ```
+   */
+  async markSent(
+    reservation: Pick<ReminderReservation, 'collaboratorId' | 'leaseToken'>,
+    intervalHours: number,
+  ): Promise<boolean> {
+    return this.updateReserved(
+      reservation,
+      `last_sent_at = now(),
+       sent_count = sent_count + 1,
+       failure_count = 0,
+       next_attempt_at = now() + make_interval(hours => $3)`,
+      intervalHours,
+    );
+  }
+
+  /**
+   * Registra un envío fallido SIN tocar `last_sent_at` ni `sent_count`: suma el fallo, programa el
+   * reintento en `retryMinutes` y libera la reserva. Sólo si el token sigue siendo el del
+   * consumidor.
+   *
+   * @param reservation - Reserva del consumidor (de `claimReminder`).
+   * @param retryMinutes - Minutos hasta el reintento.
+   * @returns `false` si la reserva ya no era del consumidor (no se escribió nada).
+   *
+   * @throws {QueryFailedError} Si falla la base.
+   *
+   * @example
+   * ```ts
+   * await claims.markFailed(claimed, 60);
+   * ```
+   */
+  async markFailed(
+    reservation: Pick<ReminderReservation, 'collaboratorId' | 'leaseToken'>,
+    retryMinutes: number,
+  ): Promise<boolean> {
+    return this.updateReserved(
+      reservation,
+      `failure_count = failure_count + 1,
+       next_attempt_at = now() + make_interval(mins => $3)`,
+      retryMinutes,
+    );
+  }
+
+  /**
+   * Termina la programación (`next_attempt_at = NULL`) y libera la reserva, sólo si el token sigue
+   * siendo el del consumidor: el firmante ya no admite recordatorios (firmó, rechazó, el documento
+   * salió de firma).
+   *
+   * @param reservation - Reserva del consumidor (de `claimReminder`).
+   * @returns `false` si la reserva ya no era del consumidor (no se escribió nada).
+   *
+   * @throws {QueryFailedError} Si falla la base.
+   *
+   * @example
+   * ```ts
+   * await claims.finishReserved(claimed); // ya firmó
+   * ```
+   */
+  async finishReserved(
+    reservation: Pick<ReminderReservation, 'collaboratorId' | 'leaseToken'>,
+  ): Promise<boolean> {
+    return this.updateReserved(reservation, 'next_attempt_at = NULL');
+  }
+
+  /**
+   * Aplica `assignments` y libera la reserva, sólo si el token sigue siendo el de `reservation`.
+   *
+   * @param reservation - Reserva vigente.
+   * @param assignments - Asignaciones SQL (constantes; `$3` es `value`, si se pasa).
+   * @param value - Valor de `$3`; sin él, la consulta sólo lleva `$1` y `$2`.
+   * @returns `true` si se actualizó la fila.
+   *
+   * @throws {QueryFailedError} Si falla la base.
+   *
+   * @example
+   * ```ts
+   * await this.updateReserved(reservation, 'failure_count = failure_count + 1', 60);
+   * ```
+   */
+  private async updateReserved(
+    reservation: Pick<ReminderReservation, 'collaboratorId' | 'leaseToken'>,
+    assignments: string,
+    value?: number,
+  ): Promise<boolean> {
+    const result: unknown = await this.dataSource.query(
+      `UPDATE reminder_schedules
+          SET ${assignments},
+              lease_token = NULL,
+              lease_expires_at = NULL,
+              updated_at = now()
+        WHERE collaborator_id = $1
+          AND lease_token = $2
+       RETURNING collaborator_id`,
+      value === undefined
+        ? [reservation.collaboratorId, reservation.leaseToken]
+        : [reservation.collaboratorId, reservation.leaseToken, value],
+    );
+    return rowsOf(result).length > 0;
+  }
+
+  /**
    * Termina una programación que ya no admite recordatorios: `next_attempt_at = NULL` (sale del
    * índice de pendientes y de `findDueReminders`) y sin reserva.
    *

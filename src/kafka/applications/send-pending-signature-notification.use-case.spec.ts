@@ -15,6 +15,7 @@ import { EmailService } from 'src/common/email/email.service';
 import type { NotificationEventPayload } from '../notification-events.topics';
 import { SigningLinkService } from 'src/signing-invitation/signing-link.service';
 import { ReminderScheduleService } from 'src/document/reminders/reminder-schedule.service';
+import { SendSignatureReminderUseCase } from './send-signature-reminder.use-case';
 
 function createMockRepository() {
   return {
@@ -121,6 +122,10 @@ describe('NotificationEventsConsumer', () => {
         },
         { provide: EmailService, useValue: emailService },
         { provide: ReminderScheduleService, useValue: reminderSchedules },
+        {
+          provide: SendSignatureReminderUseCase,
+          useValue: { execute: jest.fn() },
+        },
         // Enlace de firma real: `/access-document` salvo en documentos de integración.
         {
           provide: SigningLinkService,
