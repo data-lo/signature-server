@@ -33,6 +33,7 @@ import {
 } from './exceptions/organization.exceptions';
 
 // Interfaces
+import { AccountMatch } from './interfaces/account-match.interface';
 import { OrganizationMemberData } from './interfaces/response/account-member-response';
 
 /**
@@ -75,6 +76,42 @@ export class AccountMemberService {
     }
 
     return personalAccount.id;
+  }
+
+  async findAccountsByEmails(
+    emails: readonly string[],
+  ): Promise<ReadonlyMap<string, AccountMatch>> {
+    const normalizedEmails = [
+      ...new Set(emails.map((email) => email.trim().toLowerCase())),
+    ].filter((email) => email !== '');
+    if (normalizedEmails.length === 0) return new Map();
+
+    const rows = await this.accountRepository
+      .createQueryBuilder('account')
+      .innerJoin('account.user', 'user')
+      .where('LOWER(user.email) IN (:...normalizedEmails)', {
+        normalizedEmails,
+      })
+      .andWhere('account.accountType = :accountType', {
+        accountType: ACCOUNT_TYPE_ENUM.PERSONAL,
+      })
+      .andWhere('account.isActive = true')
+      .andWhere('user.isDeleted = false')
+      .andWhere('user.isActive = true')
+      .andWhere('user.isEmailVerified = true')
+      .select([
+        'LOWER(user.email) AS "email"',
+        'user.id AS "userId"',
+        'account.id AS "accountId"',
+      ])
+      .getRawMany<AccountMatch & { email: string }>();
+
+    return new Map(
+      rows.map(({ email, userId, accountId }) => [
+        email,
+        { userId, accountId },
+      ]),
+    );
   }
 
   /**

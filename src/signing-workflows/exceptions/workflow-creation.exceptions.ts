@@ -1,5 +1,7 @@
 import { BadRequestException, HttpStatus } from '@nestjs/common';
 
+import { CONTACT_NOT_IN_ACTIVE_ACCOUNT_MESSAGE } from 'src/directory/directory-collaborators.service';
+
 export enum WORKFLOW_CREATION_ERROR_CODE_ENUM {
   WORKFLOW_REQUIRES_SIGNER = 'WORKFLOW_REQUIRES_SIGNER',
   INVALID_WORKFLOW_SIGNATURE_TYPE = 'INVALID_WORKFLOW_SIGNATURE_TYPE',
@@ -10,6 +12,7 @@ export enum WORKFLOW_CREATION_ERROR_CODE_ENUM {
   MISSING_SIGNATURE_POSITION = 'MISSING_SIGNATURE_POSITION',
   INVALID_SIGNATURE_POSITION = 'INVALID_SIGNATURE_POSITION',
   OVERLAPPING_SIGNATURE_POSITIONS = 'OVERLAPPING_SIGNATURE_POSITIONS',
+  WORKFLOW_CONTACT_NOT_FOUND = 'WORKFLOW_CONTACT_NOT_FOUND',
 }
 
 export abstract class WorkflowCreationException extends BadRequestException {
@@ -103,6 +106,15 @@ export class OverlappingSignaturePositionsException extends WorkflowCreationExce
     super(
       WORKFLOW_CREATION_ERROR_CODE_ENUM.OVERLAPPING_SIGNATURE_POSITIONS,
       `Las firmas no pueden solaparse: hay ubicaciones superpuestas en la página ${page}`,
+    );
+  }
+}
+
+export class WorkflowContactNotFoundException extends WorkflowCreationException {
+  constructor() {
+    super(
+      WORKFLOW_CREATION_ERROR_CODE_ENUM.WORKFLOW_CONTACT_NOT_FOUND,
+      CONTACT_NOT_IN_ACTIVE_ACCOUNT_MESSAGE,
     );
   }
 }

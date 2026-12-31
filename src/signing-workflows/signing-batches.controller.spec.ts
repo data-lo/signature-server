@@ -13,6 +13,8 @@ import { BillingModule } from 'src/billing/billing.module';
 import { AssertBiometricCreditsAvailableUseCase } from 'src/billing/credits/assert-biometric-credits-available.use-case';
 import { AssertPlanActionUseCase } from 'src/billing/entitlements/assert-plan-action.use-case';
 import { BillingEntitlementsModule } from 'src/billing/entitlements/billing-entitlements.module';
+import { DirectoryCollaboratorsService } from 'src/directory/directory-collaborators.service';
+import { DirectoryModule } from 'src/directory/directory.module';
 import { DocumentReviewerModule } from 'src/document/services/document-reviewer.module';
 import { DocumentReviewerService } from 'src/document/services/document-reviewer.service';
 
@@ -28,12 +30,14 @@ const BATCH_ID = '2be3b9d7-4c5d-4e6f-8a9b-0c1d2e3f4a5b';
     { provide: AssertPlanActionUseCase, useValue: {} },
     { provide: AssertBiometricCreditsAvailableUseCase, useValue: {} },
     { provide: DocumentReviewerService, useValue: {} },
+    { provide: DirectoryCollaboratorsService, useValue: {} },
   ],
   exports: [
     AccountMemberService,
     AssertPlanActionUseCase,
     AssertBiometricCreditsAvailableUseCase,
     DocumentReviewerService,
+    DirectoryCollaboratorsService,
   ],
 })
 class SigningWorkflowDependenciesStubModule {}
@@ -60,6 +64,8 @@ describe('SigningBatchesController', () => {
       .overrideModule(BillingModule)
       .useModule(SigningWorkflowDependenciesStubModule)
       .overrideModule(DocumentReviewerModule)
+      .useModule(SigningWorkflowDependenciesStubModule)
+      .overrideModule(DirectoryModule)
       .useModule(SigningWorkflowDependenciesStubModule)
       .compile();
     app = moduleRef.createNestApplication();

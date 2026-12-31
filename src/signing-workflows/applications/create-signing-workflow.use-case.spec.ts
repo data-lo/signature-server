@@ -6,6 +6,7 @@ import { AccountMemberService } from 'src/account/account-member.service';
 import { ACCOUNT_TYPE_ENUM } from 'src/account/enums/account-type.enum';
 import { AssertBiometricCreditsAvailableUseCase } from 'src/billing/credits/assert-biometric-credits-available.use-case';
 import { AssertPlanActionUseCase } from 'src/billing/entitlements/assert-plan-action.use-case';
+import { DirectoryCollaboratorsService } from 'src/directory/directory-collaborators.service';
 import { DocumentReviewerService } from 'src/document/services/document-reviewer.service';
 
 import { SIGNATURE_TYPE_ENUM } from 'src/document/enum/signature-type.enum';
@@ -15,6 +16,7 @@ import { ResolvedSigningParticipant } from '../interfaces/resolved-signing-parti
 import { SigningWorkflowConfiguration } from '../interfaces/signing-workflow-configuration.interface';
 import { WorkflowCreationEvaluator } from '../evaluators/workflow-creation.evaluator';
 import { WorkflowCreationPolicy } from '../policies/workflow-creation.policy';
+import { ContactService } from '../services/contact.service';
 import { SigningWorkflowsModule } from '../signing-workflows.module';
 import { ApprovalConfiguration } from '../types/approval-configuration.type';
 import { ParticipantIdentity } from '../types/participant-identity.type';
@@ -90,7 +92,7 @@ function buildCommand(): CreateSigningWorkflowCommand {
 }
 
 describe('CreateSigningWorkflowUseCase', () => {
-  it('se registra en SigningWorkflowsModule junto con el evaluador y la política', () => {
+  it('se registra en SigningWorkflowsModule con sus etapas', () => {
     expect(
       Reflect.getMetadata(MODULE_METADATA.PROVIDERS, SigningWorkflowsModule),
     ).toEqual(
@@ -98,25 +100,50 @@ describe('CreateSigningWorkflowUseCase', () => {
         CreateSigningWorkflowUseCase,
         WorkflowCreationEvaluator,
         WorkflowCreationPolicy,
+        ContactService,
       ]),
     );
   });
 
-  it('Nest resuelve el caso de uso con el evaluador y la política reales', async () => {
+  it('Nest resuelve el caso de uso con sus etapas reales', async () => {
+    const contactId = '550e8400-e29b-41d4-a716-446655440002';
+    const account = {
+      id: '550e8400-e29b-41d4-a716-446655440001',
+      accountType: ACCOUNT_TYPE_ENUM.ORGANIZATION,
+      organizationId: '550e8400-e29b-41d4-a716-446655440003',
+    };
+    const resolveContactsByIds = jest.fn().mockResolvedValue(
+      new Map([
+        [
+          contactId,
+          {
+            contactId,
+            firstName: 'Ana',
+            lastName: 'López',
+            email: 'ana@example.com',
+            userId: null,
+            accountId: null,
+          },
+        ],
+      ]),
+    );
+    const findAccountsByEmails = jest.fn().mockResolvedValue(new Map());
     const moduleRef = await Test.createTestingModule({
       providers: [
         CreateSigningWorkflowUseCase,
         WorkflowCreationEvaluator,
         WorkflowCreationPolicy,
+        ContactService,
         {
           provide: AccountMemberService,
           useValue: {
-            assertIsActiveMember: jest.fn().mockResolvedValue({
-              id: '550e8400-e29b-41d4-a716-446655440001',
-              accountType: ACCOUNT_TYPE_ENUM.ORGANIZATION,
-              organizationId: '550e8400-e29b-41d4-a716-446655440003',
-            }),
+            assertIsActiveMember: jest.fn().mockResolvedValue(account),
+            findAccountsByEmails,
           },
+        },
+        {
+          provide: DirectoryCollaboratorsService,
+          useValue: { resolveContactsByIds },
         },
         { provide: DocumentReviewerService, useValue: {} },
         { provide: AssertPlanActionUseCase, useValue: {} },
@@ -127,27 +154,58 @@ describe('CreateSigningWorkflowUseCase', () => {
     await expect(
       moduleRef.get(CreateSigningWorkflowUseCase).execute(buildCommand()),
     ).resolves.toBeUndefined();
+    expect(resolveContactsByIds).toHaveBeenCalledWith(account, [contactId]);
+    expect(findAccountsByEmails).toHaveBeenCalledWith([
+      'juan@example.com',
+      'ana@example.com',
+    ]);
   });
 
-  it('execute recibe un único comando y delega la evaluación', async () => {
-    const evaluate = jest.fn().mockResolvedValue({});
-    const useCase = new CreateSigningWorkflowUseCase({
-      evaluate,
-    } as unknown as WorkflowCreationEvaluator);
+  describe('execute', () => {
+    const account = { id: 'account-1' };
+    let evaluate: jest.Mock;
+    let resolveParticipants: jest.Mock;
+    let useCase: CreateSigningWorkflowUseCase;
 
-    expect(useCase.execute).toHaveLength(1);
-    const command = buildCommand();
-    await expect(useCase.execute(command)).resolves.toBeUndefined();
-    expect(evaluate).toHaveBeenCalledWith(command);
-  });
+    beforeEach(() => {
+      evaluate = jest.fn().mockResolvedValue({ account });
+      resolveParticipants = jest.fn().mockResolvedValue([]);
+      useCase = new CreateSigningWorkflowUseCase(
+        { evaluate } as unknown as WorkflowCreationEvaluator,
+        { resolveParticipants } as unknown as ContactService,
+      );
+    });
 
-  it('si la evaluación falla, execute propaga el error', async () => {
-    const error = new BadRequestException('inválido');
-    const useCase = new CreateSigningWorkflowUseCase({
-      evaluate: jest.fn().mockRejectedValue(error),
-    } as unknown as WorkflowCreationEvaluator);
+    it('recibe un único comando, lo evalúa y después resuelve a los participantes', async () => {
+      const command = buildCommand();
 
-    await expect(useCase.execute(buildCommand())).rejects.toBe(error);
+      expect(useCase.execute).toHaveLength(1);
+      await expect(useCase.execute(command)).resolves.toBeUndefined();
+
+      expect(evaluate).toHaveBeenCalledWith(command);
+      expect(resolveParticipants).toHaveBeenCalledWith(
+        command.participants,
+        account,
+      );
+      expect(evaluate.mock.invocationCallOrder[0]).toBeLessThan(
+        resolveParticipants.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('si la evaluación falla, propaga el error sin resolver participantes', async () => {
+      const error = new BadRequestException('inválido');
+      evaluate.mockRejectedValue(error);
+
+      await expect(useCase.execute(buildCommand())).rejects.toBe(error);
+      expect(resolveParticipants).not.toHaveBeenCalled();
+    });
+
+    it('si la resolución falla, propaga el error', async () => {
+      const error = new BadRequestException('contacto inválido');
+      resolveParticipants.mockRejectedValue(error);
+
+      await expect(useCase.execute(buildCommand())).rejects.toBe(error);
+    });
   });
 
   it('el comando agrupa actor, documento, configuración, participantes y archivo', () => {
