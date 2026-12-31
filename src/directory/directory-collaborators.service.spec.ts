@@ -4,6 +4,7 @@ import { FindOperator } from 'typeorm';
 import { ACCOUNT_TYPE_ENUM } from 'src/account/enums/account-type.enum';
 
 import {
+  CONTACT_NOT_IN_ACTIVE_ACCOUNT_MESSAGE,
   DIRECTORY_COLLABORATOR_NOT_FOUND_MESSAGE,
   DirectoryCollaboratorsService,
 } from './directory-collaborators.service';
@@ -32,6 +33,7 @@ function chain(result: Record<string, unknown> = {}) {
   const builder: Record<string, jest.Mock> = {};
   for (const method of [
     'innerJoin',
+    'leftJoin',
     'where',
     'andWhere',
     'select',
@@ -134,6 +136,191 @@ describe('DirectoryCollaboratorsService.resolveLinkedCollaborators', () => {
     await expect(
       service.resolveLinkedCollaborators(PERSONAL, ['user-ana', 'user-ajeno']),
     ).rejects.toThrow(BadRequestException);
+  });
+});
+
+describe('DirectoryCollaboratorsService.resolveContactsByIds', () => {
+  const REGISTERED_ID = '550e8400-e29b-41d4-a716-44665544000a';
+  const EXTERNAL_ID = '550e8400-e29b-41d4-a716-44665544000b';
+  const REGISTERED_ROW = {
+    contactId: REGISTERED_ID,
+    contactFirstName: 'Anita',
+    contactLastName: 'G.',
+    contactEmail: 'ana.vieja@example.com',
+    accountId: 'acc-ana',
+    userId: 'user-ana',
+    userFirstName: 'Ana',
+    userLastName: 'García',
+    userEmail: 'Ana@Example.com',
+  };
+  const EXTERNAL_ROW = {
+    contactId: EXTERNAL_ID,
+    contactFirstName: 'Luis',
+    contactLastName: 'Pérez',
+    contactEmail: 'luis@example.com',
+    accountId: null,
+    userId: null,
+    userFirstName: null,
+    userLastName: null,
+    userEmail: null,
+  };
+
+  let directoryRepository: { findOne: jest.Mock };
+  let contactRepository: { createQueryBuilder: jest.Mock };
+  let contactQuery: ReturnType<typeof chain>;
+  let service: DirectoryCollaboratorsService;
+
+  beforeEach(() => {
+    directoryRepository = {
+      findOne: jest.fn().mockResolvedValue({ id: 'dir-1' }),
+    };
+    contactQuery = chain({ rawMany: [REGISTERED_ROW, EXTERNAL_ROW] });
+    contactRepository = { createQueryBuilder: jest.fn(() => contactQuery) };
+    service = new DirectoryCollaboratorsService({
+      getRepository: jest.fn((entity: unknown) =>
+        entity === DirectoryEntity ? directoryRepository : contactRepository,
+      ),
+    } as never);
+  });
+
+  it('sin contactos que resolver no consulta nada', async () => {
+    await expect(service.resolveContactsByIds(PERSONAL, [])).resolves.toEqual(
+      new Map(),
+    );
+    expect(directoryRepository.findOne).not.toHaveBeenCalled();
+    expect(contactRepository.createQueryBuilder).not.toHaveBeenCalled();
+  });
+
+  it('usa la identidad del usuario si está registrado y la del contacto si es externo', async () => {
+    const contacts = await service.resolveContactsByIds(PERSONAL, [
+      REGISTERED_ID,
+      EXTERNAL_ID,
+    ]);
+
+    expect([...contacts]).toEqual([
+      [
+        REGISTERED_ID,
+        {
+          contactId: REGISTERED_ID,
+          firstName: 'Ana',
+          lastName: 'García',
+          email: 'ana@example.com',
+          userId: 'user-ana',
+          accountId: 'acc-ana',
+        },
+      ],
+      [
+        EXTERNAL_ID,
+        {
+          contactId: EXTERNAL_ID,
+          firstName: 'Luis',
+          lastName: 'Pérez',
+          email: 'luis@example.com',
+          userId: null,
+          accountId: null,
+        },
+      ],
+    ]);
+  });
+
+  it('un contacto cuyo usuario vinculado no es válido se resuelve como externo', async () => {
+    contactQuery.getRawMany.mockResolvedValue([
+      { ...EXTERNAL_ROW, accountId: 'acc-luis' },
+    ]);
+
+    const contacts = await service.resolveContactsByIds(PERSONAL, [
+      EXTERNAL_ID,
+    ]);
+
+    expect(contacts.get(EXTERNAL_ID)).toMatchObject({
+      email: 'luis@example.com',
+      userId: null,
+      accountId: null,
+    });
+  });
+
+  it('resuelve todo el lote con una consulta, sin repetidos ni archivados', async () => {
+    await service.resolveContactsByIds(PERSONAL, [
+      REGISTERED_ID,
+      EXTERNAL_ID,
+      REGISTERED_ID,
+    ]);
+
+    expect(directoryRepository.findOne).toHaveBeenCalledTimes(1);
+    expect(contactRepository.createQueryBuilder).toHaveBeenCalledTimes(1);
+    expect(contactQuery.getRawMany).toHaveBeenCalledTimes(1);
+    expect(contactQuery.andWhere).toHaveBeenCalledWith(
+      'contact.id IN (:...contactIds)',
+      { contactIds: [REGISTERED_ID, EXTERNAL_ID] },
+    );
+    expect(contactQuery.andWhere).toHaveBeenCalledWith(
+      'contact.archivedAt IS NULL',
+    );
+    expect(contactQuery.where).toHaveBeenCalledWith(
+      'contact.directoryId = :directoryId',
+      { directoryId: 'dir-1' },
+    );
+  });
+
+  it('conserva como clave el identificador recibido aunque venga en mayúsculas', async () => {
+    const requestedId = REGISTERED_ID.toUpperCase();
+
+    const contacts = await service.resolveContactsByIds(PERSONAL, [
+      requestedId,
+    ]);
+
+    expect(contacts.get(requestedId)?.contactId).toBe(REGISTERED_ID);
+    expect(contactQuery.andWhere).toHaveBeenCalledWith(
+      'contact.id IN (:...contactIds)',
+      { contactIds: [REGISTERED_ID] },
+    );
+  });
+
+  it.each([
+    ['una cuenta personal', PERSONAL, { personalAccountId: 'acc-personal' }],
+    ['una membresía de organización', MEMBER, { organizationId: 'org-1' }],
+  ])('busca los contactos de %s', async (_case, account, where) => {
+    await service.resolveContactsByIds(account, [REGISTERED_ID]);
+
+    expect(directoryRepository.findOne).toHaveBeenCalledWith({ where });
+  });
+
+  it('rechaza el lote completo si falta algún contacto, con el mensaje genérico', async () => {
+    contactQuery.getRawMany.mockResolvedValue([REGISTERED_ROW]);
+
+    const resolution = service.resolveContactsByIds(PERSONAL, [
+      REGISTERED_ID,
+      EXTERNAL_ID,
+    ]);
+
+    await expect(resolution).rejects.toThrow(BadRequestException);
+    await expect(resolution).rejects.toThrow(
+      CONTACT_NOT_IN_ACTIVE_ACCOUNT_MESSAGE,
+    );
+  });
+
+  it('usa el mismo mensaje si la cuenta no tiene directorio', async () => {
+    directoryRepository.findOne.mockResolvedValue(null);
+
+    await expect(
+      service.resolveContactsByIds(PERSONAL, [REGISTERED_ID]),
+    ).rejects.toThrow(CONTACT_NOT_IN_ACTIVE_ACCOUNT_MESSAGE);
+    expect(contactRepository.createQueryBuilder).not.toHaveBeenCalled();
+  });
+
+  it('usa el mismo mensaje si la membresía no tiene organización', async () => {
+    await expect(
+      service.resolveContactsByIds({ ...MEMBER, organizationId: null }, [
+        REGISTERED_ID,
+      ]),
+    ).rejects.toThrow(CONTACT_NOT_IN_ACTIVE_ACCOUNT_MESSAGE);
+  });
+
+  it('un identificador que no es UUID se rechaza sin consultar', async () => {
+    await expect(
+      service.resolveContactsByIds(PERSONAL, ['contact-1']),
+    ).rejects.toThrow(CONTACT_NOT_IN_ACTIVE_ACCOUNT_MESSAGE);
+    expect(directoryRepository.findOne).not.toHaveBeenCalled();
   });
 });
 

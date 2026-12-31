@@ -9,6 +9,7 @@ import { AccountService } from './account.service';
 import { RolesService } from 'src/roles/roles.service';
 import { SYSTEM_ROLE_NAME_ENUM } from 'src/roles/enums/system-role-name.enum';
 import { DuplicateOrganizationMembershipException } from './exceptions/organization.exceptions';
+import { ACCOUNT_TYPE_ENUM } from './enums/account-type.enum';
 import { ACCOUNT_STATUS_ENUM } from './enums/account-status.enum';
 import { RESOURCE_KEY_ENUM } from 'src/roles/enums/resource-key.enum';
 import { ACTION_KEY_ENUM } from 'src/roles/enums/action-key.enum';
@@ -25,6 +26,7 @@ function createMockRepository() {
     create: jest.fn((data) => data),
     save: jest.fn(async (data) => ({ id: 'new-member-1', ...data })),
     update: jest.fn(),
+    createQueryBuilder: jest.fn(),
   };
 }
 
@@ -100,6 +102,77 @@ describe('AccountMemberService', () => {
 
   it('should be defined', () => {
     expect(service).toBeDefined();
+  });
+
+  describe('findAccountsByEmails', () => {
+    let query: Record<string, jest.Mock>;
+
+    beforeEach(() => {
+      query = {};
+      for (const method of ['innerJoin', 'where', 'andWhere', 'select']) {
+        query[method] = jest.fn(() => query);
+      }
+      query.getRawMany = jest.fn().mockResolvedValue([
+        {
+          email: 'ana@example.com',
+          userId: 'user-ana',
+          accountId: 'acc-ana',
+        },
+      ]);
+      accountRepository.createQueryBuilder.mockReturnValue(query);
+    });
+
+    it.each([[[]], [['', '  ']]])(
+      'sin correos que buscar (%j) no consulta nada',
+      async (emails) => {
+        await expect(service.findAccountsByEmails(emails)).resolves.toEqual(
+          new Map(),
+        );
+        expect(accountRepository.createQueryBuilder).not.toHaveBeenCalled();
+      },
+    );
+
+    it('normaliza, quita repetidos y resuelve el lote con una consulta', async () => {
+      const accounts = await service.findAccountsByEmails([
+        ' Ana@Example.com ',
+        'ana@example.com',
+        'externo@example.com',
+      ]);
+
+      expect(query.where).toHaveBeenCalledWith(
+        'LOWER(user.email) IN (:...normalizedEmails)',
+        { normalizedEmails: ['ana@example.com', 'externo@example.com'] },
+      );
+      expect(query.getRawMany).toHaveBeenCalledTimes(1);
+      expect([...accounts]).toEqual([
+        ['ana@example.com', { userId: 'user-ana', accountId: 'acc-ana' }],
+      ]);
+    });
+
+    it('un correo sin cuenta queda fuera del mapa, sin lanzar', async () => {
+      query.getRawMany.mockResolvedValue([]);
+
+      const accounts = await service.findAccountsByEmails([
+        'externo@example.com',
+      ]);
+
+      expect(accounts.has('externo@example.com')).toBe(false);
+    });
+
+    it('sólo considera cuentas personales activas de usuarios vigentes y verificados', async () => {
+      await service.findAccountsByEmails(['ana@example.com']);
+
+      expect(query.andWhere.mock.calls).toEqual([
+        [
+          'account.accountType = :accountType',
+          { accountType: ACCOUNT_TYPE_ENUM.PERSONAL },
+        ],
+        ['account.isActive = true'],
+        ['user.isDeleted = false'],
+        ['user.isActive = true'],
+        ['user.isEmailVerified = true'],
+      ]);
+    });
   });
 
   /**
