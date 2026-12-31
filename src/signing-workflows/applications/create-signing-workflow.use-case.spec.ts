@@ -11,12 +11,15 @@ import { DocumentReviewerService } from 'src/document/services/document-reviewer
 import { SIGNATURE_TYPE_ENUM } from 'src/document/enum/signature-type.enum';
 
 import { CreateSigningWorkflowCommand } from '../commands/create-signing-workflow.command';
+import { ResolvedSigningParticipant } from '../interfaces/resolved-signing-participant.interface';
 import { SigningWorkflowConfiguration } from '../interfaces/signing-workflow-configuration.interface';
 import { WorkflowCreationEvaluator } from '../evaluators/workflow-creation.evaluator';
 import { WorkflowCreationPolicy } from '../policies/workflow-creation.policy';
 import { SigningWorkflowsModule } from '../signing-workflows.module';
 import { ApprovalConfiguration } from '../types/approval-configuration.type';
 import { ParticipantIdentity } from '../types/participant-identity.type';
+import { ParticipantOrigin } from '../types/participant-origin.type';
+import { ParticipantRegistration } from '../types/participant-registration.type';
 import { ParticipantRole } from '../types/participant-role.type';
 import { SigningWorkflowSignatureType } from '../types/signing-workflow-signature-type.type';
 import { CreateSigningWorkflowUseCase } from './create-signing-workflow.use-case';
@@ -53,7 +56,7 @@ function buildCommand(): CreateSigningWorkflowCommand {
           firstName: 'Juan',
           lastName: 'Pérez',
           email: 'juan@example.com',
-          addToDirectory: false,
+          addToContacts: false,
         },
         signerTaxId: 'PEPJ900101ABC',
         orderIndex: 0,
@@ -71,8 +74,8 @@ function buildCommand(): CreateSigningWorkflowCommand {
       {
         role: 'WITNESS',
         identity: {
-          source: 'DIRECTORY',
-          linkedUserId: '550e8400-e29b-41d4-a716-446655440002',
+          source: 'CONTACTS',
+          contactId: '550e8400-e29b-41d4-a716-446655440002',
         },
         orderIndex: 1,
       },
@@ -183,23 +186,23 @@ describe('CreateSigningWorkflowUseCase', () => {
       >(true);
     });
 
-    it('la identidad distingue MANUAL de DIRECTORY sin mezclar sus campos', () => {
+    it('la identidad distingue MANUAL de CONTACTS sin mezclar sus campos', () => {
       expectType<
         IsAssignable<
-          { source: 'DIRECTORY'; linkedUserId: string },
+          { source: 'CONTACTS'; contactId: string },
           ParticipantIdentity
         >
       >(true);
       expectType<
-        IsAssignable<{ source: 'DIRECTORY' }, ParticipantIdentity> extends false
+        IsAssignable<{ source: 'CONTACTS' }, ParticipantIdentity> extends false
           ? true
           : false
       >(true);
       expectType<
         IsAssignable<
           {
-            source: 'DIRECTORY';
-            linkedUserId: string;
+            source: 'CONTACTS';
+            contactId: string;
             email: string;
           },
           ParticipantIdentity
@@ -216,6 +219,124 @@ describe('CreateSigningWorkflowUseCase', () => {
             email: string;
           },
           ParticipantIdentity
+        > extends false
+          ? true
+          : false
+      >(true);
+    });
+
+    it('una identidad MANUAL no admite contactId', () => {
+      expectType<
+        IsAssignable<
+          {
+            source: 'MANUAL';
+            firstName: string;
+            lastName: string;
+            email: string;
+            addToContacts: boolean;
+          },
+          ParticipantIdentity
+        >
+      >(true);
+      expectType<
+        IsAssignable<
+          {
+            source: 'MANUAL';
+            firstName: string;
+            lastName: string;
+            email: string;
+            addToContacts: boolean;
+            contactId: string;
+          },
+          ParticipantIdentity
+        > extends false
+          ? true
+          : false
+      >(true);
+    });
+
+    it('el origen conserva addToContacts o contactId según la fuente', () => {
+      expectType<
+        IsAssignable<
+          { source: 'MANUAL'; addToContacts: boolean },
+          ParticipantOrigin
+        >
+      >(true);
+      expectType<
+        IsAssignable<
+          { source: 'CONTACTS'; contactId: string },
+          ParticipantOrigin
+        >
+      >(true);
+      expectType<
+        IsAssignable<{ source: 'CONTACTS' }, ParticipantOrigin> extends false
+          ? true
+          : false
+      >(true);
+    });
+
+    it('sólo un participante registrado tiene usuario y cuenta', () => {
+      expectType<
+        IsAssignable<
+          { status: 'REGISTERED'; userId: string; accountId: string },
+          ParticipantRegistration
+        >
+      >(true);
+      expectType<
+        IsAssignable<
+          { status: 'EXTERNAL'; userId: null; accountId: null },
+          ParticipantRegistration
+        >
+      >(true);
+      expectType<
+        IsAssignable<
+          { status: 'REGISTERED'; userId: string },
+          ParticipantRegistration
+        > extends false
+          ? true
+          : false
+      >(true);
+      expectType<
+        IsAssignable<
+          { status: 'EXTERNAL'; userId: string; accountId: string },
+          ParticipantRegistration
+        > extends false
+          ? true
+          : false
+      >(true);
+    });
+
+    it('un participante resuelto admite contactos externos y no opcionales', () => {
+      const participant: ResolvedSigningParticipant = {
+        role: 'WITNESS',
+        origin: {
+          source: 'CONTACTS',
+          contactId: '550e8400-e29b-41d4-a716-446655440002',
+        },
+        identity: {
+          firstName: 'Ana',
+          lastName: 'López',
+          email: 'ana@example.com',
+        },
+        registration: { status: 'EXTERNAL', userId: null, accountId: null },
+        orderIndex: 1,
+        signerTaxId: null,
+        signatures: [],
+      };
+
+      expect(participant.registration.status).toBe('EXTERNAL');
+      expectType<
+        IsAssignable<
+          Omit<ResolvedSigningParticipant, 'signerTaxId'>,
+          ResolvedSigningParticipant
+        > extends false
+          ? true
+          : false
+      >(true);
+      expectType<
+        IsAssignable<
+          Omit<ResolvedSigningParticipant, 'signatures'>,
+          ResolvedSigningParticipant
         > extends false
           ? true
           : false

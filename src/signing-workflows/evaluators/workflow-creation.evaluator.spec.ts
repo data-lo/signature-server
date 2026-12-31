@@ -22,6 +22,7 @@ const ACCOUNT_ID = '550e8400-e29b-41d4-a716-446655440001';
 const ORGANIZATION_ID = '550e8400-e29b-41d4-a716-446655440003';
 const REVIEWER_USER_ID = '550e8400-e29b-41d4-a716-446655440005';
 const REVIEWER_ACCOUNT_ID = '550e8400-e29b-41d4-a716-446655440004';
+const CONTACT_ID = '550e8400-e29b-41d4-a716-446655440002';
 
 function signer(orderIndex: number): SigningParticipant {
   return {
@@ -31,7 +32,7 @@ function signer(orderIndex: number): SigningParticipant {
       firstName: 'Firmante',
       lastName: `${orderIndex}`,
       email: `firmante${orderIndex}@example.com`,
-      addToDirectory: false,
+      addToContacts: false,
     },
     orderIndex,
     signatures: [
@@ -50,7 +51,7 @@ function signer(orderIndex: number): SigningParticipant {
 function witness(orderIndex: number): SigningParticipant {
   return {
     role: 'WITNESS',
-    identity: { source: 'DIRECTORY', linkedUserId: `witness-${orderIndex}` },
+    identity: { source: 'CONTACTS', contactId: CONTACT_ID },
     orderIndex,
   };
 }

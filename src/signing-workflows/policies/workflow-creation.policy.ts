@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { isEmail, isUUID } from 'class-validator';
 
 import { ACCOUNT_TYPE_ENUM } from 'src/account/enums/account-type.enum';
 import { COLABORATOR_TYPE_ENUM } from 'src/document/enum/colaborator-type.enum';
@@ -26,6 +27,7 @@ import { SignaturePosition } from '../interfaces/signature-position.interface';
 import { SigningParticipant } from '../interfaces/signing-participant.interface';
 import { SigningWorkflowConfiguration } from '../interfaces/signing-workflow-configuration.interface';
 import { WorkflowCreationAccount } from '../interfaces/workflow-creation-account.interface';
+import { ParticipantIdentity } from '../types/participant-identity.type';
 
 const SIGNATURE_TYPES: ReadonlySet<string> = new Set(
   Object.values(SIGNATURE_TYPE_ENUM),
@@ -36,15 +38,31 @@ const PARTICIPANT_ROLES: ReadonlySet<string> = new Set([
   COLABORATOR_TYPE_ENUM.WITNESS,
 ]);
 
-const PARTICIPANT_SOURCES: ReadonlySet<string> = new Set([
-  'MANUAL',
-  'DIRECTORY',
-]);
+const IDENTITY_FIELDS_BY_SOURCE: Readonly<
+  Record<ParticipantIdentity['source'], readonly string[]>
+> = {
+  MANUAL: ['firstName', 'lastName', 'email', 'addToContacts'],
+  CONTACTS: ['contactId'],
+};
+
+const PARTICIPANT_SOURCES: ReadonlySet<string> = new Set(
+  Object.keys(IDENTITY_FIELDS_BY_SOURCE),
+);
 
 const INDIVIDUAL_SIGNATURE_SETTINGS = [
   'signatureType',
   'requiresDifferentSignatures',
 ] as const;
+
+type ManualParticipantIdentity = Extract<
+  ParticipantIdentity,
+  { source: 'MANUAL' }
+>;
+
+type ContactParticipantIdentity = Extract<
+  ParticipantIdentity,
+  { source: 'CONTACTS' }
+>;
 
 interface IndexedPosition extends SignaturePosition {
   participantIndex: number;
@@ -170,16 +188,81 @@ export class WorkflowCreationPolicy {
     if (!identity || !PARTICIPANT_SOURCES.has(identity.source)) {
       throw new InvalidParticipantConfigurationException(
         index,
-        'la identidad debe tener origen MANUAL o DIRECTORY',
+        'la identidad debe tener origen MANUAL o CONTACTS',
       );
     }
 
-    if (identity.source === 'DIRECTORY' && !identity.linkedUserId?.trim()) {
+    this.assertIdentityFields(identity, index);
+
+    if (identity.source === 'CONTACTS') {
+      this.assertContactIdentity(identity, index);
+      return;
+    }
+    this.assertManualIdentity(identity, index);
+  }
+
+  private assertIdentityFields(
+    identity: ParticipantIdentity,
+    index: number,
+  ): void {
+    const allowedFields = IDENTITY_FIELDS_BY_SOURCE[identity.source];
+    const unexpectedFields = Object.entries(identity)
+      .filter(
+        ([field, value]) =>
+          field !== 'source' &&
+          value !== undefined &&
+          !allowedFields.includes(field),
+      )
+      .map(([field]) => field);
+
+    if (unexpectedFields.length > 0) {
       throw new InvalidParticipantConfigurationException(
         index,
-        'una identidad del Directorio requiere linkedUserId',
+        `una identidad con origen ${identity.source} no admite: ${unexpectedFields.join(', ')}`,
       );
     }
+  }
+
+  private assertContactIdentity(
+    identity: ContactParticipantIdentity,
+    index: number,
+  ): void {
+    if (!isUUID(identity.contactId)) {
+      throw new InvalidParticipantConfigurationException(
+        index,
+        'una identidad con origen CONTACTS requiere un contactId con formato UUID',
+      );
+    }
+  }
+
+  private assertManualIdentity(
+    identity: ManualParticipantIdentity,
+    index: number,
+  ): void {
+    if (!this.hasText(identity.firstName) || !this.hasText(identity.lastName)) {
+      throw new InvalidParticipantConfigurationException(
+        index,
+        'una identidad con origen MANUAL requiere firstName y lastName',
+      );
+    }
+
+    if (!this.hasText(identity.email) || !isEmail(identity.email.trim())) {
+      throw new InvalidParticipantConfigurationException(
+        index,
+        'una identidad con origen MANUAL requiere un email válido',
+      );
+    }
+
+    if (typeof identity.addToContacts !== 'boolean') {
+      throw new InvalidParticipantConfigurationException(
+        index,
+        'una identidad con origen MANUAL debe indicar addToContacts',
+      );
+    }
+  }
+
+  private hasText(value: unknown): value is string {
+    return typeof value === 'string' && value.trim() !== '';
   }
 
   private assertSignerTaxId(

@@ -31,6 +31,21 @@ const PERSONAL_ACCOUNT: WorkflowCreationAccount = {
   organizationId: null,
 };
 
+const CONTACT_ID = '550e8400-e29b-41d4-a716-446655440002';
+
+const MANUAL_IDENTITY = {
+  source: 'MANUAL',
+  firstName: 'Juan',
+  lastName: 'Pérez',
+  email: 'juan@example.com',
+  addToContacts: false,
+} as const;
+
+const CONTACT_IDENTITY = {
+  source: 'CONTACTS',
+  contactId: CONTACT_ID,
+} as const;
+
 function position(
   overrides: Partial<SignaturePosition> = {},
 ): SignaturePosition {
@@ -50,13 +65,7 @@ function signer(
 ): SigningParticipant {
   return {
     role: 'SIGNER',
-    identity: {
-      source: 'MANUAL',
-      firstName: 'Juan',
-      lastName: 'Pérez',
-      email: 'juan@example.com',
-      addToDirectory: false,
-    },
+    identity: { ...MANUAL_IDENTITY },
     orderIndex: 0,
     signatures: [position()],
     ...overrides,
@@ -68,7 +77,7 @@ function witness(
 ): SigningParticipant {
   return {
     role: 'WITNESS',
-    identity: { source: 'DIRECTORY', linkedUserId: 'user-witness' },
+    identity: { ...CONTACT_IDENTITY },
     orderIndex: 1,
     ...overrides,
   };
@@ -257,15 +266,11 @@ describe('WorkflowCreationPolicy', () => {
       ).not.toThrow();
     });
 
-    it('el firmante puede venir del Directorio', () => {
+    it('el firmante puede venir de contactos', () => {
       expect(
         assertCanCreate(
           buildCommand({
-            participants: [
-              signer({
-                identity: { source: 'DIRECTORY', linkedUserId: 'user-2' },
-              }),
-            ],
+            participants: [signer({ identity: { ...CONTACT_IDENTITY } })],
           }),
         ),
       ).not.toThrow();
@@ -276,14 +281,6 @@ describe('WorkflowCreationPolicy', () => {
       ['doble factor individual', { requiresTwoFactorAuth: true } as never],
       ['orderIndex negativo', { orderIndex: -1 }],
       ['orderIndex no entero', { orderIndex: 0.5 }],
-      [
-        'origen de identidad desconocido',
-        { identity: { source: 'OTHER' } as never },
-      ],
-      [
-        'Directorio sin linkedUserId',
-        { identity: { source: 'DIRECTORY', linkedUserId: ' ' } },
-      ],
     ])('%s: rechazado', (_case, overrides) => {
       expect(
         assertCanCreate(
@@ -319,6 +316,119 @@ describe('WorkflowCreationPolicy', () => {
           buildCommand({ participants: [signer(), witness(overrides)] }),
         ),
       ).toThrow(InvalidParticipantConfigurationException);
+    });
+  });
+
+  describe('identidad de participantes', () => {
+    const withIdentity = (identity: unknown) =>
+      buildCommand({
+        participants: [signer({ identity: identity as never })],
+      });
+
+    it.each([
+      ['MANUAL sin agregar a contactos', MANUAL_IDENTITY],
+      [
+        'MANUAL agregando a contactos',
+        { ...MANUAL_IDENTITY, addToContacts: true },
+      ],
+      [
+        'MANUAL con espacios alrededor del correo',
+        { ...MANUAL_IDENTITY, email: ' juan@example.com ' },
+      ],
+      [
+        'MANUAL con contactId undefined',
+        { ...MANUAL_IDENTITY, contactId: undefined },
+      ],
+      ['CONTACTS con contactId', CONTACT_IDENTITY],
+      [
+        'CONTACTS con email undefined',
+        { ...CONTACT_IDENTITY, email: undefined },
+      ],
+    ])('%s: permitido', (_case, identity) => {
+      expect(assertCanCreate(withIdentity(identity))).not.toThrow();
+    });
+
+    it.each([
+      ['sin identidad', undefined],
+      ['sin origen', { contactId: CONTACT_ID }],
+      ['origen desconocido', { ...CONTACT_IDENTITY, source: 'OTHER' }],
+      ['origen heredado de Object', { source: 'constructor' }],
+      [
+        'origen DIRECTORY del flujo anterior',
+        { source: 'DIRECTORY', linkedUserId: CONTACT_ID },
+      ],
+    ])('%s: rechazado', (_case, identity) => {
+      const check = assertCanCreate(withIdentity(identity));
+
+      expect(check).toThrow(InvalidParticipantConfigurationException);
+      expect(check).toThrow(/origen MANUAL o CONTACTS/);
+    });
+
+    it.each([undefined, null, '', ' ', 'contact-1', 123, ` ${CONTACT_ID} `])(
+      'CONTACTS con contactId %p: rechazado',
+      (contactId) => {
+        const check = assertCanCreate(
+          withIdentity({ source: 'CONTACTS', contactId }),
+        );
+
+        expect(check).toThrow(InvalidParticipantConfigurationException);
+        expect(check).toThrow(/contactId con formato UUID/);
+      },
+    );
+
+    it.each([
+      ['firstName', undefined, /firstName y lastName/],
+      ['firstName', '  ', /firstName y lastName/],
+      ['lastName', null, /firstName y lastName/],
+      ['lastName', 5, /firstName y lastName/],
+      ['email', undefined, /email válido/],
+      ['email', 'juan@', /email válido/],
+      ['addToContacts', undefined, /addToContacts/],
+      ['addToContacts', 'true', /addToContacts/],
+    ])('MANUAL con %s=%p: rechazado', (field, value, message) => {
+      const check = assertCanCreate(
+        withIdentity({ ...MANUAL_IDENTITY, [field]: value }),
+      );
+
+      expect(check).toThrow(InvalidParticipantConfigurationException);
+      expect(check).toThrow(message);
+    });
+
+    it.each([
+      ['MANUAL', 'contactId', CONTACT_ID],
+      ['MANUAL', 'userId', CONTACT_ID],
+      ['MANUAL', 'accountId', CONTACT_ID],
+      ['MANUAL', 'linkedUserId', CONTACT_ID],
+      ['MANUAL', 'addToDirectory', true],
+      ['MANUAL', 'contactId', null],
+      ['CONTACTS', 'firstName', 'Juan'],
+      ['CONTACTS', 'lastName', 'Pérez'],
+      ['CONTACTS', 'email', 'juan@example.com'],
+      ['CONTACTS', 'addToContacts', false],
+      ['CONTACTS', 'userId', CONTACT_ID],
+      ['CONTACTS', 'accountId', CONTACT_ID],
+      ['CONTACTS', 'linkedUserId', CONTACT_ID],
+    ])('%s con %s=%p: rechazado', (source, field, value) => {
+      const identity = source === 'MANUAL' ? MANUAL_IDENTITY : CONTACT_IDENTITY;
+      const check = assertCanCreate(
+        withIdentity({ ...identity, [field]: value }),
+      );
+
+      expect(check).toThrow(InvalidParticipantConfigurationException);
+      expect(check).toThrow(`origen ${source} no admite: ${field}`);
+    });
+
+    it('valida también la identidad de los testigos', () => {
+      expect(
+        assertCanCreate(
+          buildCommand({
+            participants: [
+              signer(),
+              witness({ identity: { source: 'CONTACTS', contactId: 'x' } }),
+            ],
+          }),
+        ),
+      ).toThrow(/participante 2 .*contactId/);
     });
   });
 

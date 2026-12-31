@@ -4,14 +4,14 @@ export type ParticipantIdentity =
       firstName: string;
       lastName: string;
       email: string;
-      addToDirectory: boolean;
-      linkedUserId?: never;
+      addToContacts: boolean;
+      contactId?: never;
     }
   | {
-      source: 'DIRECTORY';
-      linkedUserId: string;
+      source: 'CONTACTS';
+      contactId: string;
       firstName?: never;
       lastName?: never;
       email?: never;
-      addToDirectory?: never;
+      addToContacts?: never;
     };
