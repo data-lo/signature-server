@@ -29,10 +29,11 @@ export interface AuditPayload {
   /** Tipo de firma del firmante (`SIMPLE`, `FIEL`, `BIOMETRIC`); sólo en `DOCUMENT_SIGNED`. */
   signatureType?: string;
   /**
-   * Cómo acreditó el firmante su identidad (`ACCOUNT_SESSION` o `GUEST_EMAIL_OTP`); sólo en
-   * `DOCUMENT_SIGNED`. Distingue en la bitácora una firma con cuenta de una sin cuenta.
+   * Modalidad de la firma (`WITH_ACCOUNT` o `WITHOUT_ACCOUNT`); sólo en `DOCUMENT_SIGNED`.
+   * Distingue en la bitácora una firma con cuenta de una sin cuenta. Los eventos anteriores la
+   * traen como `signingAuthorization` con los valores viejos (ver `AuditDocument`).
    */
-  signingAuthorization?: string;
+  signingMode?: string;
   /** Quién hizo la operación, con qué mecanismo y desde qué cliente. Sin tokens ni secretos. */
   actor?: AuditActorContext;
   /** `SUCCESS` o `FAILURE`, en las operaciones que pueden fallar después de intentarse. */

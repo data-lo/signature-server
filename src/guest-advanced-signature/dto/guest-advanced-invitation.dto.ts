@@ -44,7 +44,7 @@ export class VerifyGuestAdvancedAccessCodeDto extends GuestAdvancedInvitationDto
 }
 
 /**
- * Firma FIEL del invitado: contraseña y geolocalización como en `PATCH /document/:id/sign`
+ * Firma FIEL del invitado: contraseña y geolocalización como en `POST /signing-workflows/:workflowId/sign`
  * (multipart, con `key` y `cer` como archivos), más el hash del PDF que revisó.
  */
 export class SignGuestAdvancedDocumentDto extends SignDocumentDto {

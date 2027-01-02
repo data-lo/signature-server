@@ -11,13 +11,10 @@ import { GetPublicDocumentAuditXmlUseCase } from './applications/get-public-docu
 import { GetPublicAdvancedSignatureUseCase } from './applications/get-public-advanced-signature.use-case';
 import { CreateDocumentUseCase } from './applications/create-document.use-case';
 import { GetDocumentsUseCase } from './applications/get-documents.use-case';
-import { GetDocumentUseCase } from './applications/get-document.use-case';
 import { SubmitDocumentForAuthorizationUseCase } from './applications/submit-document-for-authorization.use-case';
-import { SignDocumentUseCase } from './applications/sign-document.use-case';
 import { LinkDocumentCollaboratorUseCase } from './applications/link-document-collaborator.use-case';
 import { RequestDocumentVerificationCodeUseCase } from './applications/request-document-verification-code.use-case';
 import { VerifyDocumentCodeUseCase } from './applications/verify-document-code.use-case';
-import { RejectDocumentUseCase } from './applications/reject-document.use-case';
 import { SubmitDocumentForCancellationUseCase } from './applications/submit-document-for-cancellation.use-case';
 import { ConfirmDocumentCancellationUseCase } from './applications/confirm-document-cancellation.use-case';
 import { UpdateDocumentUseCase } from './applications/update-document.use-case';
@@ -43,15 +40,12 @@ const USE_CASES = [
   GetPublicAdvancedSignatureUseCase,
   CreateDocumentUseCase,
   GetDocumentsUseCase,
-  GetDocumentUseCase,
   SubmitDocumentForAuthorizationUseCase,
   ApproveDocumentUseCase,
   RejectDocumentApprovalUseCase,
-  SignDocumentUseCase,
   LinkDocumentCollaboratorUseCase,
   RequestDocumentVerificationCodeUseCase,
   VerifyDocumentCodeUseCase,
-  RejectDocumentUseCase,
   SubmitDocumentForCancellationUseCase,
   ConfirmDocumentCancellationUseCase,
   UpdateDocumentUseCase,
@@ -286,75 +280,6 @@ describe('DocumentController', () => {
     });
   });
 
-  /**
-   * El controller ya no le pasa el `userId` suelto: le pasa el contexto entero que dejó
-   * `PermissionsGuard`, que además del usuario trae los alcances con los que la Policy decidirá
-   * si ESTE documento es visible.
-   */
-  it('findOne delega en GetDocumentUseCase el documento y el contexto autorizado', () => {
-    controller.findOne('doc-1', authorization(ACTION_KEY_ENUM.READ));
-
-    expect(useCase(GetDocumentUseCase).execute).toHaveBeenCalledWith({
-      documentId: 'doc-1',
-      authorization: authorization(ACTION_KEY_ENUM.READ),
-    });
-  });
-
-  /**
-   * El controller aplana los arreglos de multer: el caso de uso recibe "la llave" y "el
-   * certificado", no la forma que impone el multipart.
-   */
-  it('sign aplana los archivos de e.firma y pasa la geolocalizacion del DTO y la IP de la peticion', () => {
-    const keyFile = { originalname: 'clave.key' } as Express.Multer.File;
-    const cerFile = { originalname: 'cert.cer' } as Express.Multer.File;
-    const geolocation = { latitude: 19.4326, longitude: -99.1332 } as any;
-
-    controller.sign(
-      user,
-      'doc-1',
-      { password: 'secreto', geolocation } as any,
-      {
-        key: [keyFile],
-        cer: [cerFile],
-      },
-      authorization(ACTION_KEY_ENUM.SIGN),
-      '10.0.0.7',
-      'Mozilla/5.0',
-    );
-
-    expect(useCase(SignDocumentUseCase).execute).toHaveBeenCalledWith(
-      'doc-1',
-      'user-1',
-      { password: 'secreto', keyFile, cerFile },
-      geolocation,
-      authorization(ACTION_KEY_ENUM.SIGN),
-      '10.0.0.7',
-      'Mozilla/5.0',
-    );
-  });
-
-  it('sign tolera una firma simple, sin archivos ni contrasena', () => {
-    controller.sign(
-      user,
-      'doc-1',
-      {} as any,
-      {},
-      authorization(ACTION_KEY_ENUM.SIGN),
-      undefined as unknown as string,
-      undefined,
-    );
-
-    expect(useCase(SignDocumentUseCase).execute).toHaveBeenCalledWith(
-      'doc-1',
-      'user-1',
-      { password: undefined, keyFile: undefined, cerFile: undefined },
-      undefined,
-      authorization(ACTION_KEY_ENUM.SIGN),
-      null,
-      null,
-    );
-  });
-
   it('submitForAuthorization delega en su caso de uso con el userId autenticado', () => {
     controller.submitForAuthorization(user, 'doc-1');
 
@@ -394,16 +319,6 @@ describe('DocumentController', () => {
       'doc-1',
       'user-1',
       '123456',
-    );
-  });
-
-  it('reject pasa solo el motivo del body', () => {
-    controller.reject(user, 'doc-1', { reason: 'No estoy de acuerdo' } as any);
-
-    expect(useCase(RejectDocumentUseCase).execute).toHaveBeenCalledWith(
-      'doc-1',
-      'user-1',
-      'No estoy de acuerdo',
     );
   });
 

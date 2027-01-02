@@ -13,4 +13,5 @@ export enum EmailSubject {
   DOCUMENT_APPROVAL_REQUESTED = 'Tienes un documento pendiente de aprobación',
   ORGANIZATION_MEMBER_JOINED = 'Nuevo miembro en tu organización',
   SIGNING_SETUP_REMINDER = 'Termina de configurar tu firma en Firmalo',
+  DOCUMENT_SIGNATURE_REMINDER = 'Tienes un documento pendiente de firma',
 }

@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import { lastValueFrom, timeout } from 'rxjs';
 import { EntityManager, IsNull, Repository } from 'typeorm';
 
 import { KafkaProducerService } from 'src/kafka/kafka-producer.service';
@@ -43,7 +44,23 @@ interface RawEventMetadata {
  * esto corre en el camino de una petición HTTP que ya terminó su trabajo, y no debe convertirse en
  * un barrido largo por haberse acumulado el histórico.
  */
-const PENDING_PUBLICATION_BATCH = 20;
+export const PENDING_PUBLICATION_BATCH = 20;
+
+/**
+ * Espera máxima de la confirmación de Kafka por evento. Al vencer, el evento queda pendiente y se
+ * reintenta (con el mismo `eventId`); si Kafka sí lo recibió, el consumidor lo deduplica.
+ *
+ * Corta a propósito: varios flujos HTTP esperan `flush` antes de responder, y como un lote se
+ * publica en paralelo, esto es también lo más que un Kafka caído puede retrasar esa respuesta.
+ */
+export const OUTBOX_PUBLISH_TIMEOUT_MS = 5_000;
+
+/** Un evento pendiente listo para publicarse: tópico y mensaje ya resueltos. */
+interface PublishableEvent {
+  event: EventEntity;
+  topic: string;
+  message: unknown;
+}
 
 /**
  * Outbox transaccional de los eventos de dominio (historia "Implementar flujo de aprobación previo
@@ -67,11 +84,13 @@ const PENDING_PUBLICATION_BATCH = 20;
  * `eventId` (ver `IdempotencyService`); las dos piezas son una sola decisión y no se pueden
  * adoptar por separado.
  *
- * **Sin planificador.** El reintento es perezoso: cada `flush` arrastra además los eventos viejos
- * que quedaron sin publicar. Es el mismo criterio de `RetryPendingSealUseCase` —"el trabajo se
- * hace cuando a alguien le importa el resultado"— y evita meter una pieza en movimiento que el
- * proyecto no tiene. La contrapartida, explícita: en un sistema totalmente inactivo, un evento
- * pendiente espera hasta el siguiente evento de cualquier tipo.
+ * **Confirmación de Kafka.** Un evento se marca publicado sólo después de que Kafka confirma la
+ * escritura (`publishAndConfirm`); un rechazo o una espera agotada lo deja con `published_at` en
+ * NULL.
+ *
+ * **Recuperación.** Cada `flush` arrastra los eventos viejos que quedaron sin publicar, y además
+ * `PublishPendingEventsJob` llama a `flush` cada minuto: un evento pendiente se recupera aunque
+ * nadie haga peticiones HTTP.
  */
 @Injectable()
 export class OutboxService {
@@ -134,13 +153,18 @@ export class OutboxService {
   }
 
   /**
-   * Publica en Kafka los eventos que quedaron pendientes y los marca como publicados.
+   * Consulta los eventos pendientes (los más antiguos primero, un lote de
+   * `PENDING_PUBLICATION_BATCH`), los publica y marca como publicados los que Kafka confirmó.
    *
-   * Se llama DESPUÉS de confirmar la transacción. Es best-effort por diseño: lo que no se consiga
-   * publicar se queda pendiente y lo reintenta el siguiente `flush`, así que un Kafka caído no
-   * devuelve un error a quien acaba de aprobar un documento que ya quedó aprobado.
+   * Se llama DESPUÉS de confirmar la transacción, y cada minuto desde `PublishPendingEventsJob`.
+   * Es best-effort por diseño: lo que no se consiga publicar se queda pendiente para el siguiente
+   * `flush`, así que un Kafka caído no devuelve un error a quien acaba de aprobar un documento que
+   * ya quedó aprobado.
    *
-   * @returns Cuántos eventos se publicaron.
+   * Los mensajes del lote se envían en orden de creación y se esperan juntos: la espera total es
+   * la de un solo evento, no la suma.
+   *
+   * @returns Cuántos eventos se publicaron con confirmación de Kafka.
    *
    * @throws Nada: los fallos se registran en el log y dejan la fila pendiente.
    *
@@ -150,59 +174,154 @@ export class OutboxService {
    * ```
    */
   async flush(): Promise<number> {
-    const pending = await this.eventRepository.find({
-      where: { publishedAt: IsNull() },
-      order: { createdAt: 'ASC' },
-      take: PENDING_PUBLICATION_BATCH,
-    });
+    let pending: EventEntity[];
+    try {
+      pending = await this.eventRepository.find({
+        where: { publishedAt: IsNull() },
+        order: { createdAt: 'ASC' },
+        take: PENDING_PUBLICATION_BATCH,
+      });
+    } catch (error) {
+      this.logger.error(`No se pudieron leer los eventos pendientes: ${error}`);
+      return 0;
+    }
+
+    const publishable: PublishableEvent[] = [];
+    for (const event of pending) {
+      const resolved = this.toPublishable(event);
+      if (resolved) {
+        publishable.push(resolved);
+        continue;
+      }
+      /**
+       * Filas anteriores a la outbox: se registraban después de publicar y sin `topic`. No hay
+       * nada que republicar, y dejarlas pendientes para siempre haría que cada `flush` las
+       * volviera a leer.
+       */
+      await this.markAsPublished(event);
+    }
+
+    // Se envían todos (en orden) antes de esperar ninguno: ver el docblock.
+    const results = await Promise.allSettled(
+      publishable.map(({ topic, message }) =>
+        this.publishAndConfirm(topic, message),
+      ),
+    );
 
     let published = 0;
-    for (const event of pending) {
-      try {
-        const { topic, ...body } = (event.metadata ?? {}) as Record<
-          string,
-          unknown
-        > & { topic?: string };
-
-        if (!topic) {
-          /**
-           * Filas anteriores a la outbox: se registraban después de publicar y sin `topic`. No hay
-           * nada que republicar, y dejarlas pendientes para siempre haría que cada `flush` las
-           * volviera a leer.
-           */
-          await this.eventRepository.update(event.id, {
-            publishedAt: new Date(),
-          });
-          continue;
-        }
-
-        if (body.envelope === false) {
-          // Contrato externo: se publica exactamente lo que se registró (ver `RawEventMetadata`).
-          this.kafkaProducer.emit(
-            topic,
-            (body as Omit<RawEventMetadata, 'topic'>).payload,
-          );
-        } else {
-          this.kafkaProducer.emit(topic, {
-            eventId: event.id,
-            occurredAt: event.createdAt.toISOString(),
-            version: event.version,
-            actorUserId: event.from,
-            ...body,
-          });
-        }
-
-        await this.eventRepository.update(event.id, {
-          publishedAt: new Date(),
-        });
-        published += 1;
-      } catch (error) {
+    for (const [index, result] of results.entries()) {
+      const { event } = publishable[index];
+      if (result.status === 'rejected') {
         this.logger.error(
-          `Error publicando el evento ${event.id} (${event.eventType}); queda pendiente para el siguiente intento: ${error}`,
+          `Error publicando el evento ${event.id} (${event.eventType}); queda pendiente para el siguiente intento: ${result.reason}`,
         );
+        continue;
       }
+      if (await this.markAsPublished(event)) published += 1;
     }
 
     return published;
+  }
+
+  /**
+   * Publica un mensaje y espera la confirmación de Kafka.
+   *
+   * `ClientKafka.emit` devuelve un observable que ya envió el mensaje y que completa cuando Kafka
+   * confirma la escritura (o falla si la rechaza). Se espera con `lastValueFrom`, con un tope de
+   * `OUTBOX_PUBLISH_TIMEOUT_MS`.
+   *
+   * @param topic - Tópico de Kafka.
+   * @param message - Mensaje tal como se publica.
+   * @returns Nada, una vez confirmado.
+   *
+   * @throws {Error} Si `emit` lanza o Kafka rechaza la escritura.
+   * @throws {TimeoutError} Si Kafka no confirma dentro de `OUTBOX_PUBLISH_TIMEOUT_MS`.
+   *
+   * @example
+   * ```ts
+   * await outbox.publishAndConfirm('document.approved', { eventId: 'e-1', documentId: 'doc-1' });
+   * ```
+   */
+  async publishAndConfirm(topic: string, message: unknown): Promise<void> {
+    await lastValueFrom(
+      this.kafkaProducer
+        .emit(topic, message)
+        .pipe(timeout({ first: OUTBOX_PUBLISH_TIMEOUT_MS })),
+      // Un observable que completa sin valor también es una confirmación.
+      { defaultValue: undefined },
+    );
+  }
+
+  /**
+   * Actualiza `published_at` después de una publicación exitosa. Sólo toca filas que siguen
+   * pendientes: si otro `flush` la marcó a la vez, no se pisa su fecha.
+   *
+   * @param event - Evento publicado.
+   * @returns `true` si esta llamada lo marcó; `false` si ya estaba marcado o falló la escritura (se
+   *   registra; el evento se volverá a publicar con el mismo `eventId`).
+   *
+   * @throws Nada.
+   *
+   * @example
+   * ```ts
+   * await outbox.markAsPublished(event);
+   * ```
+   */
+  async markAsPublished(event: EventEntity): Promise<boolean> {
+    try {
+      const result = await this.eventRepository.update(
+        { id: event.id, publishedAt: IsNull() },
+        { publishedAt: new Date() },
+      );
+      return (result.affected ?? 0) > 0;
+    } catch (error) {
+      this.logger.error(
+        `El evento ${event.id} se publicó pero no se pudo marcar; se volverá a publicar con el mismo eventId: ${error}`,
+      );
+      return false;
+    }
+  }
+
+  /**
+   * Resuelve el tópico y el mensaje de un evento guardado. Con sobre, `eventId` es el `id` de la
+   * fila, así que una republicación lleva siempre el mismo.
+   *
+   * @param event - Fila de `events`.
+   * @returns El evento listo para publicarse, o `null` si es una fila antigua sin tópico.
+   *
+   * @throws Nada.
+   *
+   * @example
+   * ```ts
+   * this.toPublishable(event); // { event, topic: 'document.approved', message: { eventId, ... } }
+   * ```
+   */
+  private toPublishable(event: EventEntity): PublishableEvent | null {
+    const { topic, ...body } = (event.metadata ?? {}) as Record<
+      string,
+      unknown
+    > & { topic?: string };
+    if (!topic) return null;
+
+    if (body.envelope === false) {
+      // Contrato externo: se publica exactamente lo que se registró (ver `RawEventMetadata`).
+      return {
+        event,
+        topic,
+        message: (body as Omit<RawEventMetadata, 'topic'>).payload,
+      };
+    }
+
+    return {
+      event,
+      topic,
+      message: {
+        eventId: event.id,
+        occurredAt: event.createdAt.toISOString(),
+        version: event.version,
+        actorUserId: event.from,
+        ...body,
+      },
+    };
   }
 }

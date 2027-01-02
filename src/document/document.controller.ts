@@ -9,25 +9,18 @@ import {
   Delete,
   UseInterceptors,
   UploadedFile,
-  UploadedFiles,
   Query,
   ParseEnumPipe,
   Res,
-  Headers,
 } from '@nestjs/common';
 import type { Response } from 'express';
-import {
-  FileInterceptor,
-  FileFieldsInterceptor,
-} from '@nestjs/platform-express';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 
 // DTOs
 import { CreateDocumentDto } from './dto/create-document.dto';
-import { RejectDocumentDto } from './dto/reject-document.dto';
 import { RejectDocumentApprovalDto } from './dto/reject-document-approval.dto';
 import { VerifyCodeDto } from './dto/verify-code.dto';
-import { SignDocumentDto } from './dto/sign-document.dto';
 import { LinkDocumentCollaboratorDto } from './dto/link-document-collaborator.dto';
 import { GetDocumentsQueryDto } from './dto/get-documents-query.dto';
 import { SignatureCoordinatesDto } from './dto/signature-coordinates.dto';
@@ -44,13 +37,10 @@ import { GetPublicDocumentAuditXmlUseCase } from './applications/get-public-docu
 import { GetPublicAdvancedSignatureUseCase } from './applications/get-public-advanced-signature.use-case';
 import { CreateDocumentUseCase } from './applications/create-document.use-case';
 import { GetDocumentsUseCase } from './applications/get-documents.use-case';
-import { GetDocumentUseCase } from './applications/get-document.use-case';
 import { SubmitDocumentForAuthorizationUseCase } from './applications/submit-document-for-authorization.use-case';
-import { SignDocumentUseCase } from './applications/sign-document.use-case';
 import { LinkDocumentCollaboratorUseCase } from './applications/link-document-collaborator.use-case';
 import { RequestDocumentVerificationCodeUseCase } from './applications/request-document-verification-code.use-case';
 import { VerifyDocumentCodeUseCase } from './applications/verify-document-code.use-case';
-import { RejectDocumentUseCase } from './applications/reject-document.use-case';
 import { SubmitDocumentForCancellationUseCase } from './applications/submit-document-for-cancellation.use-case';
 import { ConfirmDocumentCancellationUseCase } from './applications/confirm-document-cancellation.use-case';
 import { UpdateDocumentUseCase } from './applications/update-document.use-case';
@@ -85,13 +75,10 @@ import { ApiGetPublicDocument } from './docs/api-get-public-document.docs';
 import { ApiGetPublicAdvancedSignature } from './docs/api-get-public-advanced-signature.docs';
 import { ApiCreateDocument } from './docs/api-create-document.docs';
 import { ApiGetDocuments } from './docs/api-get-documents.docs';
-import { ApiGetDocument } from './docs/api-get-document.docs';
 import { ApiSubmitDocumentForAuthorization } from './docs/api-submit-document-for-authorization.docs';
-import { ApiSignDocument } from './docs/api-sign-document.docs';
 import { ApiLinkDocumentCollaborator } from './docs/api-link-document-collaborator.docs';
 import { ApiRequestVerificationCode } from './docs/api-request-verification-code.docs';
 import { ApiVerifyDocumentCode } from './docs/api-verify-document-code.docs';
-import { ApiRejectDocument } from './docs/api-reject-document.docs';
 import { ApiSubmitDocumentForCancellation } from './docs/api-submit-document-for-cancellation.docs';
 import { ApiConfirmDocumentCancellation } from './docs/api-confirm-document-cancellation.docs';
 import { ApiUpdateDocument } from './docs/api-update-document.docs';
@@ -116,15 +103,12 @@ export class DocumentController {
     private readonly getPublicAdvancedSignature: GetPublicAdvancedSignatureUseCase,
     private readonly createDocument: CreateDocumentUseCase,
     private readonly getDocuments: GetDocumentsUseCase,
-    private readonly getDocument: GetDocumentUseCase,
     private readonly submitForAuthorizationUseCase: SubmitDocumentForAuthorizationUseCase,
     private readonly approveDocumentUseCase: ApproveDocumentUseCase,
     private readonly rejectDocumentApprovalUseCase: RejectDocumentApprovalUseCase,
-    private readonly signDocument: SignDocumentUseCase,
     private readonly linkDocumentCollaborator: LinkDocumentCollaboratorUseCase,
     private readonly requestDocumentVerificationCode: RequestDocumentVerificationCodeUseCase,
     private readonly verifyDocumentCode: VerifyDocumentCodeUseCase,
-    private readonly rejectDocument: RejectDocumentUseCase,
     private readonly submitForCancellationUseCase: SubmitDocumentForCancellationUseCase,
     private readonly confirmCancellationUseCase: ConfirmDocumentCancellationUseCase,
     private readonly updateDocument: UpdateDocumentUseCase,
@@ -134,7 +118,7 @@ export class DocumentController {
   ) {}
 
   /**
-   * Mismo permiso y misma Policy que `GET /document/:id`: el archivo se deja cargar exactamente
+   * Mismo permiso y misma Policy que `GET /signing-workflows/:workflowId`: el archivo se deja cargar exactamente
    * cuando el detalle se deja ver.
    */
   @Get('file/:id')
@@ -265,21 +249,6 @@ export class DocumentController {
     });
   }
 
-  /**
-   * El guard sólo comprueba que el rol pueda leer documentos; cuáles de ellos lo decide
-   * `DocumentAuthorizationPolicy` dentro del caso de uso, con el documento ya cargado y contra
-   * los alcances que viajan en el contexto (`OWN`, `ORGANIZATION`).
-   */
-  @Get(':id')
-  @ApiGetDocument()
-  @RequirePermission(RESOURCE_KEY_ENUM.DOCUMENT, ACTION_KEY_ENUM.READ)
-  findOne(
-    @Param('id') id: string,
-    @CurrentAuthorization() authorization: AuthorizationContext,
-  ) {
-    return this.getDocument.execute({ documentId: id, authorization });
-  }
-
   @Patch(':id/submit-for-authorization')
   @ApiSubmitDocumentForAuthorization()
   submitForAuthorization(
@@ -323,43 +292,6 @@ export class DocumentController {
     );
   }
 
-  @Patch(':id/sign')
-  @ApiSignDocument()
-  @RequirePermission(RESOURCE_KEY_ENUM.DOCUMENT, ACTION_KEY_ENUM.SIGN)
-  @UseInterceptors(
-    FileFieldsInterceptor(
-      [
-        { name: 'key', maxCount: 1 },
-        { name: 'cer', maxCount: 1 },
-      ],
-      { limits: { fileSize: MAX_UPLOAD_SAFETY_NET_BYTES } },
-    ),
-  )
-  sign(
-    @CurrentUser() user: JwtPayload,
-    @Param('id') id: string,
-    @Body() dto: SignDocumentDto,
-    @UploadedFiles()
-    files: { key?: Express.Multer.File[]; cer?: Express.Multer.File[] },
-    @CurrentAuthorization() authorization: AuthorizationContext,
-    @ClientIp() ipAddress: string,
-    @Headers('user-agent') userAgent: string | undefined,
-  ) {
-    return this.signDocument.execute(
-      id,
-      user.sub,
-      {
-        password: dto?.password,
-        keyFile: files?.key?.[0],
-        cerFile: files?.cer?.[0],
-      },
-      dto?.geolocation,
-      authorization,
-      ipAddress ?? null,
-      userAgent ?? null,
-    );
-  }
-
   @Patch(':id/link-collaborator')
   @ApiLinkDocumentCollaborator()
   linkCollaborator(
@@ -395,16 +327,6 @@ export class DocumentController {
     return this.verifyDocumentCode.execute(id, user.sub, dto.code);
   }
 
-  @Patch(':id/reject')
-  @ApiRejectDocument()
-  reject(
-    @CurrentUser() user: JwtPayload,
-    @Param('id') id: string,
-    @Body() dto: RejectDocumentDto,
-  ) {
-    return this.rejectDocument.execute(id, user.sub, dto.reason);
-  }
-
   @Patch(':id/submit-for-cancellation')
   @ApiSubmitDocumentForCancellation()
   submitForCancellation(
@@ -429,7 +351,7 @@ export class DocumentController {
    * `POST` y no `PATCH` porque no modifica el documento: crea (o renueva) la preferencia de
    * archivado de quien llama.
    *
-   * Mismo permiso y misma Policy que `GET /document/:id`: se archiva lo que se puede ver, con
+   * Mismo permiso y misma Policy que `GET /signing-workflows/:workflowId`: se archiva lo que se puede ver, con
    * independencia de quién haya creado el documento (ver `ArchiveCompletedDocumentUseCase`).
    */
   @Post(':id/archive')

@@ -4,7 +4,7 @@ import { validate } from 'class-validator';
 import { CreateDocumentDto } from './create-document.dto';
 
 /**
- * `POST /document` (flujo anterior a `POST /documents/signatures`). Historia "Hacer obligatorias
+ * `POST /document` (flujo anterior a `POST /signing-workflows`). Historia "Hacer obligatorias
  * las coordenadas de posición de firma": `signatureCoordinates` deja de ser opcional, y sin él ya
  * no se estampa en una posición por defecto que nadie eligió.
  */

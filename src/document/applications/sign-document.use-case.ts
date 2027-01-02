@@ -33,7 +33,11 @@ import { isSignerTurn } from '../utils/next-signer.util';
 import { VerificationCodeService } from '../verification-code.service';
 import { AdvancedSignatureInput, DocumentService } from '../document.service';
 import { DocumentAuthorizationPolicy } from '../policies/document-authorization.policy';
-import { SIGNING_AUTHORIZATION_ENUM } from '../enum/signing-authorization.enum';
+import { SIGNING_MODE_ENUM } from '../enum/signing-mode.enum';
+import {
+  buildSigningModeEvidence,
+  SigningModeEvidence,
+} from '../utils/signing-mode-evidence.util';
 import { GUEST_SIGNING_ACCESS_PURPOSE_ENUM } from '../enum/guest-signing-access-purpose.enum';
 import {
   GuestSigningAccessService,
@@ -109,8 +113,8 @@ interface SignatureCompletion {
   advancedSignatureResult: SignatureResult | null;
   /** IP desde la que se autorizó la firma, cuando se conoce. */
   ipAddress: string | null;
-  /** Cómo se acreditó el firmante; queda en `collaborators.signing_authorization`. */
-  signingAuthorization: SIGNING_AUTHORIZATION_ENUM;
+  /** Con cuenta o como invitado; queda en `collaborators.signing_mode`. */
+  signingMode: SIGNING_MODE_ENUM;
   /**
    * Acceso de invitado con el que se firma. Si viene, el claim corre en una transacción que además
    * lo consume y exige que el colaborador siga sin cuenta: o quedan las tres cosas o ninguna.
@@ -123,6 +127,12 @@ interface SignatureCompletion {
   guestAccountId?: string | null;
   /** Actor para la auditoría de la firma. */
   auditActor?: AuditActorContext;
+  /**
+   * Lote de firma masiva del que sale esta firma. Sin él la firma queda como `INDIVIDUAL`; con él,
+   * como `BATCH` apuntando al lote (ver `buildSigningModeEvidence`). Las entradas de hoy no lo
+   * mandan: lo usará el flujo de firma masiva.
+   */
+  signatureBatchId?: string | null;
 }
 
 /** Lo que se firma, sin el actor: documento, e.firma, ubicación y evidencia de la petición. */
@@ -183,7 +193,7 @@ export function toAuditActor(
  *
  * @remarks
  * Tres entradas, un mismo final:
- * - `execute`: la firma que entra por `PATCH /document/:id/sign` (simple y FIEL), del usuario
+ * - `execute`: la firma que entra por `POST /signing-workflows/:workflowId/sign` (simple y FIEL), del usuario
  *   autenticado. Nunca firma a un colaborador BIOMETRIC.
  * - `executeBiometric`: la firma biométrica, desde el webhook de Didit. Resuelve al firmante por el
  *   colaborador del intento aprobado, así que sirve también a invitados sin cuenta.
@@ -236,7 +246,7 @@ export class SignDocumentUseCase {
   ) {}
 
   /**
-   * Registra la firma simple o FIEL del usuario autenticado (`PATCH /document/:id/sign`). Arma el
+   * Registra la firma simple o FIEL del usuario autenticado (`POST /signing-workflows/:workflowId/sign`). Arma el
    * actor `AUTHENTICATED_ACCOUNT` y delega en `sign`: la firma autenticada es la misma de siempre.
    *
    * @param documentId Documento que se firma.
@@ -246,7 +256,7 @@ export class SignDocumentUseCase {
    * @param geolocation Ubicación declarada por el dispositivo del firmante, obligatoria como
    *   evidencia de la firma.
    * @param authorization Contexto que dejó `PermissionsGuard` cuando la firma entra por
-   *   `PATCH /document/:id/sign`. Es OPCIONAL, y no por comodidad: este caso de uso también se
+   *   `POST /signing-workflows/:workflowId/sign`. Es OPCIONAL, y no por comodidad: este caso de uso también se
    *   invoca desde flujos que no vienen de esa ruta y que por lo tanto no tienen contexto de
    *   autorización. Cuando llega, `DocumentAuthorizationPolicy` comprueba además el alcance
    *   `SELF` del catálogo; cuando no, siguen rigiendo las validaciones de firmante y de turno
@@ -295,7 +305,7 @@ export class SignDocumentUseCase {
 
   /**
    * Registra la firma simple o FIEL de un actor ya autenticado por su audiencia: un usuario con
-   * sesión (`PATCH /document/:id/sign`) o el firmante de una invitación con sesión pública
+   * sesión (`POST /signing-workflows/:workflowId/sign`) o el firmante de una invitación con sesión pública
    * (`/public/signing-sessions/current/{simple|advanced}/sign`). Es la misma firma para los dos:
    * cambia sólo cómo se resuelve el colaborador, qué código acredita al firmante y qué evidencia
    * queda (ver `SigningActor`).
@@ -422,9 +432,9 @@ export class SignDocumentUseCase {
       geolocation,
       advancedSignatureResult,
       ipAddress: command.metadata.ipAddress,
-      signingAuthorization: isPublic
-        ? SIGNING_AUTHORIZATION_ENUM.GUEST_EMAIL_OTP
-        : SIGNING_AUTHORIZATION_ENUM.ACCOUNT_SESSION,
+      signingMode: isPublic
+        ? SIGNING_MODE_ENUM.WITHOUT_ACCOUNT
+        : SIGNING_MODE_ENUM.WITH_ACCOUNT,
       ...(isPublic
         ? {
             guestAccessId: actor.sessionAccessId,
@@ -612,9 +622,9 @@ export class SignDocumentUseCase {
       geolocation: attempt.geolocation,
       advancedSignatureResult: null,
       ipAddress: attempt.ipAddress,
-      signingAuthorization: attempt.userId
-        ? SIGNING_AUTHORIZATION_ENUM.ACCOUNT_SESSION
-        : SIGNING_AUTHORIZATION_ENUM.GUEST_EMAIL_OTP,
+      signingMode: attempt.userId
+        ? SIGNING_MODE_ENUM.WITH_ACCOUNT
+        : SIGNING_MODE_ENUM.WITHOUT_ACCOUNT,
     });
   }
 
@@ -738,7 +748,7 @@ export class SignDocumentUseCase {
       geolocation: request.geolocation,
       advancedSignatureResult,
       ipAddress: request.ipAddress,
-      signingAuthorization: SIGNING_AUTHORIZATION_ENUM.GUEST_EMAIL_OTP,
+      signingMode: SIGNING_MODE_ENUM.WITHOUT_ACCOUNT,
       guestAccessId: access.id,
     });
   }
@@ -880,6 +890,7 @@ export class SignDocumentUseCase {
    * @param resolvedAt - Momento de la firma.
    * @param accountId - Cuenta que el colaborador debe seguir teniendo: `null` (sin cuenta) para el
    *   invitado, la del usuario provisional en la firma pública.
+   * @param signingModeEvidence - Modo y lote que se guardan con la firma.
    * @returns Nada.
    *
    * @throws {InvalidGuestSigningAccessException} Si el acceso dejó de estar activo.
@@ -887,7 +898,7 @@ export class SignDocumentUseCase {
    *
    * @example
    * ```ts
-   * await this.claimWithGuestAccess('c-1', 'a-1', new Date());
+   * await this.claimWithGuestAccess('c-1', 'a-1', new Date(), null, buildSigningModeEvidence());
    * ```
    */
   private async claimWithGuestAccess(
@@ -895,6 +906,7 @@ export class SignDocumentUseCase {
     accessId: string,
     resolvedAt: Date,
     accountId: string | null = null,
+    signingModeEvidence: SigningModeEvidence = buildSigningModeEvidence(),
   ): Promise<void> {
     await this.collaboratorRepository.manager.transaction(async (manager) => {
       const consumed = await this.guestSigningAccessService.consume(
@@ -914,7 +926,8 @@ export class SignDocumentUseCase {
         {
           status: COLLABORATOR_STATUS_ENUM.SIGNED,
           resolvedAt,
-          signingAuthorization: SIGNING_AUTHORIZATION_ENUM.GUEST_EMAIL_OTP,
+          signingMode: SIGNING_MODE_ENUM.WITHOUT_ACCOUNT,
+          ...signingModeEvidence,
         },
       );
       if (claim.affected !== 1) {
@@ -983,13 +996,16 @@ export class SignDocumentUseCase {
     geolocation,
     advancedSignatureResult,
     ipAddress,
-    signingAuthorization,
+    signingMode,
     guestAccessId,
     guestAccountId = null,
     auditActor,
+    signatureBatchId,
   }: SignatureCompletion): Promise<BaseResponse<SignedDocumentData>> {
     const documentId = document.id;
     const resolvedAt = new Date();
+    // Modo y lote van en el mismo UPDATE que marca la firma: o queda todo o nada.
+    const signingModeEvidence = buildSigningModeEvidence(signatureBatchId);
 
     if (guestAccessId) {
       await this.claimWithGuestAccess(
@@ -997,6 +1013,7 @@ export class SignDocumentUseCase {
         guestAccessId,
         resolvedAt,
         guestAccountId,
+        signingModeEvidence,
       );
     } else {
       // `affected !== 1` significa que otra petición ya reclamó el turno.
@@ -1005,7 +1022,8 @@ export class SignDocumentUseCase {
         {
           status: COLLABORATOR_STATUS_ENUM.SIGNED,
           resolvedAt,
-          signingAuthorization,
+          signingMode,
+          ...signingModeEvidence,
         },
       );
       if (claim.affected !== 1) {
@@ -1030,7 +1048,9 @@ export class SignDocumentUseCase {
     }
     myParticipant.status = COLLABORATOR_STATUS_ENUM.SIGNED;
     myParticipant.resolvedAt = resolvedAt;
-    myParticipant.signingAuthorization = signingAuthorization;
+    myParticipant.signingMode = signingMode;
+    myParticipant.signingScope = signingModeEvidence.signingScope;
+    myParticipant.signatureBatchId = signingModeEvidence.signatureBatchId;
     // Evidencia declarada por el dispositivo, no verificada por el servidor.
     myParticipant.geolocation = geolocation;
     if (ipAddress) {
@@ -1147,7 +1167,7 @@ export class SignDocumentUseCase {
       geolocation,
       // Método de validación del firmante: distingue una firma con cuenta de una sin cuenta.
       signatureType: myParticipant.signatureType ?? undefined,
-      signingAuthorization,
+      signingMode,
       ...(auditActor ? { actor: auditActor, result: 'SUCCESS' as const } : {}),
       evidence: {
         ...(document.originalHash

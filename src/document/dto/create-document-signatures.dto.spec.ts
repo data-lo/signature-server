@@ -2,6 +2,9 @@ import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import {
   CollaboratorPayloadDto,
+  CreateDocumentSignaturesDto,
+  DocumentDataDto,
+  PAYLOAD_SIGNATURE_TYPE_ENUM,
   PAYLOAD_COLABORATOR_TYPE_ENUM,
   PAYLOAD_COLLABORATOR_SOURCE_ENUM,
   collaboratorSourceViolations,
@@ -261,5 +264,63 @@ describe('collaboratorSourceViolations', () => {
         linkedUserId: 'user-1',
       }),
     ).toEqual([]);
+  });
+});
+
+/**
+ * `remindersEnabled` viaja dentro del JSON de `documentData` en el multipart. Sólo un booleano
+ * JSON es válido: nada se convierte, y `null` no cuenta como ausente.
+ */
+describe('DocumentDataDto.remindersEnabled', () => {
+  const documentDataWith = (extra: Record<string, unknown>) => ({
+    fileName: 'contrato.pdf',
+    signatureType: PAYLOAD_SIGNATURE_TYPE_ENUM.SIMPLE,
+    ...extra,
+  });
+
+  async function remindersErrors(extra: Record<string, unknown>) {
+    const dto = plainToInstance(DocumentDataDto, documentDataWith(extra));
+    const errors = await validate(dto);
+    return errors.filter((error) => error.property === 'remindersEnabled');
+  }
+
+  it.each([
+    ['true', { remindersEnabled: true }],
+    ['false', { remindersEnabled: false }],
+    ['ausente', {}],
+  ])('acepta el campo %s', async (_name, extra) => {
+    expect(await remindersErrors(extra)).toHaveLength(0);
+  });
+
+  it.each([
+    ['"false"', 'false'],
+    ['"true"', 'true'],
+    ['1', 1],
+    ['0', 0],
+    ['null', null],
+  ])('rechaza %s sin convertirlo', async (_name, value) => {
+    const dto = plainToInstance(
+      DocumentDataDto,
+      documentDataWith({ remindersEnabled: value }),
+    );
+
+    const errors = (await validate(dto)).filter(
+      (error) => error.property === 'remindersEnabled',
+    );
+
+    expect(errors.length).toBeGreaterThan(0);
+    expect(dto.remindersEnabled).toBe(value);
+  });
+
+  it('dentro del JSON de documentData del multipart conserva el valor tal cual', async () => {
+    const dto = plainToInstance(CreateDocumentSignaturesDto, {
+      documentData: JSON.stringify(
+        documentDataWith({ remindersEnabled: 'false' }),
+      ),
+      collaborators: '[]',
+    });
+
+    expect(dto.documentData).toBeInstanceOf(DocumentDataDto);
+    expect(dto.documentData.remindersEnabled).toBe('false');
   });
 });

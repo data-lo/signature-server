@@ -19,7 +19,7 @@ import {
 } from './docs/api-biometric-signature.docs';
 
 /**
- * Firma biométrica del firmante CON cuenta. Mismo permiso que `PATCH /document/:id/sign`
+ * Firma biométrica del firmante CON cuenta. Mismo permiso que `POST /signing-workflows/:workflowId/sign`
  * (`DOCUMENT + SIGN`): iniciar la biometría es el primer paso de firmar.
  *
  * El resultado no entra por aquí: lo decide el webhook firmado de Didit (`POST /webhooks/didit`).

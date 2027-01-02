@@ -1843,6 +1843,44 @@ describe('CreateDocumentSignatureFlowUseCase', () => {
     );
   });
 
+  describe('recordatorios (remindersEnabled)', () => {
+    it.each([
+      ['true', true, true],
+      ['false', false, false],
+      ['ausente', undefined, false],
+    ])(
+      'alta interna con remindersEnabled %s guarda %s',
+      async (_name, remindersEnabled, expected) => {
+        const dto: CreateDocumentSignaturesDto = {
+          ...baseDto,
+          documentData: { ...baseDto.documentData, remindersEnabled },
+        };
+
+        await useCase.execute('creator-1', 'account-1', dto, file, '127.0.0.1');
+
+        expect(documentRepo.create).toHaveBeenCalledWith(
+          expect.objectContaining({ remindersEnabled: expected }),
+        );
+      },
+    );
+
+    it('un alta por API key guarda false aunque llegue true', async () => {
+      const dto: CreateDocumentSignaturesDto = {
+        ...baseDto,
+        documentData: { ...baseDto.documentData, remindersEnabled: true },
+      };
+
+      await useCase.execute('creator-1', 'account-1', dto, file, '127.0.0.1', {
+        apiKeyId: 'key-1',
+        apiKeyName: 'Integración ERP',
+      });
+
+      expect(documentRepo.create).toHaveBeenCalledWith(
+        expect.objectContaining({ remindersEnabled: false }),
+      );
+    });
+  });
+
   describe('Búsqueda Inteligente (isIndexable)', () => {
     /**
      * La regla de producto: quien no opina, indexa. El default vive en el backend justamente para

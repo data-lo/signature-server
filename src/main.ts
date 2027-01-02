@@ -1,6 +1,7 @@
 import { HttpAdapterHost, NestFactory } from '@nestjs/core';
 import { ConsoleLogger, ValidationPipe } from '@nestjs/common';
 import { MicroserviceOptions, Transport } from '@nestjs/microservices';
+import { ensureKafkaTopics } from './kafka/ensure-kafka-topics';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module';
 
@@ -48,13 +49,14 @@ async function bootstrap() {
   });
 
   // Conexión del Microservicio Kafka (Consumer)
+  const kafkaClient = {
+    clientId: process.env.KAFKA_CLIENT_ID ?? 'signature-server',
+    brokers: [process.env.KAFKA_BROKER ?? 'localhost:9094'],
+  };
   app.connectMicroservice<MicroserviceOptions>({
     transport: Transport.KAFKA,
     options: {
-      client: {
-        clientId: process.env.KAFKA_CLIENT_ID ?? 'signature-server',
-        brokers: [process.env.KAFKA_BROKER ?? 'localhost:9094'],
-      },
+      client: kafkaClient,
       consumer: {
         groupId:
           process.env.KAFKA_CONSUMER_GROUP_ID ?? 'signature-server-consumer',
@@ -77,6 +79,8 @@ async function bootstrap() {
   setupSwaggerDocs(app);
 
   await app.listen(process.env.BACKEND_PORT ?? 3000);
+  // Antes de suscribirse: un tópico suscrito que no existe tumba el primer arranque.
+  await ensureKafkaTopics(kafkaClient);
   await app.startAllMicroservices();
 }
 bootstrap();

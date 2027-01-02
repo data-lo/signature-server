@@ -237,7 +237,7 @@ npm run test:e2e -- --runInBand --watchman=false test/document-sealing.e2e-spec.
 
 ## 1. Proceso de firmado de documentos
 
-> Esta sección describe el flujo del endpoint original `POST /document`. Sigue existiendo y expuesto, pero `signature-app` hoy crea documentos vía `POST /api/v1/documents/signatures` (multipart, colaboradores de datos libres) — ver sección 3, módulo `document-signatures`, para el contrato realmente en uso. La entidad de participante también cambió de nombre (`DocumentParticipantEntity` → `CollaboratorEntity`, ver sección 2.1) desde que se escribió originalmente esta sección; el flujo paso a paso de abajo sigue siendo conceptualmente válido para ambos endpoints.
+> Esta sección describe el flujo del endpoint original `POST /document`. Sigue existiendo y expuesto, pero `signature-app` hoy crea documentos vía `POST /api/v1/signing-workflows` (multipart, colaboradores de datos libres; antes `POST /api/v1/documents/signatures`) — ver sección 3, módulo `document-signatures`, para el contrato realmente en uso. La entidad de participante también cambió de nombre (`DocumentParticipantEntity` → `CollaboratorEntity`, ver sección 2.1) desde que se escribió originalmente esta sección; el flujo paso a paso de abajo sigue siendo conceptualmente válido para ambos endpoints.
 
 ### 1.1 Dos conceptos que no hay que confundir
 
@@ -259,17 +259,17 @@ npm run test:e2e -- --runInBand --watchman=false test/document-sealing.e2e-spec.
 
 3. **Firma secuencial obligatoria** — no hay firma en paralelo: cada firmante solo puede actuar cuando todos los firmantes anteriores en `signOrder` ya firmaron. Antes de firmar/rechazar se exige tener credencial de firma completa y activa (`signatureId`, `isActive`, imagen de firma e INE presentes).
 
-4. **Firmar** — `PATCH /document/:id/sign`.
+4. **Firmar** — `POST /signing-workflows/:workflowId/sign` (`workflowId` es el id del documento).
    - Si quedan firmantes pendientes: marca al participante `SIGNED`, registra auditoría (`DOCUMENT_SIGNED`) y notifica al siguiente en turno.
    - Si es el **último firmante**: antes de marcarlo, se ejecuta la finalización (ver 1.3) — así, si el estampado del PDF falla, nada queda marcado como firmado y la operación es reintentable.
 
-5. **Rechazar** — `PATCH /document/:id/reject` (motivo obligatorio). Estampa una marca de agua diagonal "RECHAZADO", mueve el archivo a `rejected_documents`, `status → REJECTED`, notifica al creador con el motivo. El flujo de firma queda cerrado.
+5. **Rechazar** — `POST /signing-workflows/:workflowId/decline` (motivo obligatorio). Estampa una marca de agua diagonal "RECHAZADO", mueve el archivo a `rejected_documents`, `status → REJECTED`, notifica al creador con el motivo. El flujo de firma queda cerrado.
 
 6. **Solicitar cancelación** (solo el creador, solo si `status = SIGNED`) — `PATCH /document/:id/submit-for-cancellation`: `status → CANCELLATION_PENDING`, notifica a los firmantes.
 
 7. **Confirmar cancelación** (cualquier firmante, solo si `status = CANCELLATION_PENDING`) — `PATCH /document/:id/confirm-cancellation`: basta una confirmación (igual que el rechazo, no se vota entre todos los firmantes). Estampa marca de agua diagonal "CANCELADO", mueve el archivo a `cancelled_documents`, `status → CANCELLED`, audita `DOCUMENT_CANCELLED` y notifica a todos los participantes.
 
-8. Otras operaciones: `GET /document` (listado paginado con filtros: id, email, participante, estado, fechas, "solo mi turno"), `GET /document/:id` (detalle + `canSign`/`canReject`/`canRequestCancellation`/`canConfirmCancellation`/`myRole`/`myStatus` calculados para la pantalla de firma), `PATCH /document/:id` y `DELETE /document/:id` (solo mientras `status = CREATED`).
+8. Otras operaciones: `GET /document` (listado paginado con filtros: id, email, participante, estado, fechas, "solo mi turno"), `GET /signing-workflows/:workflowId` (detalle + `canSign`/`canReject`/`canRequestCancellation`/`canConfirmCancellation`/`myRole`/`myStatus` calculados para la pantalla de firma), `PATCH /document/:id` y `DELETE /document/:id` (solo mientras `status = CREATED`).
 
 ### 1.3 Finalización del documento (`finalizeSignedDocument`, privado)
 
@@ -455,16 +455,16 @@ Son dos `api` distintos y ninguno sobra; está fijado en `lib/axios.spec.ts` de 
 |---|---|---|
 | `POST /api/v1/document` | `create()` | Sube el PDF, crea documento + participantes. **Requiere el header `X-Account-Id`** (cuenta activa); el documento queda scopeado a esa cuenta (`DocumentEntity.accountId`) |
 | `GET /api/v1/document` | `findWithFilters()` | Listado paginado con filtros (id, email, participante, estado, fechas, "mi turno"). **Requiere `X-Account-Id`**: el listado se restringe a los documentos de esa cuenta, sin importar los demás filtros. Cada fila incluye `creator` y `creatorRfc` (el RFC sale de `personal_information` vía `leftJoinAndSelect` sobre `requester`, no de `users`; `null` si el creador aún no lo registró) y `signatureType` (`simple`/`fiel`, para la columna "Tipo de firma" del frontend — se resuelve a partir de los SIGNER del documento, que ya vienen en el mismo query, y es `null` si no todos coinciden o si ninguno lo tiene registrado, como en los documentos del endpoint antiguo) |
-| `GET /api/v1/document/:id` | `findDetailForUser()` | Detalle + permisos del usuario (`canSign`/`canReject`). **Todavía no scopeado por cuenta** (ver Pendientes) |
+| `GET /api/v1/signing-workflows/:workflowId` | `findDetailForUser()` | Detalle + permisos del usuario (`canSign`/`canReject`). **Todavía no scopeado por cuenta** (ver Pendientes) |
 | `GET /api/v1/document/file/:id` | `getDocumentMinioURL()` | URL prefirmada según estado |
 | `GET /api/v1/document/public/:id` | `getPublicDocument()` | **`@SkipJwtAuth()`** — vista pública de verificación, sin autenticación. El contenido depende de `isCompleted`: pendiente ⇒ solo nombre del documento y nombres de los firmantes; completado ⇒ además hash, páginas, creador, constancia NOM-151, la evidencia de cada firma **según su tipo** y `secureUrl`. Consumido por `signature-app` en `/public/documents/:id` |
 | `GET /api/v1/document/public/:id/seal/:artifact` | `getPublicSealArtifact()` | **Nuevo, `@SkipJwtAuth()`** — descarga un artefacto de la constancia ya persistida en `document_seals`: `nom151` (PDF), `timestamp` (token RFC 3161) o `canonical` (cadena canónica en texto plano). Nunca vuelve a llamar al PSC. 404 si el documento no está firmado, no tiene sello, o ese artefacto no vino del proveedor |
 | `PATCH /api/v1/document/:id/submit-for-authorization` | `submitForAuthorization()` | `CREATED → PENDING`, notifica al primer firmante |
-| `PATCH /api/v1/document/:id/sign` | `sign()` | Firma en turno; finaliza el documento si es el último firmante |
+| `POST /api/v1/signing-workflows/:workflowId/sign` | `sign()` | Firma en turno; finaliza el documento si es el último firmante |
 | `PATCH /api/v1/document/:id/link-collaborator` | `linkCollaborator()` | **Nuevo** — vincula al usuario autenticado como colaborador si fue invitado solo por email (sin cuenta todavía); consumido por `/access-document` en el frontend |
 | `POST /api/v1/document/:id/verification-codes` | `requestVerificationCode()` | **Nuevo** — emite un OTP de firma cuando el documento tiene `requiresVerification = true` |
 | `POST /api/v1/document/:id/verification-codes/verify` | `verifyCode()` | **Nuevo** — valida el OTP anterior antes de habilitar `sign()` |
-| `PATCH /api/v1/document/:id/reject` | `reject()` | Rechaza con motivo, marca de agua, notifica al creador |
+| `POST /api/v1/signing-workflows/:workflowId/decline` | `reject()` | Rechaza con motivo, marca de agua, notifica al creador |
 | `PATCH /api/v1/document/:id/submit-for-cancellation` | `requestCancellation()` | `SIGNED → CANCELLATION_PENDING` (solo el creador) |
 | `PATCH /api/v1/document/:id/confirm-cancellation` | `confirmCancellation()` | `CANCELLATION_PENDING → CANCELLED` (cualquier firmante), marca de agua + notificación |
 | `PATCH /api/v1/document/:id` | `update()` | Reemplaza archivo/coordenadas (solo `CREATED`) |
@@ -472,7 +472,7 @@ Son dos `api` distintos y ninguno sobra; está fijado en `lib/axios.spec.ts` de 
 
 **Multi-tenancy (`X-Account-Id`)**: `create()`/`findWithFilters()` reciben el header y llaman `AccountMemberService.assertIsActiveMember(userId, accountId)` (`ForbiddenException` si el usuario no es miembro activo de esa cuenta) **antes** de usarlo para nada — el header lo manda el cliente, así que confiar en él sin validar contra la membresía real habría sido un hueco de aislamiento por tenant, no una solución. Si falta el header, `BadRequestException`. `DocumentEntity.accountId` (migración `AddAccountIdToDocuments`, con backfill a la cuenta PERSONAL del creador para los documentos ya existentes) es la columna que hace posible el filtro. El resto de los endpoints del módulo (`GET /api/v1/document/:id`, `sign`/`reject`/cancelación/`update`/`remove`) siguen sin este scoping — ver Pendientes.
 
-### `document-signatures` (`POST /api/v1/documents/signatures`) — endpoint de creación alternativo, coexiste con `POST /api/v1/document`
+### `signing-workflows` (`POST /api/v1/signing-workflows`, antes `POST /api/v1/documents/signatures`) — endpoint de creación alternativo, coexiste con `POST /api/v1/document`
 
 `DocumentSignaturesController`/`DocumentSignaturesService` (`src/document/`): recibe multipart (archivo + `documentData` + `collaborators`, cada uno `SIGNER`/`WITNESS` con datos libres — `VIEWER` se acepta temporalmente como sinónimo obsoleto de `WITNESS`, sin `userId`), sube el PDF él mismo, y orquesta en una sola transacción (`DataSource.transaction`) Document → Collaborator (uno por colaborador) → Notification (`isNotified: false`) → `verification_code` (si el colaborador es SIGNER y aplica verificación). Los eventos Kafka (`notification.created`, uno por notificación, vía `NotificationEventsProducer`) se publican **fuera** de la transacción, después de que resuelve — si algo falla adentro, el rollback ya ocurrió antes de llegar al publish. Es el endpoint que consume hoy `signature-app` desde `/dashboard/documents/create` (ver su README) — `POST /api/v1/document` sigue existiendo y expuesto, pero con un contrato distinto (JSON con `objectKey` ya subido, no multipart).
 
@@ -712,6 +712,10 @@ Punto de entrada único de los proveedores externos. Recibe el cuerpo crudo, ver
 - `StripeWebhookController`: `POST /api/v1/webhooks/stripe` → `ReceiveStripeWebhookUseCase` → `StripeWebhookService` (módulo `payments`).
 - `DiditWebhookController`: `POST /api/v1/webhooks/didit` → `ReceiveDiditWebhookUseCase`.
 - `IndexerWebhookController`: `POST /api/v1/webhooks/indexer` → `ReceiveIndexerWebhookUseCase` → `ProcessIndexerNotificationUseCase` (módulo `document`).
+  - Cuerpo: sobre `{ schemaVersion, eventId, eventType, emittedAt, source, payload }`, deduplicado por `eventId`. El trabajo se localiza por `payload.clientDocumentId` y guarda `jobId`, el `documentId` del indexador y el estado.
+  - `INDEXING_ENQUEUED`: `payload.state = 'RECEIVED'` y `duplicate` booleano (se guarda, no cambia la transición). El trabajo pasa a `RECEIVED`.
+  - `INDEXING_COMPLETED`: `payload.state = 'INDEXED'`, más `organization` (o `null`), `origin`, `originType`, `originReference` y `totalPages`/`indexedPages`/`failedPages` (enteros ≥ 0, indexadas + fallidas ≤ totales). El trabajo pasa a `INDEXED` y esos datos quedan en `metadata.result`; con `failedPages > 0` se emite el log `indexer_webhook.partial_indexing`.
+  - Respuestas: 400 cuerpo inválido, 404 documento sin trabajo de indexación, 409 trabajo ligado a otro `jobId`, 503 sin `INDEXER_EVENT_SCHEMA_VERSION`/`INDEXER_EVENT_SOURCE`.
 - Una entrega con firma ausente o inválida responde 401 y **también** deja fila de auditoría, con `signature_valid = false` y sin `payload`: nunca ejecuta dominio.
 
 ### `platform` (`POST /api/v1/platform/organizations/provision`) — cuenta provisional Enterprise para pruebas de integración
@@ -876,7 +880,7 @@ La plantilla completa y comentada es [`.env.example`](.env.example): trae valore
 | **SendGrid** | `SENDGRID_API_KEY`, `SENDGRID_FROM_EMAIL` | El correo remitente debe estar verificado en SendGrid. |
 | **Stripe** | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Sin la primera **la aplicación no arranca**. Si usas una *restricted key*, necesita LECTURA de Products y Prices —de ahí sale el catálogo— además de escritura en Checkout, Customers y Subscriptions. Los antiguos `STRIPE_PRICE_ID_*` ya no se usan: el catálogo se lee en vivo. |
 | **Didit** | `DIDIT_API_KEY`, `DIDIT_WORKFLOW_ID`, `DIDIT_API_URL`, `DIDIT_WEBHOOK_SECRET_KEY` | La API key nunca sale del servidor: al frontend sólo le llega la URL hospedada. Sin el secreto del webhook se rechazan todas las entregas y ningún usuario avanza de "identidad pendiente". |
-| **Indexador** | `INDEXER_WEBHOOK_SECRET` | Sin él se rechazan todas las entregas del indexador y los trabajos de indexación se quedan en `PENDING`. |
+| **Indexador** | `INDEXER_WEBHOOK_SECRET`, `INDEXER_EVENT_SCHEMA_VERSION`, `INDEXER_EVENT_SOURCE` | Sin el secreto se rechazan todas las entregas del indexador (401) y los trabajos de indexación se quedan en `PENDING`. Las otras dos son el `schemaVersion` y el `source` que el contrato del indexador pone en el sobre de cada evento: el cuerpo debe traerlas idénticas, y si falta alguna el webhook responde 503. Se aceptan `INDEXING_ENQUEUED` e `INDEXING_COMPLETED`, deduplicados por `eventId`. |
 | **Turnstile** | `TURNSTILE_SECRET_KEY` | Clave **privada**, sólo acá. Su pareja pública `TURNSTILE_SITE_KEY` vive en el `.env` de `signature-app`. Para desarrollo, Cloudflare publica una clave de prueba que siempre aprueba. |
 | **Recordatorios de firma** | `SIGNING_SETUP_REMINDERS_ENABLED`, `SIGNING_SETUP_REMINDERS_BATCH_SIZE` | Correo cada 48 horas a quien tiene pendiente configurar su firma (`IDENTITY_VERIFICATION_REQUIRED`, `_PENDING`, `_IN_PROGRESS`, `_RETRY_REQUIRED` o `SIGNATURE_PENDING`; usuario `ACTIVE`, activo y con correo verificado); el primero, a las 48 horas del alta, y como máximo tres envíos exitosos por persona (`sent_count`; los fallidos no cuentan). Apagado por omisión. Varias instancias no duplican envíos (reclamo con `FOR UPDATE SKIP LOCKED` en `signing_setup_reminders`); un envío fallido se reintenta a la hora sin tocar la fecha del último exitoso. Ver `src/identity-verification/signing-setup-reminders/`. |
 | **Seal Service** | `SEAL_SERVICE_URL`, `SEAL_SERVICE_API_KEY` | La API key tiene que ser idéntica a la `API_KEY` del `.env` de `seal-service`, o su guard responde 401. El puerto debe coincidir con el `PORT` de ese servicio: su valor por defecto es `3001`, que en local ya ocupa `signature-app`. |

@@ -50,7 +50,7 @@ import { DocumentService } from '../document.service';
  *
  * **No consume ningún crédito de documento.** Es el flujo antiguo, anterior a la facturación por
  * documento; quien cobra es `CreateDocumentSignatureFlowUseCase`
- * (`POST /documents/signatures`), que es el que usa el frontend. Por lo mismo este alta tampoco
+ * (`POST /signing-workflows`), que es el que usa el frontend. Por lo mismo este alta tampoco
  * fija el tipo de firma del documento, y sus filas quedan con `signature_type` en `null`.
  *
  * Sólo los firmantes necesitan cuenta en la plataforma —les hace falta firma e INE registradas—;

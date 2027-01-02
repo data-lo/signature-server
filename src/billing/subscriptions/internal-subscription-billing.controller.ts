@@ -1,5 +1,5 @@
 import { Body, Controller, Post } from '@nestjs/common';
-import { ApiTags } from '@nestjs/swagger';
+import { ApiExcludeController, ApiTags } from '@nestjs/swagger';
 import { Public } from 'src/auth/decorators/public.decorator';
 import { BaseResponse } from 'src/interfaces/api-response.dto';
 import { RegisterManualSubscriptionBillingUseCase } from './register-manual-subscription-billing.use-case';
@@ -35,10 +35,11 @@ export interface ManualSubscriptionBillingResponse {
  * de usuario del que sacarlo, y quien opera el panel es quien declara —y firma— quién registró
  * el cobro.
  *
- * El endpoint no aparece en el Swagger publicado: éste sólo incluye `UserModule`,
- * `DocumentModule`, `SignatureModule` y `AuthModule` (ver `main.ts`).
+ * `@ApiExcludeController()`: el Swagger general publica `BillingModule` (por los datos fiscales
+ * del cliente), y esta ruta interna no debe aparecer en él.
  */
 @ApiTags('Billing — interno')
+@ApiExcludeController()
 @Public()
 @Controller('internal/billing/subscription-periods')
 export class InternalSubscriptionBillingController {

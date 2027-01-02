@@ -14,7 +14,7 @@ import * as request from 'supertest';
 import axios from 'axios';
 
 import { applyGlobalApiPrefix } from './../src/common/constants/api-prefix.constants';
-import { DocumentController } from './../src/document/document.controller';
+import { SigningWorkflowsController } from './../src/document/signing-workflows.controller';
 import { DocumentService } from './../src/document/document.service';
 import { SignDocumentUseCase } from './../src/document/applications/sign-document.use-case';
 import { BiometricSignatureAttemptEntity } from './../src/biometric-signature/entities/biometric-signature-attempt.entity';
@@ -27,7 +27,7 @@ import { AdvancedSummaryDocumentService } from './../src/document/summary-docume
 import { SignatureQrService } from './../src/document/services/signature-qr.service';
 import { SigningLinkService } from './../src/signing-invitation/signing-link.service';
 import { GuestSigningAccessService } from './../src/document/services/guest-signing-access.service';
-import { DOCUMENT_CONTROLLER_USE_CASE_STUBS } from './document-controller-use-case-stubs';
+import { SIGNING_WORKFLOWS_CONTROLLER_USE_CASE_STUBS } from './document-controller-use-case-stubs';
 import { DocumentEntity } from './../src/document/entities/document.entity';
 import { CollaboratorEntity } from './../src/document/entities/collaborator.entity';
 import { DOCUMENT_STATUS_ENUM } from './../src/document/enum/document-status.enum';
@@ -42,7 +42,7 @@ import { SignatureService } from './../src/signature/signature.service';
 import { EmailService } from './../src/common/email/email.service';
 import { AuditService } from './../src/audit/audit.service';
 import { RequestIpInterceptor } from './../src/common/interceptors/request-ip.interceptor';
-import { SIGNING_AUTHORIZATION_ENUM } from './../src/document/enum/signing-authorization.enum';
+import { SIGNING_MODE_ENUM } from './../src/document/enum/signing-mode.enum';
 import { DocumentEventsProducer } from './../src/kafka/document-events.producer';
 import { AccountMemberService } from './../src/account/account-member.service';
 import { VerificationCodeService } from './../src/document/verification-code.service';
@@ -189,8 +189,8 @@ function createMockRepository() {
 /**
  * End-to-end del firmado con e.firma (FIEL) y su sellado.
  *
- * Entra por la ruta HTTP real (`PATCH /document/:id/sign`, multipart con .key/.cer) y recorre sin
- * dobles: interceptor de archivos → ValidationPipe global → DocumentController → DocumentService →
+ * Entra por la ruta HTTP real (`POST /signing-workflows/:workflowId/sign`, multipart con .key/.cer) y recorre sin
+ * dobles: interceptor de archivos → ValidationPipe global → SigningWorkflowsController → DocumentService →
  * SealDocumentUseCase → SealApiService. Se sustituye únicamente lo que sale del proceso: la base
  * de datos, MinIO/Kafka/correo, la red hacia Seal Service (axios) y `EfirmaService`, que exigiría
  * un .cer/.key reales del SAT.
@@ -211,7 +211,7 @@ describe('Firma con e.firma (FIEL) y registro del sellado (e2e)', () => {
 
   function signRequest() {
     return request(app.getHttpServer())
-      .patch(`/api/v1/document/${DOCUMENT_ID}/sign`)
+      .post(`/api/v1/signing-workflows/${DOCUMENT_ID}/sign`)
       .field('geolocation', JSON.stringify(GEOLOCATION))
       .field('password', 'clave-de-la-llave');
   }
@@ -261,14 +261,15 @@ describe('Firma con e.firma (FIEL) y registro del sellado (e2e)', () => {
 
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [MetricsModule.register({ enabled: false, path: '/metrics' })],
-      controllers: [DocumentController],
+      controllers: [SigningWorkflowsController],
       providers: [
-        // El endpoint bajo prueba entra por su caso de uso real; los otros 16 del controller se
+        // El endpoint bajo prueba entra por su caso de uso real; los otros del controller se
         // sustituyen por dobles inertes, porque Nest exige resolver todo el constructor aunque
-        // esta prueba sólo ejercite `PATCH /document/:id/sign`.
+        // esta prueba sólo ejercite `POST /signing-workflows/:workflowId/sign`. El doble va
+        // primero para que el `SignDocumentUseCase` real, declarado después, gane.
+        ...SIGNING_WORKFLOWS_CONTROLLER_USE_CASE_STUBS,
         SignDocumentUseCase,
         DocumentAuthorizationPolicy,
-        ...DOCUMENT_CONTROLLER_USE_CASE_STUBS,
         DocumentService,
         {
           provide: CloseBiometricReservationsUseCase,
@@ -488,7 +489,7 @@ describe('Firma con e.firma (FIEL) y registro del sellado (e2e)', () => {
       );
     });
 
-    it('audita la firma con cuenta: IP de la petición, tipo FIEL y método ACCOUNT_SESSION', async () => {
+    it('audita la firma con cuenta: IP de la petición, tipo FIEL y método WITH_ACCOUNT', async () => {
       await withEfirmaFiles(
         signRequest().set('X-Forwarded-For', '203.0.113.7'),
       ).expect(200);
@@ -500,13 +501,13 @@ describe('Firma con e.firma (FIEL) y registro del sellado (e2e)', () => {
           users: [expect.objectContaining({ userId: SIGNER_USER_ID })],
           signedAt: expect.any(Date),
           signatureType: SIGNATURE_TYPE_ENUM.FIEL,
-          signingAuthorization: SIGNING_AUTHORIZATION_ENUM.ACCOUNT_SESSION,
+          signingMode: SIGNING_MODE_ENUM.WITH_ACCOUNT,
         }),
       );
       expect(documentRepository.save).toHaveBeenCalledWith(
         expect.objectContaining({
           ipAddress: '203.0.113.7',
-          signingAuthorization: SIGNING_AUTHORIZATION_ENUM.ACCOUNT_SESSION,
+          signingMode: SIGNING_MODE_ENUM.WITH_ACCOUNT,
         }),
       );
     });
@@ -560,7 +561,7 @@ describe('Firma con e.firma (FIEL) y registro del sellado (e2e)', () => {
 
     it('sin geolocalización responde 400 antes de tocar la e.firma', async () => {
       await request(app.getHttpServer())
-        .patch(`/api/v1/document/${DOCUMENT_ID}/sign`)
+        .post(`/api/v1/signing-workflows/${DOCUMENT_ID}/sign`)
         .field('password', 'clave-de-la-llave')
         .attach('key', Buffer.from('contenido-key'), 'llave.key')
         .attach('cer', Buffer.from('contenido-cer'), 'certificado.cer')

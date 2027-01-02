@@ -5,6 +5,7 @@ import { GUEST_SIGNING_ACCESS_PURPOSE_ENUM } from '../enum/guest-signing-access-
 import { COLABORATOR_TYPE_ENUM } from '../enum/colaborator-type.enum';
 import { COLLABORATOR_STATUS_ENUM } from '../enum/collaborator-status.enum';
 import { COLLABORATOR_LINK_OUTCOME_ENUM } from '../enum/collaborator-link-outcome.enum';
+import { SIGNING_MODE_ENUM } from '../enum/signing-mode.enum';
 import { LinkDocumentCollaboratorUseCase } from './link-document-collaborator.use-case';
 
 /**
@@ -176,6 +177,32 @@ describe('LinkDocumentCollaboratorUseCase — por invitación', () => {
       linked: false,
       outcome: COLLABORATOR_LINK_OUTCOME_ENUM.NOT_AVAILABLE,
     });
+  });
+
+  /**
+   * Historia "Registrar la modalidad de firma del colaborador": la modalidad es evidencia de cómo
+   * se firmó. Que el invitado se registre y abra la invitación con su cuenta después de firmar no
+   * convierte su firma en una firma con cuenta: ni se vincula ni se escribe nada.
+   */
+  it('invitado que ya firmó sin cuenta: vincular conserva WITHOUT_ACCOUNT', async () => {
+    collaborator!.status = COLLABORATOR_STATUS_ENUM.SIGNED;
+    collaborator!.signingMode = SIGNING_MODE_ENUM.WITHOUT_ACCOUNT;
+
+    const { data } = await useCase.execute('d-1', 'u-1', 'c-1');
+
+    expect(data).toEqual({
+      linked: false,
+      outcome: COLLABORATOR_LINK_OUTCOME_ENUM.NOT_AVAILABLE,
+    });
+    expect(repository.update).not.toHaveBeenCalled();
+    expect(collaborator!.signingMode).toBe(SIGNING_MODE_ENUM.WITHOUT_ACCOUNT);
+  });
+
+  it('la vinculación sólo escribe la cuenta, nunca la modalidad de firma', async () => {
+    await useCase.execute('d-1', 'u-1', 'c-1');
+
+    const [, values] = repository.update.mock.calls[0];
+    expect(values).toEqual({ accountId: 'acc-mine' });
   });
 
   it('si otra petición ganó la vinculación, decide con lo que quedó', async () => {

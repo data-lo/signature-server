@@ -37,9 +37,11 @@ import { ProcessDocumentRejectedEventUseCase } from './applications/process-docu
 import { ProcessDocumentCancellationRequestedEventUseCase } from './applications/process-document-cancellation-requested-event.use-case';
 import { ProcessDocumentCancelledEventUseCase } from './applications/process-document-cancelled-event.use-case';
 import { SendPendingSignatureNotificationUseCase } from './applications/send-pending-signature-notification.use-case';
+import { SendSignatureReminderUseCase } from './applications/send-signature-reminder.use-case';
 import { SendOrganizationInvitationEmailUseCase } from './applications/send-organization-invitation-email.use-case';
 import { NotifyOrganizationAdminsOfNewMemberUseCase } from './applications/notify-organization-admins-of-new-member.use-case';
 import { SigningInvitationModule } from 'src/signing-invitation/signing-invitation.module';
+import { RemindersModule } from 'src/document/reminders/reminders.module';
 
 @Module({
   imports: [
@@ -57,6 +59,9 @@ import { SigningInvitationModule } from 'src/signing-invitation/signing-invitati
     forwardRef(() => EventModule),
     DocumentTransactionModule,
     AuditChainModule,
+    // Programa el primer recordatorio cuando la invitación inicial sale por `notification.created`,
+    // y da a `SendSignatureReminderUseCase` las reservas, la política y la configuración.
+    RemindersModule,
     ClientsModule.registerAsync([
       {
         name: KAFKA_SERVICE,
@@ -96,6 +101,7 @@ import { SigningInvitationModule } from 'src/signing-invitation/signing-invitati
     ProcessDocumentCancellationRequestedEventUseCase,
     ProcessDocumentCancelledEventUseCase,
     SendPendingSignatureNotificationUseCase,
+    SendSignatureReminderUseCase,
     SendOrganizationInvitationEmailUseCase,
     NotifyOrganizationAdminsOfNewMemberUseCase,
     DocumentEventsProducer,

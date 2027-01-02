@@ -149,7 +149,7 @@ export class IntegrationDocumentsController {
     );
   }
 
-  /** Mismas opciones de carga que `POST /documents/signatures` (ver `DocumentSignaturesController`). */
+  /** Mismas opciones de carga que `POST /signing-workflows` (ver `SigningWorkflowsController`). */
   @Post('documents')
   @ApiCreateIntegrationDocument()
   @RequireApiKeyPermission(RESOURCE_KEY_ENUM.DOCUMENT, ACTION_KEY_ENUM.CREATE, [

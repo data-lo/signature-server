@@ -11,21 +11,26 @@ interface MinioFile {
  * MinIO en memoria con los métodos de `MinioService` que usa el sellado. Guarda copias de los
  * bytes, así que una prueba puede comparar el antes y el después de un objeto.
  *
- * `failNext(op)` hace fallar la siguiente llamada de esa operación, como una caída transitoria.
+ * `failNext(op)` hace fallar la siguiente llamada de esa operación, como una caída transitoria;
+ * `failNext(op, bucket)`, sólo la siguiente sobre ese bucket.
  */
 export class InMemoryMinio {
   readonly objects = new Map<string, Buffer>();
   readonly uploads: { bucket: string; key: string }[] = [];
-  private readonly pendingFailures: MinioOperation[] = [];
+  private readonly pendingFailures: {
+    operation: MinioOperation;
+    bucket?: string;
+  }[] = [];
 
   /**
    * Programa un fallo.
    *
    * @param operation - Operación que fallará una vez.
+   * @param bucket - Si se da, sólo falla la siguiente llamada sobre ese bucket.
    * @returns El propio stub.
    */
-  failNext(operation: MinioOperation): this {
-    this.pendingFailures.push(operation);
+  failNext(operation: MinioOperation, bucket?: string): this {
+    this.pendingFailures.push({ operation, bucket });
     return this;
   }
 
@@ -50,12 +55,21 @@ export class InMemoryMinio {
     key: string,
     content: Buffer,
   ): Promise<void> {
-    this.maybeFail('putSensitive');
+    this.maybeFail('putSensitive', bucket);
     this.write(bucket, key, content);
   }
 
   async getSensitiveObject(bucket: string, key: string): Promise<Buffer> {
     return this.get(bucket, key);
+  }
+
+  async findSensitiveObject(
+    bucket: string,
+    key: string,
+  ): Promise<Buffer | null> {
+    this.maybeFail('get', bucket);
+    const content = this.objects.get(`${bucket}/${key}`);
+    return content ? Buffer.from(content) : null;
   }
 
   async removeSensitiveObject(bucket: string, key: string): Promise<void> {
@@ -72,7 +86,7 @@ export class InMemoryMinio {
     _signerNames: string,
     key: string,
   ): Promise<{ fileId: string }> {
-    this.maybeFail('putPdf');
+    this.maybeFail('putPdf', bucket);
     this.write(bucket, key, file.file);
     this.uploads.push({ bucket, key });
     return { fileId: key };
@@ -89,7 +103,7 @@ export class InMemoryMinio {
   }
 
   private get(bucket: string, key: string): Buffer {
-    this.maybeFail('get');
+    this.maybeFail('get', bucket);
     const content = this.objects.get(`${bucket}/${key}`);
     if (!content) {
       throw new Error(`El archivo ${key} no existe en el bucket ${bucket}`);
@@ -97,8 +111,12 @@ export class InMemoryMinio {
     return Buffer.from(content);
   }
 
-  private maybeFail(operation: MinioOperation): void {
-    const index = this.pendingFailures.indexOf(operation);
+  private maybeFail(operation: MinioOperation, bucket: string): void {
+    const index = this.pendingFailures.findIndex(
+      (failure) =>
+        failure.operation === operation &&
+        (failure.bucket === undefined || failure.bucket === bucket),
+    );
     if (index >= 0) {
       this.pendingFailures.splice(index, 1);
       throw new Error(`MinIO no disponible (${operation})`);

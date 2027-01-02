@@ -11,7 +11,7 @@ import { DocumentSignaturesCreateResponse } from '../interfaces/responses/docume
 import { BadRequestResponse } from 'src/interfaces/api-response.dto';
 
 /**
- * `POST /api/v1/documents/signatures` — alta transaccional del flujo de firmas.
+ * `POST /api/v1/signing-workflows` — alta transaccional del flujo de firmas.
  *
  * `ApiConsumes`/`ApiBody` describen el multipart; el `FileInterceptor` que de verdad lo procesa
  * —con su límite de tamaño y el `defParamCharset` que evita el mojibake en los nombres con

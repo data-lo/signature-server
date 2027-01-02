@@ -13,7 +13,7 @@ import {
 } from 'src/interfaces/api-response.dto';
 
 /**
- * `PATCH /document/:id/sign` — firma del documento en el turno del firmante.
+ * `POST /signing-workflows/:workflowId/sign` — firma del documento en el turno del firmante.
  *
  * `ApiConsumes`/`ApiBody` describen el multipart de la e.firma (.key/.cer); el
  * `FileFieldsInterceptor` que lo procesa se queda en el controlador, porque es comportamiento.
@@ -22,11 +22,15 @@ export function ApiSignDocument() {
   return applyDecorators(
     ApiOperation({
       summary:
-        'Firmar el documento (solo si es tu turno como firmante). La geolocalización es ' +
+        'Firmar el flujo de firma del documento (solo si es tu turno como firmante). La geolocalización es ' +
         'obligatoria. Para firma electrónica avanzada (FIEL) requiere además .key/.cer y ' +
         'contraseña como multipart/form-data.',
     }),
-    ApiParam({ name: 'id', description: 'UUID del documento', format: 'uuid' }),
+    ApiParam({
+      name: 'workflowId',
+      description: 'UUID del flujo de firma (es el id del documento)',
+      format: 'uuid',
+    }),
     ApiConsumes('multipart/form-data'),
     ApiBody({ type: SignDocumentDto, required: true }),
     ApiResponse({

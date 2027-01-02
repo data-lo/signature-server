@@ -3,6 +3,7 @@ import { createHash } from 'crypto';
 import { BUCKET_TYPES_ENUM } from 'src/common/minio/enums/bucket-types.enum';
 
 import { COLABORATOR_TYPE_ENUM } from '../enum/colaborator-type.enum';
+import { FINAL_DOCUMENT_DIGEST_SOURCE_ENUM } from '../enum/final-document-digest-source.enum';
 import {
   SealedEvidencePdfUpdateException,
   SignedPdfIntegrityException,
@@ -13,12 +14,18 @@ import { RefreshSealedDocumentEvidenceService } from './refresh-sealed-document-
 const SIGNED_PDF = Buffer.from('%PDF-1.7 firmado');
 const SIGNED_HASH = createHash('sha256').update(SIGNED_PDF).digest('hex');
 const SEAL = { id: 'seal-1', documentId: 'doc-1' };
+/** PDF final con la hoja de sellos que publicó un intento anterior de la fase. */
+const PUBLISHED_FINAL_PDF = Buffer.from('%PDF-1.7 firmado + hoja de sellos');
+const PUBLISHED_FINAL_DIGEST = createHash('sha256')
+  .update(PUBLISHED_FINAL_PDF)
+  .digest('hex');
 
 describe('RefreshSealedDocumentEvidenceService', () => {
   let documentService: {
     findOne: jest.Mock;
     attachSignaturesSheet: jest.Mock;
     persistFinalDocumentDigest: jest.Mock;
+    hasFinalDocumentDigest: jest.Mock;
   };
   const FINAL_DIGEST = 'f'.repeat(64);
   let collaboratorRepository: { find: jest.Mock };
@@ -30,10 +37,12 @@ describe('RefreshSealedDocumentEvidenceService', () => {
     { id: 'c-1', invitedEmail: 'a@correo.example' },
     { id: 'c-2', invitedEmail: 'b@correo.example' },
   ];
+  // Recién cerrado: con sellado, el cierre no registra huella (`final_document_digest` en null).
   const document = {
     id: 'doc-1',
     objectKey: 'doc-1.pdf',
     signedHash: SIGNED_HASH,
+    finalDocumentDigest: null as string | null,
   };
 
   beforeEach(() => {
@@ -41,10 +50,16 @@ describe('RefreshSealedDocumentEvidenceService', () => {
       findOne: jest.fn().mockResolvedValue({ ...document }),
       attachSignaturesSheet: jest.fn().mockResolvedValue(FINAL_DIGEST),
       persistFinalDocumentDigest: jest.fn().mockResolvedValue(undefined),
+      hasFinalDocumentDigest: jest.fn().mockResolvedValue(false),
     };
     collaboratorRepository = { find: jest.fn().mockResolvedValue(signers) };
+    // Cada bucket con su objeto: el firmado (sin hoja) y lo publicado en finalizados.
     minioService = {
-      getFileInBytesFormat: jest.fn().mockResolvedValue(SIGNED_PDF),
+      getFileInBytesFormat: jest.fn(async (_key: string, bucket: string) =>
+        bucket === BUCKET_TYPES_ENUM.SIGNED_DOCUMENTS
+          ? SIGNED_PDF
+          : PUBLISHED_FINAL_PDF,
+      ),
     };
     processor = { useEvidenceRefresher: jest.fn() };
     recordDigest = { execute: jest.fn().mockResolvedValue('a'.repeat(64)) };
@@ -125,7 +140,10 @@ describe('RefreshSealedDocumentEvidenceService', () => {
   it('guarda el digest del XML de auditoría después de publicar el PDF final', async () => {
     await service.refresh('doc-1', SEAL as never);
 
-    expect(recordDigest.execute).toHaveBeenCalledWith('doc-1', SEAL);
+    // PDF recién publicado: el XML se arma de nuevo aunque hubiera uno guardado.
+    expect(recordDigest.execute).toHaveBeenCalledWith('doc-1', SEAL, {
+      rebuild: true,
+    });
     expect(
       documentService.attachSignaturesSheet.mock.invocationCallOrder[0],
     ).toBeLessThan(recordDigest.execute.mock.invocationCallOrder[0]);
@@ -190,5 +208,89 @@ describe('RefreshSealedDocumentEvidenceService', () => {
     await expect(
       service.refresh('doc-1', SEAL as never),
     ).rejects.toBeInstanceOf(SealedEvidencePdfUpdateException);
+  });
+
+  /**
+   * Criterio 5: un intento anterior publicó el PDF final y registró su huella, y falló después (en
+   * el XML). Repetir no genera otro PDF —la hoja no es byte a byte reproducible y el publicado
+   * quedaría con una huella que ya no le corresponde— y reutiliza el XML guardado.
+   */
+  describe('reintento después de publicar el PDF final', () => {
+    beforeEach(() => {
+      documentService.findOne.mockResolvedValue({
+        ...document,
+        finalDocumentDigest: PUBLISHED_FINAL_DIGEST,
+      });
+      documentService.hasFinalDocumentDigest.mockResolvedValue(true);
+    });
+
+    it('reutiliza el PDF final ya registrado y no vuelve a anexar la hoja', async () => {
+      await service.refresh('doc-1', SEAL as never);
+
+      expect(documentService.hasFinalDocumentDigest).toHaveBeenCalledWith(
+        'doc-1',
+        PUBLISHED_FINAL_DIGEST,
+        FINAL_DOCUMENT_DIGEST_SOURCE_ENUM.EVIDENCE_UPDATED,
+      );
+      expect(documentService.attachSignaturesSheet).not.toHaveBeenCalled();
+      expect(documentService.persistFinalDocumentDigest).not.toHaveBeenCalled();
+      expect(recordDigest.execute).toHaveBeenCalledWith('doc-1', SEAL, {
+        rebuild: false,
+      });
+    });
+
+    it('si lo publicado ya no coincide con su huella, vuelve a publicar y rehace el XML', async () => {
+      minioService.getFileInBytesFormat.mockImplementation(
+        async (_key: string, bucket: string) =>
+          bucket === BUCKET_TYPES_ENUM.SIGNED_DOCUMENTS
+            ? SIGNED_PDF
+            : Buffer.from('otro objeto'),
+      );
+
+      await service.refresh('doc-1', SEAL as never);
+
+      expect(documentService.attachSignaturesSheet).toHaveBeenCalledTimes(1);
+      expect(recordDigest.execute).toHaveBeenCalledWith('doc-1', SEAL, {
+        rebuild: true,
+      });
+    });
+
+    /**
+     * Documento cerrado antes de este cambio: su versión del cierre tiene huella vigente, pero
+     * registrada como `DOCUMENT_CLOSED`. Debe recibir la hoja de sellos, no quedarse con la del cierre.
+     */
+    it('una huella del cierre (no de esta fase) no cuenta como PDF final publicado', async () => {
+      documentService.hasFinalDocumentDigest.mockResolvedValue(false);
+
+      await service.refresh('doc-1', SEAL as never);
+
+      expect(documentService.attachSignaturesSheet).toHaveBeenCalledTimes(1);
+      expect(documentService.persistFinalDocumentDigest).toHaveBeenCalledWith(
+        'doc-1',
+        FINAL_DIGEST,
+      );
+    });
+
+    it('MinIO caído al leer lo publicado es un fallo reintentable, sin publicar nada', async () => {
+      minioService.getFileInBytesFormat.mockRejectedValue(
+        new Error('minio caído'),
+      );
+
+      await expect(
+        service.refresh('doc-1', SEAL as never),
+      ).rejects.toBeInstanceOf(SealedEvidencePdfUpdateException);
+      expect(documentService.attachSignaturesSheet).not.toHaveBeenCalled();
+      expect(recordDigest.execute).not.toHaveBeenCalled();
+    });
+  });
+
+  it('recién cerrado (sin huella vigente) no consulta lo publicado: publica directamente', async () => {
+    await service.refresh('doc-1', SEAL as never);
+
+    expect(minioService.getFileInBytesFormat).not.toHaveBeenCalledWith(
+      'doc-1.pdf',
+      BUCKET_TYPES_ENUM.FINALIZED_DOCUMENTS,
+    );
+    expect(documentService.hasFinalDocumentDigest).not.toHaveBeenCalled();
   });
 });

@@ -24,7 +24,7 @@ export function isCompletionRecord(record: DocumentTransactionEntity): boolean {
  * arranca con un registro inicial (chainHash vacío) y cada registro nuevo encadena con el
  * actualHash del registro inmediato anterior — mismo criterio de encadenamiento que ya usa
  * AuditService, aplicado aquí a una tabla relacional propia para poder consultarse en tiempo real
- * junto con el resto del dominio de documentos (GET /document/:id).
+ * junto con el resto del dominio de documentos (GET /signing-workflows/:workflowId).
  *
  * **Qué se encadena depende del tipo de firma** (ver DocumentEventsConsumer, que es quien decide):
  *
@@ -213,7 +213,7 @@ export class DocumentTransactionService {
     });
   }
 
-  /** Historial completo de transacciones de un documento, en orden cronológico (para GET /document/:id). */
+  /** Historial completo de transacciones de un documento, en orden cronológico (para GET /signing-workflows/:workflowId). */
   async findAllForDocument(
     documentId: string,
   ): Promise<DocumentTransactionEntity[]> {
